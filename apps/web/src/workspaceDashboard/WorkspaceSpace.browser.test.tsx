@@ -401,6 +401,52 @@ it("S4: keeps an open Space's feed counts fresh on every tab, reading its addres
   expect(reads()).toBe(2);
 });
 
+it.each([
+  ["both copies' feeds answer", false],
+  ["only the lead's feed answers", true],
+])("S5: shows the lead's own catch-up when %s", async (_case, otherFails) => {
+  const repositoryIdentity = {
+    canonicalKey: "github.com/example/app",
+    rootPath: "/workspace/app",
+    locator: {
+      source: "git-remote" as const,
+      remoteName: "origin",
+      remoteUrl: "https://github.com/example/app.git",
+    },
+  };
+  const here = { ...project("here", local, "App"), repositoryIdentity };
+  const there = { ...project("there", remote, "App"), repositoryIdentity };
+  // The lead is on the second machine.
+  const lead = shell("App lead", there);
+  const { registry, detailSubscription } = setup([lead], [here, there]);
+  using _detail = detailSubscription;
+  using env = new DisposableStack();
+  vi.stubEnv("VITE_WORKSPACE_SPACE_FEED_PATH", "/__space-test-feed");
+  env.defer(() => void vi.unstubAllEnvs());
+  using _fetch = vi.spyOn(window, "fetch").mockImplementation(async (input) => {
+    const url = new URL(String(input), window.location.origin);
+    if (url.pathname !== "/__space-test-feed") return new Response(null, { status: 404 });
+    const environmentId = url.searchParams.get("environmentId");
+    if (environmentId === local && otherFails) return new Response(null, { status: 503 });
+    return Response.json({
+      project: { environmentId, projectId: url.searchParams.get("projectId") },
+      files: [],
+      meetings: [],
+      catchUp: {
+        text: environmentId === remote ? "The lead's catch-up." : "Another chat's catch-up.",
+        updatedAt: new Date().toISOString(),
+      },
+    });
+  });
+  await using screen = await render(
+    <RegistryContext.Provider value={registry}>
+      <WorkspaceSpace projectRef={{ environmentId: here.environmentId, projectId: here.id }} />
+    </RegistryContext.Provider>,
+  );
+  await expect.element(screen.getByText("The lead's catch-up.")).toBeVisible();
+  await expect.element(screen.getByText("Another chat's catch-up.")).not.toBeInTheDocument();
+});
+
 it("S14: keeps a replaced lead's files, PRs and finished chats across a reload", async () => {
   const owner = project("rollover", local, "Atlas");
   const when = DateTime.makeUnsafe(fixtureTime);

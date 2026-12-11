@@ -47,7 +47,8 @@ export function useSpaceResources(
   } = {},
 ): SpaceResourceState {
   const projects = new Map<string, FeedProject>();
-  for (const copy of copies ?? [project]) {
+  // Copies of one repository share a read. The lead's goes first so that read is its own.
+  for (const copy of [...(lead ? [lead] : []), ...(copies ?? [project])]) {
     const key = feedKey(copy);
     if (!projects.has(key)) projects.set(key, copy);
   }
