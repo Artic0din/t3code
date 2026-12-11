@@ -5,9 +5,11 @@ import type { useDecisionQueue } from "./useDecisionQueue";
 export function DecisionFeedTrouble({
   outOfDate,
   unsaved,
+  refused,
   retry,
+  discard,
 }: ReturnType<typeof useDecisionQueue>["trouble"]) {
-  if (!outOfDate && unsaved === 0) return null;
+  if (!outOfDate && unsaved === 0 && refused.length === 0) return null;
   return (
     <p role="status" data-decision-feed-trouble="">
       {outOfDate && <span>Decisions may be out of date.</span>}
@@ -16,9 +18,21 @@ export function DecisionFeedTrouble({
           {unsaved === 1 ? "1 answer wasn’t saved." : `${unsaved} answers weren’t saved.`}
         </span>
       )}
+      {refused.length > 0 && (
+        <span>
+          {refused.length === 1
+            ? "1 answer can’t be saved."
+            : `${refused.length} answers can’t be saved.`}
+        </span>
+      )}
       <button type="button" onClick={retry}>
         Try again
       </button>
+      {refused.length > 0 && (
+        <button type="button" onClick={discard}>
+          Discard
+        </button>
+      )}
     </p>
   );
 }

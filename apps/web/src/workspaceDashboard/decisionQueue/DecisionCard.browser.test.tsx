@@ -322,6 +322,40 @@ describe("the shared decision card", () => {
     }
   });
 
+  it("keeps an answer the feed refuses until it is discarded", async () => {
+    let posts = 0;
+    const fetch = vi.spyOn(window, "fetch").mockImplementation(async (input, init) => {
+      const { pathname } = new URL(String(input), window.location.href);
+      if (pathname === "/workspace-feeds.json") return new Response(null, { status: 404 });
+      if (init?.method !== "POST") return Response.json({ version: 1, candidates });
+      posts++;
+      return new Response(null, { status: 400 });
+    });
+    const feed = { feedPath: "/decisions", feedbackPath: "/feedback" };
+    const storage = decisionStorageFixture();
+    try {
+      await using screen = await render(<Queue {...feed} storage={storage} />);
+      await article(screen).getByRole("button", { name: "Mark handled" }).click();
+      await article(screen).getByRole("button", { name: "Confirm handled" }).click();
+      const refused = screen.getByText("1 answer can’t be saved.");
+      await expect.element(refused).toBeVisible();
+      await expect.element(screen.getByText("1 answer wasn’t saved.")).not.toBeInTheDocument();
+      await screen.getByRole("button", { name: "Try again" }).click();
+      await vi.waitFor(() => expect(posts).toBe(2));
+      expect(storage.length).toBe(2);
+      await screen.getByRole("button", { name: "Discard" }).click();
+      await expect.element(refused).not.toBeInTheDocument();
+      expect(storage.length).toBe(1);
+      await expect.element(article(screen)).not.toBeInTheDocument();
+      await screen.unmount();
+      await using reopened = await render(<Queue {...feed} storage={storage} />);
+      await expect.element(reopened.getByRole("button", { name: "Show hidden" })).toBeVisible();
+      expect(posts).toBe(2);
+    } finally {
+      fetch.mockRestore();
+    }
+  });
+
   it("sends a waiting answer once from two windows, and only while one is open", async () => {
     const posts: { readonly signal: AbortSignal; readonly answer: (value: Response) => void }[] =
       [];

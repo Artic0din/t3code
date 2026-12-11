@@ -12,6 +12,7 @@ import {
   type DecisionFeedback,
 } from "./feed";
 import {
+  discardFeedback,
   flushDecisionFeedback,
   mergeDecisionHistory,
   persistDecisionDisposition,
@@ -20,6 +21,7 @@ import {
   restoreHiddenDecisions,
   subscribeToDecisionHistory,
   waitingAnswers,
+  type UnsentFeedback,
 } from "./history";
 import {
   buildDecisionQueue,
@@ -35,6 +37,7 @@ import {
 
 const noCandidates: readonly DecisionCandidate[] = [];
 const noAnswers: DecisionFeed["answers"] = [];
+const nothingUnsent: UnsentFeedback = { unsaved: 0, refused: [] };
 const noHistory: readonly DecisionDisposition[] = [];
 const unavailable = "This decision has changed or is no longer open.";
 
@@ -83,12 +86,12 @@ async function sendWaiting(
   origin: string,
   signal: AbortSignal,
 ) {
-  if (!path) return 0;
+  if (!path) return nothingUnsent;
   try {
     return await flushDecisionFeedback(storage ?? window.localStorage, path, origin, signal);
   } catch {
     // Stopped, or this device can't keep answers, so none are waiting.
-    return 0;
+    return nothingUnsent;
   }
 }
 
@@ -129,7 +132,7 @@ export function useDecisionQueue({
     readonly candidates: DecisionFeed["candidates"];
     readonly answers: DecisionFeed["answers"];
   }>();
-  const [trouble, setTrouble] = useState({ outOfDate: false, unsaved: 0 });
+  const [trouble, setTrouble] = useState({ outOfDate: false, ...nothingUnsent });
   const refreshNow = useRef<(() => void) | undefined>(undefined);
   const [now, setNow] = useState(Date.now);
   const stored = useSyncExternalStore(
@@ -166,10 +169,10 @@ export function useDecisionQueue({
       const { signal } = active;
       const origin = await feedOrigin();
       // Send first, so the poll can't undo what this device just did.
-      const unsaved = await sendWaiting(storage, feedbackPath, origin, signal);
+      const unsent = await sendWaiting(storage, feedbackPath, origin, signal);
       const entries = feedPath ? await loadDecisionFeed(feedPath, origin, signal) : null;
       if (signal.aborted) return;
-      setTrouble({ outOfDate: Boolean(feedPath) && entries === null, unsaved });
+      setTrouble({ outOfDate: Boolean(feedPath) && entries === null, ...unsent });
       // A failed poll keeps the open cards, and any reply being typed in them.
       if (!feedPath || entries === null) return;
       setFeed({
@@ -217,6 +220,12 @@ export function useDecisionQueue({
 
   function retry() {
     refreshNow.current?.();
+  }
+
+  function discard() {
+    discardFeedback(storage ?? window.localStorage, trouble.refused);
+    setTrouble({ ...trouble, refused: [] });
+    retry();
   }
 
   function tellFeed(given: DecisionFeed["answers"], items: readonly DecisionFeedback[]) {
@@ -317,6 +326,6 @@ export function useDecisionQueue({
     actions,
     hiddenCount: everyCard.length - cards.length,
     showHidden,
-    trouble: { ...trouble, retry },
+    trouble: { ...trouble, retry, discard },
   };
 }

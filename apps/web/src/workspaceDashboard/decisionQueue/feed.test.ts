@@ -254,7 +254,11 @@ describe("disposition history", () => {
       });
       const left = await flushDecisionFeedback(storage, "/feedback", origin, signal, request);
       expect(ids).toEqual(posted);
-      expect(left).toBe(status >= 400 && status !== 400 && status !== 409 ? 2 : 1);
+      expect(left).toEqual(
+        status === 400 || status === 409
+          ? { unsaved: 0, refused: ["dismissed"] }
+          : { unsaved: 2, refused: [] },
+      );
     }
     expect(waitingAnswers(storage)).toEqual([dismissed]);
   });
