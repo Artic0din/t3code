@@ -234,10 +234,10 @@ it("tries again after a failed read", async () => {
 });
 
 it("reads an open Space's feed again each minute after an empty answer, one read at a time", async () => {
-  using _clock = fakeTimers();
+  const clockSet = Promise.withResolvers<void>();
   // What the server sends for a Space it knows nothing about.
   let answer = () =>
-    Promise.resolve(
+    clockSet.promise.then(() =>
       Response.json({
         project: fixtureProject,
         files: [],
@@ -255,6 +255,9 @@ it("reads an open Space's feed again each minute after an empty answer, one read
     const reads = () =>
       fetch.mock.calls.filter(([input]) => String(input).includes("/__space-test-feed")).length;
     await using screen = await render(<Panels feedPath="/__space-test-feed" />);
+    // The first read waits for the clock, so the minute it schedules runs on it.
+    using _clock = fakeTimers();
+    clockSet.resolve();
     await vi.waitFor(() =>
       expect(screen.getByText("Not connected").first().query()).not.toBeNull(),
     );

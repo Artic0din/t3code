@@ -351,7 +351,6 @@ it("S4: leaves the count off Files when no chat holds one and the feed has none 
 });
 
 it("S4: keeps an open Space's feed counts fresh on every tab, reading its address once a minute", async () => {
-  using _clock = fakeTimers({ shouldAdvanceTime: true });
   const owner = project("fresh", local, "Fresh");
   const lead = shell("Fresh lead", owner);
   const { registry, detailSubscription } = setup([lead], [owner]);
@@ -360,9 +359,11 @@ it("S4: keeps an open Space's feed counts fresh on every tab, reading its addres
   vi.stubEnv("VITE_WORKSPACE_SPACE_FEED_PATH", "/__space-test-feed");
   env.defer(() => void vi.unstubAllEnvs());
   let meetings: unknown[] = [];
+  const clockSet = Promise.withResolvers<void>();
   using fetch = vi.spyOn(window, "fetch").mockImplementation(async (input) => {
     const url = new URL(String(input), window.location.origin);
     if (url.pathname !== "/__space-test-feed") return new Response(null, { status: 404 });
+    await clockSet.promise;
     return Response.json({
       project: {
         environmentId: url.searchParams.get("environmentId"),
@@ -380,6 +381,9 @@ it("S4: keeps an open Space's feed counts fresh on every tab, reading its addres
       <WorkspaceSpace projectRef={{ environmentId: owner.environmentId, projectId: owner.id }} />
     </RegistryContext.Provider>,
   );
+  // The first read waits for the clock, so the minute it schedules runs on it.
+  using _clock = fakeTimers({ shouldAdvanceTime: true });
+  clockSet.resolve();
   const tabs = screen.getByRole("navigation", { name: "Space sections" });
   // The lead's catch-up comes from the same address, which is read once.
   await expect.element(screen.getByText("The plan is agreed.")).toBeVisible();
