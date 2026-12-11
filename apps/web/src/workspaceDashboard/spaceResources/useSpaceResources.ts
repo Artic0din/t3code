@@ -6,10 +6,14 @@ import { sameProject, type SpaceResourceData, type SpaceResourceState } from "./
 import { loadSpaceResources, spaceFeedUrl } from "./resourceFetch";
 
 type FeedProject = ScopedProjectRef & { readonly repository?: string };
+type FeedRead = {
+  readonly data: readonly (SpaceResourceData | null)[];
+  readonly failures: number;
+  readonly offline: boolean;
+};
 
-function scopeFeedEntries(data: SpaceResourceData): SpaceResourceData {
-  const { environmentId, projectId } = data.project;
-  const scopedId = (id: string) => JSON.stringify([environmentId, projectId, id]);
+function scopeFeedEntries(data: SpaceResourceData, key: string): SpaceResourceData {
+  const scopedId = (id: string) => JSON.stringify([key, id]);
   return {
     ...data,
     files: data.notConnected?.includes("files")
@@ -21,74 +25,120 @@ function scopeFeedEntries(data: SpaceResourceData): SpaceResourceData {
   };
 }
 
+function feedKey(project: FeedProject) {
+  return project.repository ?? JSON.stringify([project.environmentId, project.projectId]);
+}
+
 export function useSpaceResources(
   project: ScopedProjectRef,
   {
     data,
     feedPath,
     copies,
-    catchUpProject = project,
+    enabled = true,
   }: {
     readonly data?: SpaceResourceData;
     readonly feedPath?: string;
     readonly copies?: readonly FeedProject[];
-    readonly catchUpProject?: ScopedProjectRef;
+    readonly enabled?: boolean;
   } = {},
 ): SpaceResourceState {
-  const sources = data === undefined && feedPath ? JSON.stringify(copies ?? [project]) : "";
+  const projects = new Map<string, FeedProject>();
+  for (const copy of copies ?? [project]) {
+    const key = feedKey(copy);
+    if (!projects.has(key)) projects.set(key, copy);
+  }
+  const sources = data === undefined && feedPath ? JSON.stringify([...projects.entries()]) : "";
   const [result, setResult] = useState<{
-    readonly sources: string;
-    readonly feedPath: string;
-    readonly data: readonly SpaceResourceData[];
-  } | null>(null);
+    readonly key: string;
+    readonly attempt: number;
+    readonly read: FeedRead;
+  }>();
+  const [attempt, setAttempt] = useState(0);
+  const retry = () => setAttempt((value) => value + 1);
+  const key = JSON.stringify([project.environmentId, project.projectId, feedPath, sources]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Abort the old feed reads when the Space's membership changes.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read each unique feed and stop its retries when the tab closes.
   useEffect(() => {
-    if (!sources || !feedPath) return;
+    if (!enabled || !sources || !feedPath) return;
     const controller = new AbortController();
-    const projects = JSON.parse(sources) as readonly FeedProject[];
-    void feedOrigin()
-      .then((origin) =>
-        Promise.all(
-          projects.map((copy) => {
-            const url =
-              origin === null ? null : spaceFeedUrl(feedPath, origin, copy, copy.repository);
-            return url ? loadSpaceResources(url, copy, controller.signal) : null;
-          }),
-        ),
-      )
-      .then((data) => {
-        if (!controller.signal.aborted)
-          setResult({
-            sources,
-            feedPath,
-            data: data.flatMap((copy) => (copy ? [scopeFeedEntries(copy)] : [])),
-          });
-      });
-    return () => controller.abort();
-  }, [sources, feedPath]);
+    const sourcesToRead = JSON.parse(sources) as readonly (readonly [string, FeedProject])[];
+    let scheduled: number | undefined;
+    async function read(path: string) {
+      const origin = await feedOrigin();
+      if (controller.signal.aborted) return;
+      const next = await Promise.all(
+        sourcesToRead.map(async ([sourceKey, copy]) => {
+          const url = origin === null ? null : spaceFeedUrl(path, origin, copy, copy.repository);
+          const found =
+            url === null ? null : await loadSpaceResources(url, copy, controller.signal);
+          return found && scopeFeedEntries(found, sourceKey);
+        }),
+      );
+      if (controller.signal.aborted) return;
+      const failures = next.filter((entry) => entry === null).length;
+      setResult((previous) => ({
+        key,
+        attempt,
+        read: {
+          data: next.map(
+            (entry, index) =>
+              entry ?? (previous?.key === key ? (previous.read.data[index] ?? null) : null),
+          ),
+          failures,
+          offline: !navigator.onLine,
+        },
+      }));
+      if (failures > 0) scheduled = window.setTimeout(() => void read(path), 60_000);
+    }
+    function reconnect() {
+      setAttempt((value) => value + 1);
+    }
+    window.addEventListener("online", reconnect);
+    void read(feedPath);
+    return () => {
+      controller.abort();
+      window.clearTimeout(scheduled);
+      window.removeEventListener("online", reconnect);
+    };
+  }, [enabled, sources, feedPath, key, attempt]);
 
   if (data !== undefined) {
     return sameProject(project, data.project)
       ? { status: "ready", project, data }
       : { status: "unavailable", project };
   }
-  if (!sources) return { status: "unavailable", project };
-  if (result?.sources !== sources || result.feedPath !== feedPath) {
-    return { status: "loading", project };
+  if (!sources) return { status: "disconnected", project };
+  if (result?.key !== key) {
+    return navigator.onLine
+      ? { status: "loading", project }
+      : { status: "offline", project, retry };
   }
-  if (result.data.length === 0) return { status: "unavailable", project };
+  const { failures, offline } = result.read;
+  const available = result.read.data.filter((entry) => entry !== null);
+  if (available.length === 0 && failures > 0)
+    return { status: offline ? "offline" : "unavailable", project, retry };
 
-  const catchUp = result.data.find((copy) => sameProject(copy.project, catchUpProject))?.catchUp;
+  const catchUp = available[0]?.catchUp;
+  const trouble =
+    failures === 0
+      ? undefined
+      : failures < result.read.data.length
+        ? "partial"
+        : offline
+          ? "offline"
+          : "unavailable";
   return {
     status: "ready",
     project,
+    ...(trouble ? { trouble, retry } : {}),
+    ...(result.attempt !== attempt ? { refreshing: true } : {}),
     data: {
       project,
-      files: result.data.flatMap((copy) => copy.files),
-      meetings: result.data.flatMap((copy) => copy.meetings),
+      files: available.flatMap((copy) => copy.files),
+      meetings: available.flatMap((copy) => copy.meetings),
       notConnected: ["files", "meetings"].filter((type) =>
-        result.data.every((copy) => copy.notConnected?.includes(type)),
+        available.every((copy) => copy.notConnected?.includes(type)),
       ),
       ...(catchUp ? { catchUp } : {}),
     },

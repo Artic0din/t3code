@@ -290,3 +290,48 @@ it("drops only the dismissed request from a thread and its Space", () => {
   });
   expect(deriveWorkspace([own], [askingAgain], now, isHidden).waiting).toHaveLength(1);
 });
+
+it("chooses the newest-created eligible named lead and lets an explicit pin win", () => {
+  const owner = project("atlas", local, "Atlas");
+  const named = (id: string, overrides: Parameters<typeof shell>[2]) =>
+    shell("Atlas lead", owner, { id: ThreadId.make(id), ...overrides });
+  const old = named("old", { createdAt: date, updatedAt: later });
+  const next = named("next", { createdAt: DateTime.makeUnsafe(now), updatedAt: date });
+  const settled = named("settled", { createdAt: later, updatedAt: later, settledAt: later });
+  const snoozed = named("snoozed", { createdAt: later, snoozedAt: date, snoozedUntil: later });
+  const archived = named("archived", { createdAt: later, archivedAt: date });
+  const rows = [old, next, settled, snoozed, archived];
+  const result = deriveWorkspace([owner], rows, now).spaces[0];
+  expect(result?.lead?.thread.id).toBe(next.id);
+  expect(result?.otherChats.map(({ thread }) => thread.id)).toContain(old.id);
+  const pin = shell("Manual lead", owner, { pinnedAt: date, settledAt: later });
+  const sameTitle = shell(pin.title, owner, { id: ThreadId.make("same-title") });
+  const pinned = deriveWorkspace([owner], [...rows, pin, sameTitle], now).spaces[0];
+  expect(pinned?.lead?.thread.id).toBe(pin.id);
+  expect(pinned?.otherChats.map(({ thread }) => thread.id)).toContain(sameTitle.id);
+});
+
+it("keeps settled descendants of a retired lead and excludes inactive unrelated forks", () => {
+  const owner = project("atlas", local, "Atlas");
+  const retired = shell("Atlas lead", owner, {
+    settledAt: later,
+    updatedAt: later,
+    createdAt: date,
+  });
+  const next = shell("Atlas lead", owner, { id: ThreadId.make("next"), createdAt: later });
+  const peer = shell("Independent", owner);
+  const fork = (title: string, parent: typeof peer, state: Parameters<typeof shell>[2]) =>
+    shell(title, owner, {
+      forkedFrom: { type: "run", threadId: parent.id, runId: RunId.make("fork-source") },
+      ...state,
+    });
+  const child = fork("Retired lead child", retired, { settledAt: later });
+  const settled = fork("Ordinary settled fork", peer, { settledAt: later });
+  const snoozed = fork("Ordinary snoozed fork", peer, { snoozedAt: date, snoozedUntil: later });
+  const space = deriveWorkspace([owner], [retired, next, peer, child, settled, snoozed], now)
+    .spaces[0];
+  expect(space?.lead?.thread.id).toBe(next.id);
+  expect(space?.leadChildren.map(({ thread }) => thread.id)).toEqual([child.id]);
+  expect(space?.otherChats.map(({ thread }) => thread.id)).toEqual([peer.id]);
+  expect(space?.threads.map(({ thread }) => thread.id)).toContain(retired.id);
+});

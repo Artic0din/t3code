@@ -1,5 +1,9 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Workspace dashboard copy is English-only. */
-import { type ScopedProjectRef, resolveEnvironmentMachineKind } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  type ScopedProjectRef,
+  resolveEnvironmentMachineKind,
+} from "@t3tools/contracts";
 import { type Space, spaceHolds } from "./model";
 import { ThreadRows } from "./WorkspaceThreadRows";
 import { ProjectDecision, useWorkspaceDecisions } from "./WorkspaceDecisions";
@@ -8,6 +12,7 @@ import { decisionAnchor } from "./decisionQueue";
 import { LeadCatchUp, SpaceFiles, SpaceMeetings, useSpaceResources } from "./spaceResources";
 
 import { useSpaceInventory } from "./spaceResources/useSpaceInventory";
+import { distinctSpaceFiles } from "./spaceResources/spaceInventory";
 import { SpaceAutomations, useSpaceAutomations } from "./SpaceAutomations";
 import { useSpaceMenu } from "./useSpaceMenu";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
@@ -35,9 +40,13 @@ import { DashboardPage } from "./WorkspaceSpaceLayout";
 export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProjectRef }) {
   const { environments } = useEnvironments();
   const [selected, setSelected] = useState({ key: "", hash: "", tab: "overview" });
-  const { workspace, bootstrapped } = useWorkspace();
   const focusedRequest = useLocation({ select: (location) => location.hash });
   const key = projectKey(projectRef);
+  const tab = selected.key === key && selected.hash === focusedRequest ? selected.tab : "overview";
+  const { workspace, bootstrapped, spaceHistory } = useWorkspace(
+    projectRef,
+    tab === "files" || tab === "chats" || tab === "prs",
+  );
   const space = workspace.spaces.find((candidate) => spaceHolds(candidate, projectRef));
   const lead = space?.lead;
   const copies = space?.copies.map((copy) => {
@@ -47,20 +56,51 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
       ...(repository ? { repository } : {}),
     };
   });
-  const catchUpProject = lead && scopeProjectRef(lead.ref.environmentId, lead.thread.projectId);
+  const leadCopy = copies?.find(
+    (copy) =>
+      copy.environmentId === lead?.ref.environmentId && copy.projectId === lead.thread.projectId,
+  );
+  const feedPath = import.meta.env.VITE_WORKSPACE_SPACE_FEED_PATH;
   const resources = useSpaceResources(projectRef, {
-    feedPath: import.meta.env.VITE_WORKSPACE_SPACE_FEED_PATH,
+    feedPath,
     ...(copies ? { copies } : {}),
-    ...(catchUpProject ? { catchUpProject } : {}),
+    enabled: tab === "files" || tab === "meetings",
+  });
+  const leadFeed = useSpaceResources(leadCopy ?? projectRef, {
+    feedPath,
+    ...(leadCopy ? { copies: [leadCopy] } : {}),
+    enabled: tab === "overview" && leadCopy !== undefined,
   });
   const machines = environments.filter((environment) =>
     space?.copies.some((copy) => copy.environmentId === environment.environmentId),
   );
+  const machineLabel = (id: EnvironmentId) =>
+    environments.find(({ environmentId }) => environmentId === id)?.label;
   const decisions = useWorkspaceDecisions(space ? [space] : []);
-  const inventory = useSpaceInventory(space?.threads ?? []);
+  const inventory = useSpaceInventory(
+    space,
+    spaceHistory.history,
+    tab === "overview" ? (lead?.ref ?? null) : null,
+    tab === "files",
+  );
   const automations = useSpaceAutomations(copies ?? []);
   const feedFiles = resources.status === "ready" ? resources.data.files : [];
-  const files = [...feedFiles, ...inventory.files];
+  const files = distinctSpaceFiles([...feedFiles, ...inventory.files]);
+  const loadingHistory = spaceHistory.history.some(({ loading }) => loading);
+  const historyIncomplete = spaceHistory.history.some(({ hasUnloaded }) => hasUnloaded);
+  const failedHistory = spaceHistory.history.filter(({ unavailable }) => unavailable);
+  const filesKnown =
+    inventory.known &&
+    !inventory.loading &&
+    !inventory.offline.length &&
+    !inventory.unavailable.length &&
+    !historyIncomplete &&
+    !failedHistory.length &&
+    (resources.status === "disconnected" ||
+      (resources.status === "ready" && !resources.trouble && !resources.refreshing));
+  const fileMachineLabels = (ids: readonly EnvironmentId[]) => [
+    ...new Set(ids.map((id) => machineLabel(id) ?? "another machine")),
+  ];
 
   if (!space && !bootstrapped) return null;
 
@@ -68,15 +108,22 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
   const chats = space ? [...(lead ? [lead] : []), ...space.leadChildren, ...space.otherChats] : [];
   const pullRequests = space?.openPullRequests ?? [];
   const openDecisions = decisions.filter((row) => row.card.status === "open").length;
-  const counts: Readonly<Record<string, number>> = {
+  const counts: Readonly<Record<string, number | undefined>> = {
     overview: (space?.waiting.length ?? 0) + openDecisions,
-    chats: chats.length,
-    prs: pullRequests.length,
-    files: files.length,
-    automations: automations.reduce((sum, row) => sum + row.tasks.length, 0),
-    meetings: resources.status === "ready" ? resources.data.meetings.length : 0,
+    chats: historyIncomplete || failedHistory.length ? undefined : chats.length,
+    prs: historyIncomplete || failedHistory.length ? undefined : pullRequests.length,
+    files: filesKnown ? files.length : undefined,
+    automations: automations.every((row) => !row.loading && !row.unavailable)
+      ? automations.reduce((sum, row) => sum + row.tasks.length, 0)
+      : undefined,
+    meetings:
+      resources.status === "ready" &&
+      !resources.trouble &&
+      !resources.refreshing &&
+      !resources.data.notConnected?.includes("meetings")
+        ? resources.data.meetings.length
+        : undefined,
   };
-  const tab = selected.key === key && selected.hash === focusedRequest ? selected.tab : "overview";
   const tabs: ReadonlyArray<readonly [string, string]> = [
     ["overview", "Overview"],
     ["chats", "Chats"],
@@ -128,7 +175,7 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
                 aria-pressed={tab === id}
                 onClick={() => setSelected({ key, hash: focusedRequest, tab: id })}
               >
-                {label} <small>{counts[id]}</small>
+                {label} {counts[id] !== undefined ? <small>{counts[id]}</small> : null}
               </button>
             ))}
           </nav>
@@ -136,7 +183,7 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
         {tab === "overview" && lead && (
           <LeadCatchUp
             lead={lead}
-            catchUp={resources.status === "ready" ? resources.data.catchUp : undefined}
+            catchUp={leadFeed.status === "ready" ? leadFeed.data.catchUp : undefined}
             needsMe={space.waiting.length + openDecisions > 0}
             link={
               <Link to="/$environmentId/$threadId" params={buildThreadRouteParams(lead.ref)}>
@@ -148,7 +195,20 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
         )}
         {tab === "overview" && space && !lead && <p>Pin a thread to set a lead.</p>}
         {tab === "files" && (
-          <SpaceFiles resources={resources} files={files} loading={inventory.loading} />
+          <SpaceFiles
+            resources={resources}
+            files={files}
+            loading={inventory.loading || loadingHistory}
+            offline={fileMachineLabels(inventory.offline)}
+            unavailable={fileMachineLabels([
+              ...inventory.unavailable,
+              ...failedHistory.map(({ scope }) => scope.environmentId),
+            ])}
+            retry={() => {
+              inventory.retry();
+              spaceHistory.retry();
+            }}
+          />
         )}
         {tab === "meetings" && <SpaceMeetings resources={resources} />}
         {tab === "automations" && (
@@ -157,8 +217,23 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
             machineLabel={(id) => machines.find((machine) => machine.environmentId === id)?.label}
           />
         )}
-        {tab === "chats" && chats.length === 0 && <p>No active chats</p>}
-        {tab === "prs" && pullRequests.length === 0 && <p>No open pull requests</p>}
+        {(tab === "chats" || tab === "prs") && loadingHistory && (
+          <p role="status">Loading older chats…</p>
+        )}
+        {(tab === "chats" || tab === "prs") && failedHistory.length > 0 && (
+          <div>
+            <p role="status">Older chats are unavailable.</p>
+            <Button variant="ghost" size="sm" onClick={spaceHistory.retry}>
+              Retry older chats
+            </Button>
+          </div>
+        )}
+        {tab === "chats" && chats.length === 0 && !loadingHistory && !failedHistory.length && (
+          <p>No active chats</p>
+        )}
+        {tab === "prs" && pullRequests.length === 0 && !loadingHistory && !failedHistory.length && (
+          <p>No open pull requests</p>
+        )}
         {tab === "overview" && space && (space.waiting.length > 0 || decisions.length > 0) ? (
           <section>
             <SectionHeading count={space.waiting.length + openDecisions}>

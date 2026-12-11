@@ -52,6 +52,8 @@ const icons = {
 
 const tileGrid =
   "grid grid-cols-[repeat(auto-fit,minmax(min(100%,10.5rem),1fr))] gap-x-3 gap-y-5 sm:grid-cols-2 lg:grid-cols-3";
+const galleryPageSize = 24;
+const changesPageSize = 12;
 const card = "rounded-xl border border-border bg-card";
 
 function FileTile({
@@ -146,6 +148,8 @@ function FileTile({
 
 function FilesGallery({ files }: { readonly files: readonly SpaceFile[] }) {
   const [filter, setFilter] = useState<FileFilter>("all");
+  const [galleryLimit, setGalleryLimit] = useState(galleryPageSize);
+  const [changesLimit, setChangesLimit] = useState(changesPageSize);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const previewId = useId();
   const trigger = useRef<HTMLButtonElement | null>(null);
@@ -241,6 +245,8 @@ function FilesGallery({ files }: { readonly files: readonly SpaceFile[] }) {
                 className="flex min-h-8 items-center gap-1.5 rounded-md px-2.5 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-xs"
                 onClick={() => {
                   setFilter(value);
+                  setGalleryLimit(galleryPageSize);
+                  setChangesLimit(changesPageSize);
                   if (
                     selected &&
                     !selected.pinned &&
@@ -256,22 +262,43 @@ function FilesGallery({ files }: { readonly files: readonly SpaceFile[] }) {
             ))}
           </div>
           {selected && !selected.pinned ? preview : null}
-          {visible.length > 0 ? <ul className={tileGrid}>{visible.map(tile)}</ul> : null}
+          {visible.length > 0 ? (
+            <ul className={tileGrid}>{visible.slice(0, galleryLimit).map(tile)}</ul>
+          ) : null}
+          {visible.length > galleryLimit ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setGalleryLimit(galleryLimit + galleryPageSize)}
+            >
+              Show more files
+            </Button>
+          ) : null}
         </section>
       ) : null}
       {visibleChanges.length > 0 ? (
         <section>
           <h2 className="mb-2 text-sm font-semibold">Recent changes</h2>
           <ul className="divide-y divide-border">
-            {visibleChanges.map(
-              ({ id, name, change }) =>
+            {visibleChanges.slice(0, changesLimit).map(
+              ({ id, name, change, thread }) =>
                 change && (
                   <li key={id} className="flex items-center justify-between gap-3 py-2 text-sm">
-                    <span className="min-w-0 font-mono wrap-anywhere">{name}</span>
+                    <span className="min-w-0">
+                      <span className="block font-mono wrap-anywhere">{name}</span>
+                      {thread ? (
+                        <small className="text-muted-foreground">{thread.title}</small>
+                      ) : null}
+                    </span>
                     <Link
                       to="/$environmentId/$threadId"
                       params={buildThreadRouteParams(change.ref)}
                       className="shrink-0 underline"
+                      aria-label={
+                        thread
+                          ? `Open diff for ${name} in ${thread.title}`
+                          : `Open diff for ${name}`
+                      }
                       onClick={(event) => {
                         if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey)
                           return;
@@ -287,6 +314,15 @@ function FilesGallery({ files }: { readonly files: readonly SpaceFile[] }) {
                 ),
             )}
           </ul>
+          {visibleChanges.length > changesLimit ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setChangesLimit(changesLimit + changesPageSize)}
+            >
+              Show older changes
+            </Button>
+          ) : null}
         </section>
       ) : null}
     </div>
@@ -297,27 +333,64 @@ export function SpaceFiles({
   resources,
   files,
   loading = false,
+  offline = [],
+  unavailable = [],
+  retry,
 }: {
   readonly resources: SpaceResourceState;
   readonly files?: readonly SpaceFile[];
   readonly loading?: boolean;
+  readonly offline?: readonly string[];
+  readonly unavailable?: readonly string[];
+  readonly retry?: () => void;
 }) {
   const entries = files ?? (resources.status === "ready" ? resources.data.files : []);
-  if (entries.length > 0) {
-    const { environmentId, projectId } = resources.project;
-    return <FilesGallery key={JSON.stringify([environmentId, projectId])} files={entries} />;
-  }
-  if (loading || resources.status === "loading")
-    return (
-      <p role="status" className="text-sm text-muted-foreground">
-        Loading files…
-      </p>
-    );
-  if (resources.status === "ready" && resources.data.notConnected?.includes("files"))
-    return (
-      <p role="status" className="text-sm text-muted-foreground">
-        Not connected
-      </p>
-    );
-  return <p className="text-sm text-muted-foreground">No files yet.</p>;
+  const loadingFiles =
+    loading ||
+    resources.status === "loading" ||
+    (resources.status === "ready" && resources.refreshing);
+  const feedIssue = resources.status === "ready" ? resources.trouble : resources.status;
+  const issue =
+    feedIssue === "partial"
+      ? "Some files are unavailable."
+      : feedIssue === "unavailable"
+        ? "Files are unavailable."
+        : feedIssue === "offline"
+          ? "The file feed is offline."
+          : null;
+  const { environmentId, projectId } = resources.project;
+  const retryFiles = issue || offline.length > 0 || unavailable.length > 0;
+  return (
+    <>
+      {loadingFiles ? <p role="status">Loading files…</p> : null}
+      {issue ? <p role="status">{issue}</p> : null}
+      {offline.length > 0 ? (
+        <p role="status">{`Files are offline on ${offline.join(", ")}.`}</p>
+      ) : null}
+      {unavailable.length > 0 ? (
+        <p role="status">{`Files are unavailable on ${unavailable.join(", ")}.`}</p>
+      ) : null}
+      {retryFiles && (retry || resources.retry) ? (
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => {
+            retry?.();
+            resources.retry?.();
+          }}
+        >
+          Retry files
+        </Button>
+      ) : null}
+      {entries.length > 0 ? (
+        <FilesGallery key={JSON.stringify([environmentId, projectId])} files={entries} />
+      ) : !loadingFiles && !retryFiles ? (
+        <p className="text-sm text-muted-foreground">
+          {resources.status === "ready" && resources.data.notConnected?.includes("files")
+            ? "Not connected"
+            : "No files yet."}
+        </p>
+      ) : null}
+    </>
+  );
 }

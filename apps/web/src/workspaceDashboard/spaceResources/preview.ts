@@ -39,18 +39,44 @@ function allowedMime(kind: TextKind | MediaKind, type: string, file: SpaceFile) 
   );
 }
 
+export async function readFilePreview(
+  file: SpaceFile,
+  response: Response,
+  maxBytes = MEDIA_MAX_BYTES,
+): Promise<PreviewContent | null> {
+  const { kind } = describeFile(file);
+  const type = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  if (
+    kind === "unsupported" ||
+    !response.ok ||
+    response.status === 206 ||
+    !allowedMime(kind, type, file)
+  ) {
+    await response.body?.cancel();
+    return null;
+  }
+  const limit = previewLimit(file, kind, maxBytes);
+  const blob = await readSpaceBody(response, limit, type);
+  if (blob === null || blob.size === 0) return null;
+  return isText(kind) ? { kind, text: await blob.text() } : { kind, blob };
+}
+
+function previewLimit(file: SpaceFile, kind: TextKind | MediaKind, maxBytes: number) {
+  return Math.min(
+    maxBytes,
+    isText(kind) || (kind === "image" && isSvg(file)) ? SPACE_PREVIEW_TEXT_LIMIT : MEDIA_MAX_BYTES,
+  );
+}
+
 export async function loadSpacePreview(
   file: SpaceFile,
-  origin: string,
+  origin: string | null,
   signal: AbortSignal,
   maxBytes = MEDIA_MAX_BYTES,
 ): Promise<PreviewContent | null> {
   const { kind } = describeFile(file);
   if (kind === "unsupported" || file.preview === undefined) return null;
-  const limit = Math.min(
-    maxBytes,
-    isText(kind) || (kind === "image" && isSvg(file)) ? SPACE_PREVIEW_TEXT_LIMIT : MEDIA_MAX_BYTES,
-  );
+  const limit = previewLimit(file, kind, maxBytes);
   if (file.preview.type === "text") {
     const blob = new Blob([file.preview.text]);
     if (blob.size > limit) return null;
@@ -61,18 +87,11 @@ export async function loadSpacePreview(
     return null;
   }
 
-  const url = sameOriginUrl(file.preview.path, origin);
+  const url = origin === null ? null : sameOriginUrl(file.preview.path, origin);
   if (url === null || (file.sizeBytes !== undefined && file.sizeBytes > limit)) return null;
   try {
     const response = await fetchSpaceResponse(url.href, signal, 12_000);
-    const type = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
-    if (!response.ok || response.status === 206 || !allowedMime(kind, type, file)) {
-      await response.body?.cancel();
-      return null;
-    }
-    const blob = await readSpaceBody(response, limit, type);
-    if (blob === null || blob.size === 0) return null;
-    return isText(kind) ? { kind, text: await blob.text() } : { kind, blob };
+    return await readFilePreview(file, response, maxBytes);
   } catch {
     return null;
   }

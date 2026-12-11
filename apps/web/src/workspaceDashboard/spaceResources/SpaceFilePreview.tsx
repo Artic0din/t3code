@@ -1,14 +1,13 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Workspace dashboard copy is English-only. */
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { useAssetUrlState } from "~/assets/assetUrls";
 import { AudioPreview } from "~/components/files/AudioPreview";
 
 import { feedOrigin } from "../feedOrigin";
-import { describeFile, SPACE_PREVIEW_TEXT_LIMIT, type SpaceFile } from "./model";
-import { readSpaceBody } from "./resourceFetch";
-import { loadSpacePreview, staticHtmlPreview } from "./preview";
+import { type SpaceFile } from "./model";
+import { loadSpacePreview, readFilePreview, staticHtmlPreview } from "./preview";
 
 const BrowserDocumentFrame = lazy(() =>
   import("~/components/files/BrowserDocumentFrame").then((module) => ({
@@ -89,19 +88,13 @@ async function loadAssetPreview(
   signal: AbortSignal,
   maxBytes = 24 * 1024 * 1024,
 ): Promise<Content> {
-  const { kind } = describeFile(file);
-  if (kind === "unsupported") return null;
-  const text = kind === "text" || kind === "table" || kind === "html";
-  const limit = text ? Math.min(maxBytes, SPACE_PREVIEW_TEXT_LIMIT) : maxBytes;
-  if (file.sizeBytes !== undefined && file.sizeBytes > limit) return null;
+  if (file.sizeBytes !== undefined && file.sizeBytes > maxBytes) return null;
   const response = await fetch(url, {
     signal: AbortSignal.any([signal, AbortSignal.timeout(12_000)]),
     redirect: "error",
     credentials: "omit",
   });
-  const blob = await readSpaceBody(response, limit, file.mimeType);
-  if (!blob || blob.size === 0) return null;
-  return text ? { kind, text: await blob.text() } : { kind, blob };
+  return readFilePreview(file, response, maxBytes);
 }
 
 function AssetPreview({
@@ -114,16 +107,13 @@ function AssetPreview({
   readonly thumbnail: boolean;
 }) {
   const result = useAssetUrlState(asset.environmentId, asset.resource);
-  if (result._tag === "Success") {
-    return <LoadedPreview file={file} url={result.url} thumbnail={thumbnail} />;
-  }
-  if (thumbnail) return null;
-  return result._tag === "Failure" ? (
-    <p role="status" className="p-4 text-sm">
-      Preview unavailable.
-    </p>
-  ) : (
-    <PreviewLoading />
+  return (
+    <LoadedPreview
+      file={file}
+      url={result._tag === "Success" ? result.url : null}
+      unavailableAsset={result._tag === "Failure"}
+      thumbnail={thumbnail}
+    />
   );
 }
 
@@ -135,9 +125,9 @@ export function SpaceFilePreview({
   readonly thumbnail?: boolean;
 }) {
   return file.asset ? (
-    <AssetPreview file={file} asset={file.asset} thumbnail={thumbnail} />
+    <AssetPreview key={file.id} file={file} asset={file.asset} thumbnail={thumbnail} />
   ) : (
-    <LoadedPreview file={file} thumbnail={thumbnail} />
+    <LoadedPreview key={file.id} file={file} thumbnail={thumbnail} />
   );
 }
 
@@ -145,46 +135,54 @@ function LoadedPreview({
   file,
   url,
   thumbnail,
+  unavailableAsset = false,
 }: {
   readonly file: SpaceFile;
-  readonly url?: string;
+  readonly url?: string | null;
+  readonly unavailableAsset?: boolean;
   readonly thumbnail: boolean;
 }) {
-  const [loaded, setLoaded] = useState<{
-    readonly file: SpaceFile;
-    readonly preview: DisplayPreview | null;
-  }>();
-  const result = loaded?.file === file ? loaded.preview : undefined;
+  const [loaded, setLoaded] = useState<DisplayPreview | null>();
+  const successful = useRef(false);
+  const objectUrl = useRef<string | undefined>(undefined);
+  const load = useEffectEvent((signal: AbortSignal, maxBytes: number | undefined) =>
+    url
+      ? loadAssetPreview(file, url, signal, maxBytes)
+      : feedOrigin().then((origin) => loadSpacePreview(file, origin, signal, maxBytes)),
+  );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Load the opened file and release its object URL when the preview closes.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keep already loaded bytes across URL renewal and release them when the preview closes.
+  useEffect(
+    () => () => {
+      if (objectUrl.current !== undefined) URL.revokeObjectURL(objectUrl.current);
+    },
+    [],
+  );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read preview content when opened or after an unsuccessful signed URL changes.
   useEffect(() => {
+    if (successful.current || url === null) return;
     const controller = new AbortController();
-    let objectUrl: string | undefined;
-    const maxBytes = thumbnail ? 512 * 1024 : undefined;
-    const load = url
-      ? loadAssetPreview(file, url, controller.signal, maxBytes).catch(() => null)
-      : feedOrigin().then((origin) =>
-          origin === null && file.preview?.type !== "text"
-            ? null
-            : loadSpacePreview(file, origin ?? window.location.origin, controller.signal, maxBytes),
-        );
-    void load.then((preview) => {
-      if (controller.signal.aborted) return;
-      if (preview === null || "text" in preview) {
-        setLoaded({ file, preview });
-      } else {
-        objectUrl = URL.createObjectURL(preview.blob);
-        setLoaded({ file, preview: { kind: preview.kind, url: objectUrl } });
-      }
-    });
-    return () => {
-      controller.abort();
-      if (objectUrl !== undefined) URL.revokeObjectURL(objectUrl);
-    };
-  }, [file, thumbnail, url]);
+    void load(controller.signal, thumbnail ? 512 * 1024 : undefined)
+      .catch(() => null)
+      .then((preview) => {
+        if (controller.signal.aborted) return;
+        successful.current = preview !== null;
+        if (preview === null || "text" in preview) {
+          setLoaded(preview);
+        } else {
+          if (objectUrl.current !== undefined) URL.revokeObjectURL(objectUrl.current);
+          objectUrl.current = URL.createObjectURL(preview.blob);
+          setLoaded({ kind: preview.kind, url: objectUrl.current });
+        }
+      });
+    return () => controller.abort();
+  }, [thumbnail, url]);
 
+  const result = loaded === undefined && unavailableAsset ? null : loaded;
   function unavailable() {
-    setLoaded({ file, preview: null });
+    successful.current = false;
+    setLoaded(null);
   }
 
   if (thumbnail && !result) return null;

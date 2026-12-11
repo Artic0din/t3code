@@ -3,6 +3,7 @@ import type {
   AssetResource,
   EnvironmentId,
   RunId,
+  ProjectId,
   ScopedThreadRef,
   ScopedProjectRef as ProjectRef,
 } from "@t3tools/contracts";
@@ -47,15 +48,28 @@ const data = Schema.Struct({
 
 export type SpaceResourceData = typeof data.Type;
 export type SpaceFile = typeof file.Type & {
+  readonly thread?: {
+    readonly ref: ScopedThreadRef;
+    readonly projectId: ProjectId;
+    readonly title: string;
+  };
   readonly asset?: { readonly environmentId: EnvironmentId; readonly resource: AssetResource };
   readonly change?: { readonly ref: ScopedThreadRef; readonly runId: RunId; readonly path: string };
 };
 export type SpaceMeeting = typeof meeting.Type;
 
-export type SpaceResourceState =
-  | { readonly status: "loading"; readonly project: ProjectRef }
-  | { readonly status: "unavailable"; readonly project: ProjectRef }
-  | { readonly status: "ready"; readonly project: ProjectRef; readonly data: SpaceResourceData };
+export type SpaceResourceState = {
+  readonly project: ProjectRef;
+  readonly retry?: () => void;
+} & (
+  | { readonly status: "loading" | "unavailable" | "offline" | "disconnected" }
+  | {
+      readonly status: "ready";
+      readonly data: SpaceResourceData;
+      readonly refreshing?: boolean;
+      readonly trouble?: "partial" | "unavailable" | "offline";
+    }
+);
 
 export function sameProject(left: ProjectRef, right: ProjectRef) {
   return left.environmentId === right.environmentId && left.projectId === right.projectId;

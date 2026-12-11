@@ -22,8 +22,8 @@ const projectTasksAtom = Atom.family((key: string) =>
         key,
         project,
         tasks: data?.tasks.filter((task) => task.projectId === project.projectId) ?? [],
-        loading: data === null && result._tag !== "Failure",
-        unavailable: data === null && result._tag === "Failure",
+        loading: result.waiting || result._tag === "Initial",
+        unavailable: result._tag === "Failure",
       };
     }),
   ),
