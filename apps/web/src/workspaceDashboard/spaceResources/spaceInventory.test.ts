@@ -12,7 +12,7 @@ import { expect, it } from "vite-plus/test";
 
 import { makeThreadProjectionFixture } from "../../test-fixtures";
 import { fixtureTime, local } from "../fixtures.test-support";
-import { filesFromThread } from "./spaceInventory";
+import { filesFromThread, leavesOutFiles } from "./spaceInventory";
 
 it("S19: lists stored attachments and links the newest checkpoint's changed file to its turn", () => {
   const threadId = ThreadId.make("release");
@@ -78,4 +78,36 @@ it("S19: lists stored attachments and links the newest checkpoint's changed file
       change: { ref: { environmentId: local, threadId }, runId, path: "notes/changes.md" },
     }),
   ]);
+});
+
+it.each([
+  ["the chat's own folder", 1],
+  ["another repository", null],
+])("notices changed files in %s that the server left out", (_, appRunOrdinal) => {
+  const leftOut = (total: number | undefined, status: "ready" | "stale" = "ready") =>
+    leavesOutFiles({
+      checkpoints: [
+        {
+          id: CheckpointId.make("checkpoint"),
+          threadId: ThreadId.make("release"),
+          scopeId: CheckpointScopeId.make("scope"),
+          runId: RunId.make("verification"),
+          nodeId: NodeId.make("node"),
+          appRunOrdinal,
+          ordinalWithinScope: 1,
+          parentCheckpointId: null,
+          ref: CheckpointRef.make("refs/checkpoints/verification"),
+          status,
+          capturedAt: DateTime.makeUnsafe(fixtureTime),
+          files: [{ path: "notes/changes.md", kind: "modified", additions: 2, deletions: 1 }],
+          ...(total === undefined
+            ? {}
+            : { filesTotal: { count: total, additions: 2, deletions: 1 } }),
+        },
+      ],
+    });
+  expect(leftOut(undefined)).toBe(false);
+  expect(leftOut(1)).toBe(false);
+  expect(leftOut(201)).toBe(true);
+  expect(leftOut(201, "stale")).toBe(false);
 });

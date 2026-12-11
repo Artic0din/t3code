@@ -341,7 +341,7 @@ export function SpaceFiles({
   resources,
   files,
   loading = false,
-  older = false,
+  partial = false,
   offline = [],
   unavailable = [],
   retry,
@@ -349,8 +349,8 @@ export function SpaceFiles({
   readonly resources: SpaceResourceState;
   readonly files?: readonly SpaceFile[];
   readonly loading?: boolean;
-  /** Whether chats hold older files than `files` lists. */
-  readonly older?: boolean;
+  /** Whether chats hold more files than `files` lists. */
+  readonly partial?: boolean;
   readonly offline?: readonly string[];
   readonly unavailable?: readonly string[];
   readonly retry?: () => void;
@@ -371,7 +371,7 @@ export function SpaceFiles({
           : null;
   const { environmentId, projectId } = resources.project;
   const retryFiles = issue || offline.length > 0 || unavailable.length > 0;
-  const complete = !loadingFiles && !retryFiles && !older;
+  const complete = !loadingFiles && !retryFiles && !partial;
   return (
     <>
       {loadingFiles ? <p role="status">Loading files…</p> : null}
@@ -407,7 +407,7 @@ export function SpaceFiles({
             : "No files yet."}
         </p>
       ) : null}
-      {older ? <p className="text-sm text-muted-foreground">Older files aren't listed.</p> : null}
+      {partial ? <p className="text-sm text-muted-foreground">Some files aren't listed.</p> : null}
     </>
   );
 }

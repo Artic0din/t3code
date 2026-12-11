@@ -124,10 +124,11 @@ export function SpaceFilePreview({
   readonly file: SpaceFile;
   readonly thumbnail?: boolean;
 }) {
+  const revision = JSON.stringify([file.id, file.updatedAt, file.preview]);
   return file.asset ? (
-    <AssetPreview key={file.id} file={file} asset={file.asset} thumbnail={thumbnail} />
+    <AssetPreview key={revision} file={file} asset={file.asset} thumbnail={thumbnail} />
   ) : (
-    <LoadedPreview key={file.id} file={file} thumbnail={thumbnail} />
+    <LoadedPreview key={revision} file={file} thumbnail={thumbnail} />
   );
 }
 
