@@ -1,4 +1,4 @@
-import type { ScopedProjectRef } from "@t3tools/contracts";
+import { RunId, ThreadId, type ScopedProjectRef } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, fakeTimers, render } from "../../../test/render";
@@ -344,4 +344,28 @@ it("rejects an attachment whose response type disagrees with its file type", asy
   await screen.getByRole("button", { name: file.name }).click();
   await expect.element(screen.getByText("Preview unavailable.")).toBeVisible();
   await expect.element(screen.getByRole("cell", { name: "Ready" })).not.toBeInTheDocument();
+});
+
+it("S19: labels each diff by file and chat and pages back through recent changes", async () => {
+  const ref = { environmentId: fixtureProject.environmentId, threadId: ThreadId.make("release") };
+  const files = Array.from({ length: 13 }, (_, index) => {
+    const path = `change-${index + 1}.md`;
+    return {
+      id: path,
+      name: path,
+      thread: { ref, projectId: fixtureProject.projectId, title: "Release chat" },
+      change: { ref, runId: RunId.make("run"), path },
+    };
+  });
+  await using screen = await render(
+    <SpaceFiles resources={{ status: "disconnected", project: fixtureProject }} files={files} />,
+  );
+  expect(screen.getByText("change-13.md").query()).toBeNull();
+  await expect
+    .element(screen.getByRole("link", { name: "Open diff for change-1.md in Release chat" }))
+    .toBeVisible();
+  await screen.getByRole("button", { name: "Show older changes" }).click();
+  await expect
+    .element(screen.getByRole("link", { name: "Open diff for change-13.md in Release chat" }))
+    .toBeVisible();
 });
