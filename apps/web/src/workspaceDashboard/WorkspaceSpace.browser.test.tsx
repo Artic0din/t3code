@@ -318,6 +318,38 @@ it("S4: withholds counts for resources whose state is unknown", async () => {
     .toBeVisible();
 });
 
+it("S4: leaves the count off Files when no chat holds one and the feed has none connected", async () => {
+  const owner = project("unknown");
+  const { registry, detailSubscription } = setup([], [owner]);
+  using _detail = detailSubscription;
+  using env = new DisposableStack();
+  vi.stubEnv("VITE_WORKSPACE_SPACE_FEED_PATH", "/__space-test-feed");
+  env.defer(() => void vi.unstubAllEnvs());
+  // The server's answer for a Space it does not know.
+  using _fetch = vi.spyOn(window, "fetch").mockImplementation(async (input) => {
+    const url = new URL(String(input), window.location.origin);
+    if (url.pathname !== "/__space-test-feed") return new Response(null, { status: 404 });
+    return Response.json({
+      project: {
+        environmentId: url.searchParams.get("environmentId"),
+        projectId: url.searchParams.get("projectId"),
+      },
+      files: [],
+      meetings: [],
+      notConnected: ["files", "meetings"],
+    });
+  });
+  await using screen = await render(
+    <RegistryContext.Provider value={registry}>
+      <WorkspaceSpace projectRef={{ environmentId: owner.environmentId, projectId: owner.id }} />
+    </RegistryContext.Provider>,
+  );
+  const tabs = screen.getByRole("navigation", { name: "Space sections" });
+  await tabs.getByRole("button", { name: /^Files/ }).click();
+  await expect.element(screen.getByText("Not connected", { exact: true })).toBeVisible();
+  await expect.element(tabs.getByRole("button", { name: "Files", exact: true })).toBeVisible();
+});
+
 it("S14: keeps a replaced lead's files, PRs and finished chats across a reload", async () => {
   const owner = project("rollover", local, "Atlas");
   const when = DateTime.makeUnsafe(fixtureTime);

@@ -96,7 +96,13 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
     inventory.complete &&
     history.ready &&
     (resources.status === "disconnected" ||
-      (resources.status === "ready" && !resources.trouble && !resources.refreshing));
+      (resources.status === "ready" && !resources.trouble && !resources.refreshing)) &&
+    // The Files panel says "Not connected" then, not that there are none.
+    !(
+      files.length === 0 &&
+      resources.status === "ready" &&
+      resources.data.notConnected?.includes("files")
+    );
   const machineLabels = (ids: readonly EnvironmentId[]) => [
     ...new Set(ids.map((id) => machineLabel(id) ?? "another machine")),
   ];
