@@ -1,0 +1,161 @@
+[data-decision-card] {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--foreground, CanvasText);
+  background: var(--card, Canvas);
+  border: 1px solid var(--border, color-mix(in srgb, CanvasText 16%, Canvas));
+  border-radius: 0.75rem;
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+[data-decision-card]:focus-visible {
+  outline: 2px solid var(--ring, Highlight);
+  outline-offset: 2px;
+}
+[data-decision-card] > header {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  padding: 0.375rem 0.75rem;
+  min-height: 2.5rem;
+  border-bottom: 1px solid var(--border, color-mix(in srgb, CanvasText 16%, Canvas));
+  background: var(--dashboard-band, var(--muted, color-mix(in srgb, CanvasText 6%, Canvas)));
+}
+[data-decision-card] h3 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: inherit;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+[data-decision-project-mark] {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 1.25rem;
+  height: 1.25rem;
+  border-radius: 0.25rem;
+  background: var(--card, Canvas);
+}
+[data-decision-card] svg {
+  width: 0.875rem;
+  height: 0.875rem;
+  flex-shrink: 0;
+}
+[data-decision-icon-actions],
+[data-decision-actions] {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+[data-decision-icon-actions] {
+  flex-wrap: nowrap;
+}
+[data-decision-card] button,
+[data-decision-actions] a,
+[data-decision-receipt] a {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  justify-content: center;
+  min-width: 0;
+  min-height: 1.875rem;
+  max-width: 100%;
+  padding: 0.2rem 0.625rem;
+  color: inherit;
+  background: var(--card, Canvas);
+  border: 1px solid var(--border, color-mix(in srgb, CanvasText 16%, Canvas));
+  border-radius: 0.45rem;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+[data-decision-card] [data-decision-icon-actions] button {
+  width: 1.875rem;
+  padding: 0;
+  color: var(--muted-foreground, GrayText);
+  background: transparent;
+  border-color: transparent;
+}
+[data-decision-card] button[data-primary] {
+  color: var(--primary-foreground, Canvas);
+  background: var(--primary, CanvasText);
+  border-color: transparent;
+}
+[data-decision-card] button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+[data-decision-card] button:enabled:hover,
+[data-decision-actions] a:hover,
+[data-decision-receipt] a:hover {
+  background: var(--accent, color-mix(in srgb, CanvasText 8%, Canvas));
+}
+[data-decision-card] button[data-primary]:enabled:hover {
+  background: color-mix(in srgb, var(--primary, CanvasText) 88%, var(--card, Canvas));
+}
+[data-decision-card] :is(button, a, textarea, input):focus-visible {
+  outline: 2px solid var(--ring, Highlight);
+  outline-offset: 2px;
+}
+[data-decision-body],
+[data-decision-receipt] {
+  padding: 0.75rem;
+  overflow-wrap: anywhere;
+}
+[data-decision-body] {
+  display: grid;
+  gap: 0.45rem;
+}
+[data-decision-body] p {
+  margin: 0;
+}
+[data-decision-context] {
+  color: var(--muted-foreground, GrayText);
+  font-size: 0.8125rem;
+}
+[data-decision-context] strong {
+  color: var(--foreground, CanvasText);
+  font-weight: 600;
+}
+[data-decision-draft] {
+  padding: 0.5rem 0.625rem;
+  background: var(--dashboard-inset, var(--muted, color-mix(in srgb, CanvasText 6%, Canvas)));
+  border-radius: 0.375rem;
+  white-space: pre-wrap;
+}
+[data-decision-panel]:not([hidden]) {
+  display: grid;
+  justify-items: start;
+  gap: 0.5rem;
+  margin-top: 0.25rem;
+  padding-top: 0.625rem;
+  border-top: 1px solid var(--border, color-mix(in srgb, CanvasText 16%, Canvas));
+}
+[data-decision-panel] label:not([data-decision-reason]) {
+  display: grid;
+  gap: 0.25rem;
+  width: 100%;
+}
+[data-decision-panel] textarea {
+  width: 100%;
+  padding: 0.375rem 0.5rem;
+  border: 1px solid var(--border, color-mix(in srgb, CanvasText 16%, Canvas));
+  border-radius: 0.375rem;
+  background: var(--background, Canvas);
+}
+[data-decision-panel] fieldset {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 0;
+}
+[data-decision-reason],
+[data-decision-receipt] {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+[data-decision-receipt] span {
+  flex: 1;
+}

@@ -10,20 +10,28 @@ import {
   imagesToAttachBesidePastedText,
   shouldHandleComposerAttachmentPaste,
 } from "../components/chat/composerAttachmentFiles";
+import { ProjectDecision, useHiddenDecisions, useWorkspaceDecisions } from "./WorkspaceDecisions";
+import { decisionAnchor } from "./decisionQueue";
+import { SpaceCatchUp, SpaceFiles, SpaceMeetings, useSpaceResources } from "./spaceResources";
+import { SpaceAutomations } from "./SpaceAutomations";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
-import type { ScopedProjectRef } from "@t3tools/contracts";
+import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
+import {
+  resolveEnvironmentMachineKind,
+  type ScopedProjectRef,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
-import { T, part, plural, useGT } from "gt-react";
+import { T, part, plural, useGT, useLocale } from "gt-react";
 import {
   ActivityIcon,
-  ArrowLeftIcon,
+  ArrowRightIcon,
   ArrowUpIcon,
-  ArrowUpRightIcon,
   BookOpenIcon,
   ChartNoAxesColumnIncreasingIcon,
   ChevronDownIcon,
-  FolderIcon,
   HouseIcon,
   KeyboardIcon,
   LayoutGridIcon,
@@ -42,10 +50,10 @@ import { RelativeTime } from "../components/RelativeTime";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { NoProjectsHero } from "../components/NoProjectsHero";
 import { sortScopedProjectsForSidebar, useSnoozeWakeClock } from "../components/Sidebar.logic";
+import { EnvironmentMachineIcon } from "../components/EnvironmentMachineIcon";
 import { WorkspacePageContainer } from "../components/WorkspacePageContainer";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { PullRequestGlyph } from "../components/pullRequest/pullRequestIcons";
-import { Button } from "../components/ui/button";
 import { SidebarInset, SidebarTrigger } from "../components/ui/sidebar";
 import { isElectron } from "../env";
 import { useNowMinute } from "../hooks/useNowMinute";
@@ -54,25 +62,48 @@ import { observeResize } from "../lib/observeResize";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import {
   useAllEnvironmentShellsBootstrapped,
+  useProject,
   useProjects,
+  useQuietThreadShell,
   useQuietThreadShells,
 } from "../state/entities";
-import { useEnvironments } from "../state/environments";
+import { useEnvironment, useEnvironments } from "../state/environments";
+import { environmentThreadShells } from "../state/threads";
 import { buildThreadRouteParams } from "../threadRoutes";
-import { deriveWorkspace, isWorkspaceProject, type Space } from "./model";
+import { deriveWorkspace, isWorkspaceProject, type Space, type WorkspaceThread } from "./model";
 import { RequestQueue, requestAnchor } from "./RequestQueue";
+import { useRailShortcuts } from "./useRailShortcuts";
+import { useHiddenRequests } from "./hiddenRequests";
+import "@fontsource-variable/newsreader/opsz.css";
+import "@fontsource-variable/commissioner";
 import "./workspaceDashboard.css";
 
-const rowClass =
-  "flex min-w-0 items-center gap-3 rounded-md px-2 py-3 text-base outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
+// English spells small counts out. Other languages inflect the number, so they keep digits.
+const smallNumbers = "Zero One Two Three Four Five Six Seven Eight Nine Ten".split(" ");
 
 function useWorkspace() {
   const projects = useProjects();
   const threads = useQuietThreadShells();
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
   const now = useSnoozeWakeClock(threads);
-  const workspace = deriveWorkspace(projects, threads, now);
-  return { workspace, projects, threads, bootstrapped };
+  const { isHidden, showAll } = useHiddenRequests();
+  const workspace = deriveWorkspace(projects, threads, now, isHidden);
+  return { workspace, bootstrapped, showHidden: showAll };
+}
+
+/** Whether this thread leads its Space. Lead chats open inside the workspace. */
+export function useIsLeadChat(ref: ScopedThreadRef | null) {
+  const thread = useQuietThreadShell(ref);
+  const project = useProject(
+    thread?.pinnedAt == null ? null : scopeProjectRef(thread.environmentId, thread.projectId),
+  );
+  return useAtomValue(
+    environmentThreadShells.quietThreadShellsAtom,
+    (threads) =>
+      thread !== null &&
+      project !== null &&
+      deriveWorkspace([project], threads, 0).spaces[0]?.lead?.ref.threadId === thread.id,
+  );
 }
 
 const fridayComposerId = "workspace-friday-prompt";
@@ -124,15 +155,23 @@ function CompactSpaceLink({
   readonly showActivity?: boolean;
 }) {
   const gt = useGT();
+  const machine = useEnvironment(space.ref.environmentId);
   const details = (
     <>
       <SpaceMark project={space.project} />
       <span>{space.project.title}</span>
       {showActivity ? (
         <small>
-          {space.workingCount > 0 ? gt`${{ count: space.workingCount }} running` : null}
-          {space.workingCount > 0 ? " · " : null}
-          <RelativeTime compact timestamp={space.updatedAt} />
+          {space.workingCount > 0 ? (
+            <>
+              {gt`${{ count: space.workingCount }} running`}
+              {" · "}
+            </>
+          ) : null}
+          <MachineMark machine={machine} />
+          <time dateTime={space.updatedAt}>
+            <RelativeTime compact timestamp={space.updatedAt} />
+          </time>
         </small>
       ) : null}
     </>
@@ -198,6 +237,17 @@ export function WorkspaceHomeRail() {
     void navigate({ to: "/", hash: fridayComposerId });
   }
 
+  const decisions = useWorkspaceDecisions(workspace.spaces);
+  const needsMe =
+    workspace.waiting.length + decisions.filter((row) => row.card.status === "open").length;
+  const recent =
+    pathname === "/" || pathname.startsWith("/spaces") || pathname === "/pulse"
+      ? []
+      : workspace.spaces
+          .flatMap((space) => [...space.leadChildren, ...space.otherChats])
+          .toSorted((a, b) => b.thread.updatedAt.localeCompare(a.thread.updatedAt))
+          .slice(0, 8);
+
   const groups =
     environments.length > 1
       ? environments.map((environment) => ({
@@ -221,6 +271,11 @@ export function WorkspaceHomeRail() {
             },
           ]
         : [{ id: "all", label: "", spaces: workspace.spaces }];
+
+  useRailShortcuts([
+    ...groups.flatMap((group) => group.spaces).flatMap((space) => space.lead?.ref ?? []),
+    ...recent.map((row) => row.ref),
+  ]);
 
   return (
     <div data-workspace-home-rail="">
@@ -258,13 +313,13 @@ export function WorkspaceHomeRail() {
           <HouseIcon />
           {gt({ context: "the home screen" })`Home`}
         </Link>
-        <Link to="/spaces">
+        <Link to="/spaces" activeOptions={{ exact: true }}>
           <LayoutGridIcon />
           <T>Spaces</T>
         </Link>
-        <Link to="/settings/devices">
+        <Link to="/pulse">
           <ActivityIcon />
-          <T>Devices</T>
+          <T>Pulse</T>
         </Link>
         <button type="button" disabled={!destination || opening} onClick={() => void start("$")}>
           <BookOpenIcon />
@@ -280,8 +335,13 @@ export function WorkspaceHomeRail() {
         <details open>
           <summary>
             <ChevronDownIcon />
-            <T>Needs me</T> <b>{workspace.waiting.length}</b>
+            <T>Needs me</T> {needsMe > 0 ? <b>{needsMe}</b> : null}
           </summary>
+          {needsMe === 0 ? (
+            <p data-home-rail-caught-up="">
+              <T>All caught up</T>
+            </p>
+          ) : null}
           {workspace.waiting.map((request) => {
             const subtitle = (
               <>
@@ -331,6 +391,29 @@ export function WorkspaceHomeRail() {
               </Link>
             );
           })}
+          {decisions.map(({ card, space }) => (
+            <Link
+              key={card.key}
+              data-home-rail-request=""
+              to="/spaces/$environmentId/$projectId"
+              params={space.ref}
+              hash={decisionAnchor(card)}
+            >
+              {card.status === "open" ? <i data-home-attention-dot="" aria-hidden="true" /> : null}
+              <span>
+                <strong>{card.title}</strong>
+                <small>
+                  {space.project.title}
+                  {card.status === "sent" ? (
+                    <>
+                      {" "}
+                      · <T>Sent</T>
+                    </>
+                  ) : null}
+                </small>
+              </span>
+            </Link>
+          ))}
         </details>
         <details open>
           <summary>
@@ -348,6 +431,24 @@ export function WorkspaceHomeRail() {
               </div>
             ))}
         </details>
+        {recent.length > 0 && (
+          <details open>
+            <summary>
+              <ChevronDownIcon />
+              <T>Recents</T>
+            </summary>
+            {recent.map((row) => (
+              <Link
+                key={threadKey(row.ref)}
+                data-home-recent=""
+                to="/$environmentId/$threadId"
+                params={buildThreadRouteParams(row.ref)}
+              >
+                {row.thread.title}
+              </Link>
+            ))}
+          </details>
+        )}
       </div>
       <footer data-home-rail-footer="">
         <Link to="/settings">
@@ -406,7 +507,10 @@ function FridayComposer({ projectRef }: { readonly projectRef?: ScopedProjectRef
     setStatus("ready");
     setFiles((current) => [...current, ...Array.from(incoming)]);
   };
-  const placeholder = projectRef ? gt`Start a chat in this space…` : gt`Ask Friday anything…`;
+  const project = useProject(projectRef ?? null);
+  const placeholder = project
+    ? gt`Ask anything in ${{ space: project.title }}…`
+    : gt`Ask Friday anything…`;
 
   async function handoff() {
     if (opening.current || (!prompt.trim() && files.length === 0)) return;
@@ -557,13 +661,12 @@ function FridayComposer({ projectRef }: { readonly projectRef?: ScopedProjectRef
 
 export function WorkspaceHome() {
   const gt = useGT();
-  const name = useContext(AccountGivenNameContext);
-  const { workspace, bootstrapped } = useWorkspace();
+  const locale = useLocale();
+  const name = useContext(AccountGivenNameContext) || import.meta.env.VITE_WORKSPACE_OWNER;
+  const { workspace, bootstrapped, showHidden } = useWorkspace();
   const { spaces, waiting, running } = workspace;
-  const { environments } = useEnvironments();
-  const environmentLabels = new Map(
-    environments.map((entry) => [entry.environmentId, entry.label]),
-  );
+  const hiddenDecisions = useHiddenDecisions();
+  const hiddenCount = workspace.hiddenCount + hiddenDecisions.count;
   const hour = new Date(useNowMinute() + "Z").getHours();
   const greeting =
     hour < 12
@@ -577,7 +680,19 @@ export function WorkspaceHome() {
         : name
           ? gt`Good evening,`
           : gt`Good evening`;
-  const ready = waiting.length;
+  const decisions = useWorkspaceDecisions(spaces);
+  const openDecisions = decisions.filter((row) => row.card.status === "open");
+  const ready = waiting.length + openDecisions.length;
+  const readyCount = gt`${plural(
+    { count: ready },
+    {
+      one: part`${{ count: ready }} thing is ready for you.`,
+      other: part`${{ count: ready }} things are ready for you.`,
+    },
+  )}`;
+  const readyText = locale.startsWith("en")
+    ? readyCount.replace(/^\d+/, (digits) => smallNumbers[Number(digits)] ?? digits)
+    : readyCount;
   const homeTitle = gt({ context: "the home screen" })`Home`;
 
   if (spaces.length === 0) return bootstrapped ? <NoProjectsHero /> : null;
@@ -599,15 +714,9 @@ export function WorkspaceHome() {
                   {name && <span>{name}</span>}
                 </h1>
                 <p>
-                  <T>Checked across your spaces.</T>
+                  <T>Checked across your spaces, PRs, and machines.</T>
                   <br />
-                  <span>{gt`${plural(
-                    { count: ready },
-                    {
-                      one: part`${{ count: ready }} thing is ready for you.`,
-                      other: part`${{ count: ready }} things are ready for you.`,
-                    },
-                  )}`}</span>
+                  <span>{readyText}</span>
                 </p>
               </header>
               {ready > 0 ? (
@@ -619,6 +728,23 @@ export function WorkspaceHome() {
                           <SpaceMark project={request.project} />
                         </span>
                         {request.thread.title}
+                      </button>
+                    </li>
+                  ))}
+                  {openDecisions.map(({ card, space }) => (
+                    <li key={card.key}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = document.getElementById(decisionAnchor(card));
+                          target?.focus({ preventScroll: true });
+                          target?.scrollIntoView({ block: "nearest" });
+                        }}
+                      >
+                        <span data-home-project-mark="">
+                          <SpaceMark project={space.project} />
+                        </span>
+                        {card.title}
                       </button>
                     </li>
                   ))}
@@ -642,20 +768,41 @@ export function WorkspaceHome() {
               </section>
             </div>
             <section data-workspace-home-requests="" aria-label={gt`Needs me`}>
-              {ready > 0 ? (
-                <RequestQueue requests={waiting} />
-              ) : (
+              {waiting.length > 0 && <RequestQueue requests={waiting} />}
+              {decisions.map(({ card, space, thread, actions }) => (
+                <ProjectDecision
+                  key={card.key}
+                  card={card}
+                  space={space}
+                  actions={actions}
+                  threadLabel={thread.title}
+                  mark={<SpaceMark project={space.project} />}
+                />
+              ))}
+              {ready === 0 && decisions.length === 0 && (
                 <p data-home-empty-requests="">
                   <T>No pending requests</T>
                 </p>
               )}
+              {hiddenCount > 0 ? (
+                <button
+                  type="button"
+                  data-home-show-hidden=""
+                  onClick={() => {
+                    showHidden();
+                    hiddenDecisions.showAll?.();
+                  }}
+                >
+                  {gt`Show hidden (${{ count: hiddenCount }})`}
+                </button>
+              ) : null}
             </section>
             {running.length > 0 ? (
               <section className="col-span-full">
                 <SectionHeading>
                   <T>Running chats</T>
                 </SectionHeading>
-                <ThreadRows rows={running} environmentLabels={environmentLabels} showProject />
+                <ThreadRows rows={running} showProject />
               </section>
             ) : null}
           </div>
@@ -669,138 +816,226 @@ export function WorkspaceHome() {
 export function WorkspaceSpaces() {
   const gt = useGT();
   const { workspace } = useWorkspace();
-  const { environments } = useEnvironments();
-  const labels = new Map(
-    environments.map((environment) => [environment.environmentId, environment.label]),
-  );
   return (
     <DashboardPage title={gt`Spaces`}>
-      <h1 className="text-3xl font-semibold">
-        <T>Spaces</T>
-      </h1>
-      <ul className="divide-y divide-border border-y border-border">
-        {workspace.spaces.map((space) => (
-          <SpaceRow
-            key={projectKey(space.ref)}
-            space={space}
-            environmentLabel={
-              environments.length > 1 ? labels.get(space.ref.environmentId) : undefined
-            }
-          />
-        ))}
-      </ul>
+      <div data-spaces="">
+        <h1>
+          <T>Spaces</T>
+        </h1>
+        <ul data-space-rows="">
+          {workspace.spaces.map((space) => (
+            <SpaceRow key={projectKey(space.ref)} space={space} />
+          ))}
+        </ul>
+      </div>
     </DashboardPage>
   );
 }
 
 export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProjectRef }) {
   const gt = useGT();
+  const machine = useEnvironment(projectRef.environmentId);
+  const [selected, setSelected] = useState({ key: "", hash: "", tab: "overview" });
+  const resources = useSpaceResources(projectRef, {
+    feedPath: import.meta.env.VITE_WORKSPACE_SPACE_FEED_PATH,
+  });
   const { workspace, bootstrapped } = useWorkspace();
   const focusedRequest = useLocation({ select: (location) => location.hash });
-  const { environments } = useEnvironments();
-  const environmentLabels = new Map(
-    environments.map((environment) => [environment.environmentId, environment.label]),
-  );
   const key = projectKey(projectRef);
   const space = workspace.spaces.find((candidate) => projectKey(candidate.ref) === key);
+
+  const decisions = useWorkspaceDecisions(space ? [space] : []);
 
   if (!space && !bootstrapped) return null;
 
   const title = space?.project.title ?? gt`Space unavailable`;
   const lead = space?.lead;
+  const leadMessage = lead ? latestMessage(lead) : undefined;
+  const chats = space ? [...(lead ? [lead] : []), ...space.leadChildren, ...space.otherChats] : [];
+  const pullRequests = space?.openPullRequests ?? [];
+  const openDecisions = decisions.filter((row) => row.card.status === "open").length;
+  const counts: Readonly<Record<string, number>> = {
+    chats: chats.length,
+    prs: pullRequests.length,
+    files: resources.status === "ready" ? resources.data.files.length : 0,
+    meetings: resources.status === "ready" ? resources.data.meetings.length : 0,
+  };
+  const tab = selected.key === key && selected.hash === focusedRequest ? selected.tab : "overview";
+  const tabs: ReadonlyArray<readonly [string, string]> = [
+    ["overview", gt`Overview`],
+    ["chats", gt`Chats`],
+    ["prs", gt`PRs`],
+    ["files", gt`Files`],
+    ["meetings", gt`Meetings`],
+    ["automations", gt`Automations`],
+  ];
   return (
     <DashboardPage
       title={title}
-
       composer={space ? <FridayComposer key={key} projectRef={projectRef} /> : undefined}
     >
-      <div>
-        <Button variant="ghost-muted" size="sm" render={<Link to="/" />}>
-          <ArrowLeftIcon aria-hidden />
-          {gt({ context: "the home screen" })`Home`}
-        </Button>
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
-          <h1 className="min-w-0 text-3xl font-semibold tracking-tight wrap-anywhere">{title}</h1>
-          {lead ? (
-            <Button
-              size="sm-pill"
-              variant="outline"
-              render={
-                <Link to="/$environmentId/$threadId" params={buildThreadRouteParams(lead.ref)} />
-              }
-            >
-              <T>Open lead chat</T>
-              <ArrowUpRightIcon aria-hidden />
-            </Button>
-          ) : null}
-        </div>
-        {space && !lead ? (
-          <p className="mt-2 text-sm text-muted-foreground">
+      <div data-space-detail="">
+        <header data-space-heading="">
+          <h1>
+            {space && <SpaceMark project={space.project} />}
+            {title}
+          </h1>
+          {space && (
+            <p data-space-chips="">
+              {space.project.pinnedAt != null && (
+                <small>
+                  <T>Pinned</T>
+                </small>
+              )}
+              {machine && (
+                <small>
+                  <EnvironmentMachineIcon
+                    kind={resolveEnvironmentMachineKind(machine.serverConfig)}
+                    aria-hidden
+                  />
+                  {machine.label}
+                </small>
+              )}
+              {pullRequests.length > 0 && (
+                <small>
+                  {gt`${plural(
+                    { count: pullRequests.length },
+                    {
+                      one: part`${{ count: pullRequests.length }} PR`,
+                      other: part`${{ count: pullRequests.length }} PRs`,
+                    },
+                  )}`}
+                </small>
+              )}
+            </p>
+          )}
+        </header>
+        {space && (
+          <nav data-space-tabs="" aria-label={gt`Space sections`}>
+            {tabs.map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={tab === id}
+                onClick={() => setSelected({ key, hash: focusedRequest, tab: id })}
+              >
+                {label}
+                {counts[id] ? <small>{counts[id]}</small> : null}
+              </button>
+            ))}
+          </nav>
+        )}
+        {tab === "overview" && lead && (
+          <SpaceCatchUp
+            title={lead.thread.title}
+            catchUp={
+              (resources.status === "ready" ? resources.data.catchUp : undefined) ??
+              (leadMessage?.role === "assistant" ? leadMessage : undefined)
+            }
+            needsMe={space.waiting.length + openDecisions > 0}
+            link={
+              <Link to="/$environmentId/$threadId" params={buildThreadRouteParams(lead.ref)}>
+                <T>Open lead chat</T>
+                <ArrowRightIcon aria-hidden />
+              </Link>
+            }
+          />
+        )}
+        {tab === "overview" && space && !lead && (
+          <p>
             <T>Pin a thread to set a lead.</T>
           </p>
+        )}
+        {tab === "files" && <SpaceFiles resources={resources} />}
+        {tab === "meetings" && <SpaceMeetings resources={resources} />}
+        {tab === "automations" && <SpaceAutomations project={projectRef} />}
+        {tab === "chats" && chats.length === 0 && (
+          <p>
+            <T>No active chats</T>
+          </p>
+        )}
+        {tab === "prs" && pullRequests.length === 0 && (
+          <p>
+            <T>No open pull requests</T>
+          </p>
+        )}
+        {tab === "overview" && space && (space.waiting.length > 0 || decisions.length > 0) ? (
+          <section>
+            <SectionHeading count={space.waiting.length + openDecisions}>
+              <T>Waiting on you</T>
+            </SectionHeading>
+            <RequestQueue requests={space.waiting} focusedRequest={focusedRequest} />
+            {decisions.map(({ card, thread, actions }) => (
+              <ProjectDecision
+                key={card.key}
+                card={card}
+                space={space}
+                actions={actions}
+                threadLabel={thread.title}
+                focused={focusedRequest === decisionAnchor(card)}
+                mark={<SpaceMark project={space.project} />}
+              />
+            ))}
+          </section>
+        ) : null}
+        {(tab === "overview" || tab === "chats") && chats.length > 0 ? (
+          <section>
+            <SectionHeading count={chats.length}>
+              <T>Chats</T>
+              {tab === "overview" ? (
+                <button
+                  type="button"
+                  data-space-view-all=""
+                  onClick={() => setSelected({ key, hash: focusedRequest, tab: "chats" })}
+                >
+                  <T>View all</T>
+                </button>
+              ) : null}
+            </SectionHeading>
+            <ThreadRows rows={tab === "overview" ? chats.slice(0, 5) : chats} lead={lead} />
+          </section>
+        ) : null}
+        {(tab === "overview" || tab === "prs") && pullRequests.length > 0 ? (
+          <section>
+            <SectionHeading count={pullRequests.length}>
+              <T>Open PRs</T>
+            </SectionHeading>
+            <ul data-space-rows="">
+              {pullRequests.map(({ project, link }) => (
+                <li key={link.url}>
+                  <Link
+                    to="/pull-requests"
+                    search={{
+                      state: "open",
+                      involvement: "all",
+                      repository: link.repository,
+                      number: link.number,
+                      selectedHost: link.host,
+                      selectedProjectId: project.id,
+                      selectedEnvironmentId: project.environmentId,
+                    }}
+                  >
+                    <PullRequestGlyph.pullRequest aria-hidden data-tone="added" />
+                    <span>
+                      <strong>{link.snapshot?.title ?? link.repository}</strong>
+                      <small data-mono="">
+                        {link.repository} · #{link.number}
+                      </small>
+                    </span>
+                    {link.snapshot?.additions !== undefined &&
+                    link.snapshot.deletions !== undefined ? (
+                      <small data-mono="">
+                        <i data-tone="added">+{link.snapshot.additions}</i>{" "}
+                        <i data-tone="removed">−{link.snapshot.deletions}</i>
+                      </small>
+                    ) : null}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </section>
         ) : null}
       </div>
-      {space && space.waiting.length > 0 ? (
-        <section>
-          <SectionHeading>
-            <T>Waiting on you</T>
-          </SectionHeading>
-          <RequestQueue requests={space.waiting} focusedRequest={focusedRequest} />
-        </section>
-      ) : null}
-      {space && space.leadChildren.length > 0 ? (
-        <section>
-          <SectionHeading>
-            <T>Lead’s threads</T>
-          </SectionHeading>
-          <ThreadRows rows={space.leadChildren} environmentLabels={environmentLabels} />
-        </section>
-      ) : null}
-      {space && space.otherChats.length > 0 ? (
-        <section>
-          <SectionHeading>
-            <T>Other chats</T>
-          </SectionHeading>
-          <ThreadRows rows={space.otherChats} environmentLabels={environmentLabels} />
-        </section>
-      ) : null}
-      {space && space.openPullRequests.length > 0 ? (
-        <section>
-          <SectionHeading>
-            <T>Pull requests</T>
-          </SectionHeading>
-          <ul className="divide-y divide-border border-y border-border">
-            {space.openPullRequests.map(({ project, link }) => (
-              <li key={link.url}>
-                <Link
-                  to="/pull-requests"
-                  search={{
-                    state: "open",
-                    involvement: "all",
-                    repository: link.repository,
-                    number: link.number,
-                    selectedHost: link.host,
-                    selectedProjectId: project.id,
-                    selectedEnvironmentId: project.environmentId,
-                  }}
-                  className={rowClass}
-                >
-                  <PullRequestGlyph.pullRequest
-                    aria-hidden
-                    className="size-4 shrink-0 text-muted-foreground"
-                  />
-                  <span className="min-w-0 flex-1 wrap-anywhere">
-                    {link.snapshot?.title ?? link.repository}
-                  </span>
-                  <span className="shrink-0 text-xs text-muted-foreground">
-                    {gt`#${{ number: link.number }}`}
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
     </DashboardPage>
   );
 }
@@ -838,44 +1073,43 @@ function DashboardPage({
   );
 }
 
-function SectionHeading({ children }: { readonly children: ReactNode }) {
-  return <h2 className="mb-3 flex items-baseline gap-2 text-base font-semibold">{children}</h2>;
+function SectionHeading({
+  count,
+  children,
+}: {
+  readonly count?: number;
+  readonly children: ReactNode;
+}) {
+  return (
+    <h2 data-space-section="">
+      {children}
+      {count ? <small>{count}</small> : null}
+    </h2>
+  );
 }
 
-function SpaceRow({
-  space,
-  environmentLabel,
-}: {
-  readonly space: Space;
-  readonly environmentLabel: string | undefined;
-}) {
+function SpaceRow({ space }: { readonly space: Space }) {
   const gt = useGT();
+  const machine = useEnvironment(space.ref.environmentId);
   const open = space.openPullRequests.length;
   return (
     <li>
-      <Link to="/spaces/$environmentId/$projectId" params={space.ref} className={rowClass}>
-        <span className="flex size-9 shrink-0 items-center justify-center self-start rounded-lg border border-border bg-card text-muted-foreground">
-          <FolderIcon aria-hidden className="size-4" />
+      <Link to="/spaces/$environmentId/$projectId" params={space.ref}>
+        <span data-home-project-mark="">
+          <SpaceMark project={space.project} />
         </span>
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="flex flex-wrap items-baseline gap-x-2">
-            <span className="font-medium wrap-anywhere">{space.project.title}</span>
-            {environmentLabel ? (
-              <span className="text-xs text-muted-foreground wrap-anywhere">
-                {environmentLabel}
-              </span>
-            ) : null}
-          </span>
-          {space.lead ? (
-            <span className="text-xs text-muted-foreground wrap-anywhere">
-              {gt`Lead: ${{ title: space.lead.thread.title }}`}
-            </span>
+        <span>
+          <strong>{space.project.title}</strong>
+          {space.lead ? <small>{gt`Lead: ${{ title: space.lead.thread.title }}`}</small> : null}
+        </span>
+        <small>
+          {space.waiting.length > 0 ? (
+            <span data-space-waiting="">{gt`${{ count: space.waiting.length }} waiting`}</span>
           ) : null}
-          <span className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+          {space.workingCount > 0 ? (
             <span>{gt`${{ count: space.workingCount }} working`}</span>
-            <span className={space.waiting.length > 0 ? "text-warning-foreground" : undefined}>
-              {gt`${{ count: space.waiting.length }} waiting`}
-            </span>
+          ) : null}
+          {open > 0 ? (
             <span>{gt`${plural(
               { count: open },
               {
@@ -883,45 +1117,94 @@ function SpaceRow({
                 other: part`${{ count: open }} open PRs`,
               },
             )}`}</span>
-          </span>
-        </span>
-        <ArrowUpRightIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+          ) : null}
+          <MachineMark machine={machine} />
+        </small>
       </Link>
     </li>
   );
 }
 
+function MachineMark({ machine }: { readonly machine: ReturnType<typeof useEnvironment> }) {
+  return machine ? (
+    <EnvironmentMachineIcon
+      kind={resolveEnvironmentMachineKind(machine.serverConfig)}
+      role="img"
+      aria-label={machine.label}
+    />
+  ) : null;
+}
+
+/** The opening line of a chat's latest message, without Markdown marks. */
+function latestMessage({ thread }: WorkspaceThread) {
+  const message = thread.source.latestVisibleMessage;
+  const text = message?.text
+    .trim()
+    .split("\n", 1)[0]
+    ?.replace(/^(?:#{1,6}|>|[-*])\s+/, "")
+    .replace(/\*\*|`/g, "");
+  return message && text
+    ? { text, role: message.role, updatedAt: DateTime.formatIso(message.updatedAt) }
+    : undefined;
+}
+
 function ThreadRows({
   rows,
-  environmentLabels,
+  lead = null,
   showProject = false,
 }: {
-  readonly rows: Space["otherChats"];
-  readonly environmentLabels: ReadonlyMap<ScopedProjectRef["environmentId"], string>;
+  readonly rows: readonly WorkspaceThread[];
+  readonly lead?: WorkspaceThread | null | undefined;
   readonly showProject?: boolean;
 }) {
   return (
-    <ul className="divide-y divide-border border-y border-border">
-      {rows.map(({ ref, thread, project }) => (
-        <li key={threadKey(ref)}>
-          <Link
-            to="/$environmentId/$threadId"
-            params={buildThreadRouteParams(ref)}
-            className={rowClass}
-          >
-            <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-muted-foreground" />
-            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="wrap-anywhere">{thread.title}</span>
-              {showProject ? (
-                <span className="text-xs text-muted-foreground wrap-anywhere">{project.title}</span>
-              ) : null}
-            </span>
-            <span className="max-w-1/3 text-end text-xs text-muted-foreground wrap-anywhere">
-              {environmentLabels.get(ref.environmentId)}
-            </span>
-          </Link>
-        </li>
+    <ul data-space-rows="">
+      {rows.map((row) => (
+        <ThreadRow
+          key={threadKey(row.ref)}
+          row={row}
+          isLead={row === lead}
+          showProject={showProject}
+        />
       ))}
     </ul>
+  );
+}
+
+function ThreadRow({
+  row,
+  isLead,
+  showProject,
+}: {
+  readonly row: WorkspaceThread;
+  readonly isLead: boolean;
+  readonly showProject: boolean;
+}) {
+  const { ref, thread, project } = row;
+  const machine = useEnvironment(ref.environmentId);
+  const detail = showProject ? project.title : latestMessage(row)?.text;
+  return (
+    <li>
+      <Link to="/$environmentId/$threadId" params={buildThreadRouteParams(ref)}>
+        <i data-space-row-dot={isThreadWorking(thread) ? "working" : ""} aria-hidden />
+        <span>
+          <strong>
+            {thread.title}
+            {isLead ? (
+              <small data-space-badge="">
+                <T>Lead</T>
+              </small>
+            ) : null}
+          </strong>
+          {detail ? <small>{detail}</small> : null}
+        </span>
+        <small>
+          <MachineMark machine={machine} />
+          <time dateTime={thread.updatedAt}>
+            <RelativeTime compact timestamp={thread.updatedAt} />
+          </time>
+        </small>
+      </Link>
+    </li>
   );
 }

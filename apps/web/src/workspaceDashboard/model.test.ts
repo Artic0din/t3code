@@ -11,7 +11,7 @@ import {
   shell,
   summary,
 } from "./fixtures.test-support";
-import { deriveWorkspace } from "./model";
+import { deriveWorkspace, requestKey } from "./model";
 
 const date = DateTime.makeUnsafe(fixtureTime);
 const later = DateTime.makeUnsafe("2026-01-02T00:00:00.000Z");
@@ -230,4 +230,21 @@ it("excludes scratch projects and moved copies only while their destination is v
   expect(
     deriveWorkspace([own], [departed, continued], now).waiting.map((row) => row.thread.id),
   ).toEqual([departed.id]);
+});
+
+it("drops only the dismissed request from a thread and its Space", () => {
+  const own = project("own");
+  const asking = shell("Asking", own, { pendingRuntimeRequest: summary("first", "user_input") });
+  const [request] = deriveWorkspace([own], [asking], now).waiting;
+  const isHidden = (key: string) => key === requestKey(request!);
+
+  const dismissed = deriveWorkspace([own], [asking], now, isHidden);
+  expect(dismissed).toMatchObject({ waiting: [], hiddenCount: 1 });
+  expect(dismissed.spaces[0]!.waiting).toEqual([]);
+
+  const askingAgain = shell("Asking", own, {
+    id: asking.id,
+    pendingRuntimeRequest: summary("second", "user_input"),
+  });
+  expect(deriveWorkspace([own], [askingAgain], now, isHidden).waiting).toHaveLength(1);
 });

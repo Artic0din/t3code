@@ -41,7 +41,8 @@ import {
 } from "../panelAnimations";
 import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
-import { WorkspaceHomeRail } from "../workspaceDashboard/WorkspaceDashboard";
+import { WorkspaceDecisionsProvider } from "../workspaceDashboard/WorkspaceDecisions";
+import { useIsLeadChat, WorkspaceHomeRail } from "../workspaceDashboard/WorkspaceDashboard";
 import ThreadSidebar from "./Sidebar";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
 import { isAppModalPage } from "./sidebar/mainAppLocation";
@@ -445,7 +446,9 @@ export function AppSidebarLayout({
   // its route renders, and suppressing from there rendered the outgoing thread once more.
   const renderedMatch = useMatches({ select: (matches) => matches.at(-1) });
   const renderedPathname = renderedMatch?.pathname ?? "";
+  const leadChat = useIsLeadChat(resolveThreadRouteRef(renderedMatch?.params ?? {}));
   const workspaceRail =
+    leadChat ||
     renderedMatch?.routeId === "/_chat/" ||
     renderedPathname.startsWith("/spaces") ||
     renderedPathname === "/pulse";
@@ -489,52 +492,55 @@ export function AppSidebarLayout({
 
   return (
     <PanelAnimationSuppressionProvider value={panelAnimationsSuppressed}>
-      <SidebarProvider
-        className="h-dvh! min-h-0!"
-        data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
-        data-workspace-home={workspaceRail ? "" : undefined}
-        data-home-window-controls={
-          workspaceRail && isMacosDesktop && !isWindowFullscreen ? "" : undefined
-        }
-        storageKey="chat_thread_sidebar_open"
-        style={sidebarProviderStyle}
-      >
-        {showSidebar ? (
-          <>
-            <SidebarBrandWidthProbe isElectron={isElectron} onWidthChange={setBrandWidth} />
-            <Sidebar
-              side="left"
-              collapsible="offcanvas"
-              data-app-sidebar=""
-              {...sidebarArea}
-              role="navigation"
-              aria-label={gt`Threads`}
-              resizable={
-                workspaceRail
-                  ? false
-                  : {
-                      collapseOnResize: true,
-                      maxWidth: sidebarMaximumWidth,
-                      minWidth: sidebarMinimumWidth,
-                      shouldAcceptWidth: ({ currentWidth, nextWidth, wrapper }) =>
-                        nextWidth <= currentWidth ||
-                        wrapper.clientWidth - nextWidth >= THREAD_MAIN_CONTENT_MIN_WIDTH,
-                      storageKey: THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
-                      onResize: setSidebarWidth,
-                    }
-              }
-              style={windowControlsInsetStyle}
-            >
-              <WorkspaceSidebarContents home={workspaceRail} routeReveal={sidebarRouteReveal} />
-              {!workspaceRail ? <SidebarRail onDoubleClick={resetSidebarWidth} /> : null}
-            </Sidebar>
-          </>
-        ) : null}
-        {children}
-        <BackgroundThreadAnnouncer />
-        <SidebarControl showSidebar={showSidebar} home={workspaceRail} />
-        {isElectron ? <HistorySwipeNavigation /> : null}
-      </SidebarProvider>
+      <WorkspaceDecisionsProvider>
+        <SidebarProvider
+          className="h-dvh! min-h-0!"
+          data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
+          data-workspace-lead-chat={leadChat ? "" : undefined}
+          data-workspace-home={workspaceRail ? "" : undefined}
+          data-home-window-controls={
+            workspaceRail && isMacosDesktop && !isWindowFullscreen ? "" : undefined
+          }
+          storageKey="chat_thread_sidebar_open"
+          style={sidebarProviderStyle}
+        >
+          {showSidebar ? (
+            <>
+              <SidebarBrandWidthProbe isElectron={isElectron} onWidthChange={setBrandWidth} />
+              <Sidebar
+                side="left"
+                collapsible="offcanvas"
+                data-app-sidebar=""
+                {...sidebarArea}
+                role="navigation"
+                aria-label={gt`Threads`}
+                resizable={
+                  workspaceRail
+                    ? false
+                    : {
+                        collapseOnResize: true,
+                        maxWidth: sidebarMaximumWidth,
+                        minWidth: sidebarMinimumWidth,
+                        shouldAcceptWidth: ({ currentWidth, nextWidth, wrapper }) =>
+                          nextWidth <= currentWidth ||
+                          wrapper.clientWidth - nextWidth >= THREAD_MAIN_CONTENT_MIN_WIDTH,
+                        storageKey: THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
+                        onResize: setSidebarWidth,
+                      }
+                }
+                style={windowControlsInsetStyle}
+              >
+                <WorkspaceSidebarContents home={workspaceRail} routeReveal={sidebarRouteReveal} />
+                {!workspaceRail ? <SidebarRail onDoubleClick={resetSidebarWidth} /> : null}
+              </Sidebar>
+            </>
+          ) : null}
+          {children}
+          <BackgroundThreadAnnouncer />
+          <SidebarControl showSidebar={showSidebar} home={workspaceRail} />
+          {isElectron ? <HistorySwipeNavigation /> : null}
+        </SidebarProvider>
+      </WorkspaceDecisionsProvider>
     </PanelAnimationSuppressionProvider>
   );
 }

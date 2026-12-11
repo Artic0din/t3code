@@ -1,6 +1,5 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
-import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { Link } from "@tanstack/react-router";
 import {
   AuthOrchestrationOperateScope,
@@ -61,7 +60,8 @@ import {
 } from "../state/threads";
 import { useAtomCommand } from "../state/use-atom-command";
 import { buildThreadRouteParams } from "../threadRoutes";
-import type { Space } from "./model";
+import { useHiddenRequests } from "./hiddenRequests";
+import { requestKey, type Space } from "./model";
 
 type RequestNominee = Space["waiting"][number];
 
@@ -84,7 +84,7 @@ const isDispatchError = Schema.is(OrchestrationV2DispatchCommandError);
 
 const requestBriefClass =
   "min-w-0 rounded-lg border border-border bg-(--dashboard-inset) px-3 py-2.5 text-sm leading-relaxed wrap-anywhere";
-const requestActionsClass = "flex min-w-0 flex-wrap items-center gap-2 wrap-anywhere";
+const requestActionsClass = "flex min-w-0 flex-wrap items-center gap-1.5 wrap-anywhere";
 
 function dashboardApprovalOptions(
   options: ThreadPendingApproval["options"],
@@ -110,9 +110,7 @@ function dashboardApprovalOptions(
 export function requestAnchor(request: RequestNominee) {
   return (
     "request-" +
-    Array.from(JSON.stringify([threadKey(request.ref), request.requestId]), (character) =>
-      character.codePointAt(0)?.toString(16),
-    ).join("-")
+    Array.from(requestKey(request), (character) => character.codePointAt(0)?.toString(16)).join("-")
   );
 }
 
@@ -194,6 +192,23 @@ function RequestCard({
   const [response, setResponse] = useState<ResponseState>({ status: "ready" });
   const [reply, setReply] = useState<string | null>(null);
   const responseLocked = useRef(false);
+  const { hide } = useHiddenRequests();
+  function dismiss() {
+    const key = requestKey(request);
+    hide(key);
+    const id = toastManager.add({
+      type: "info",
+      title: gt`Dismissed`,
+      description: gt`The chat is still waiting for you.`,
+      actionProps: {
+        children: gt`Undo`,
+        onClick: () => {
+          toastManager.close(id);
+          hide(key, 0);
+        },
+      },
+    });
+  }
   const disabled =
     !canOperate ||
     response.status === "submitting" ||
@@ -286,47 +301,57 @@ function RequestCard({
         <time dateTime={request.since}>
           <RelativeTime compact timestamp={request.since} />
         </time>
-        {canOperate && question && canSnooze(request.thread, { now }) ? (
-          <SnoozeRequest request={request} disabled={disabled} />
-        ) : null}
-        {canOperate && question?.dismissible ? (
-          <Menu>
-            <MenuTrigger
-              render={
-                <button
-                  type="button"
-                  data-workspace-request-utility=""
-                  aria-label={gt`Dismiss question`}
-                  disabled={disabled}
-                />
-              }
-            >
-              <CircleSlashIcon aria-hidden />
-            </MenuTrigger>
-            <MenuPopup>
-              {[gt`Already handled`, gt`Stale suggestion`, gt`Not relevant`, gt`Wrong context`].map(
-                (reason) => (
-                  <MenuItem
-                    key={reason}
-                    onClick={() =>
-                      void submit((commandId, signal) =>
-                        dismissUserInput(
-                          {
-                            environmentId,
-                            input: { commandId, threadId, requestId },
-                          },
-                          { signal },
-                        ),
-                      )
+        <SnoozeRequest
+          request={request}
+          disabled={disabled}
+          snoozesThread={canOperate && question !== undefined && canSnooze(request.thread, { now })}
+        />
+        <Menu>
+          <MenuTrigger
+            render={
+              <button
+                type="button"
+                data-workspace-request-utility=""
+                aria-label={gt`Dismiss`}
+                disabled={response.status === "submitting"}
+              />
+            }
+          >
+            <CircleSlashIcon aria-hidden />
+          </MenuTrigger>
+          <MenuPopup>
+            {[gt`Already handled`, gt`Stale suggestion`, gt`Not relevant`, gt`Wrong context`].map(
+              (reason) => (
+                <MenuItem
+                  key={reason}
+                  onClick={() => {
+                    if (!canOperate || !question?.dismissible) {
+                      dismiss();
+                      return;
                     }
-                  >
-                    {reason}
-                  </MenuItem>
-                ),
-              )}
-            </MenuPopup>
-          </Menu>
-        ) : null}
+                    void submit((commandId, signal) =>
+                      dismissUserInput(
+                        { environmentId, input: { commandId, threadId, requestId } },
+                        { signal },
+                      ),
+                    );
+                  }}
+                >
+                  {reason}
+                </MenuItem>
+              ),
+            )}
+          </MenuPopup>
+        </Menu>
+        <button
+          type="button"
+          data-workspace-request-utility=""
+          aria-label={gt`Mark handled`}
+          disabled={response.status === "submitting"}
+          onClick={dismiss}
+        >
+          <CheckIcon aria-hidden />
+        </button>
       </header>
       <div data-workspace-request-body="">
         <p data-workspace-request-meta="">
@@ -501,14 +526,18 @@ function RequestCard({
 function SnoozeRequest({
   request,
   disabled,
+  snoozesThread,
 }: {
   readonly request: RequestNominee;
   readonly disabled: boolean;
+  /** T3 refuses to snooze a thread that waits for an approval, so those hide on this device. */
+  readonly snoozesThread: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
   const format = useClientSettings((settings) => settings.timestampFormat);
   const { snoozeThread } = useThreadActions();
+  const { hide } = useHiddenRequests();
   const [presets, setPresets] = useState<ReturnType<typeof resolveSnoozePresets>>([]);
   return (
     <Menu
@@ -533,6 +562,10 @@ function SnoozeRequest({
           <MenuItem
             key={preset.id}
             onClick={async () => {
+              if (!snoozesThread) {
+                hide(requestKey(request), Date.parse(preset.snoozedUntil));
+                return;
+              }
               const result = await snoozeThread(request.ref, preset.snoozedUntil);
               if (result._tag === "Failure") {
                 toastManager.add({
