@@ -1,0 +1,146 @@
+[
+  {
+    "id": "L1",
+    "commit": "356281b828",
+    "bundle": null,
+    "date": "2026-12-11",
+    "kind": "view",
+    "seen": "The desktop app runs from the custom web folder."
+  },
+  {
+    "id": "L2",
+    "commit": "356281b828",
+    "bundle": null,
+    "date": "2026-12-11",
+    "kind": "static",
+    "seen": "The build starts at the tag of the installed release."
+  },
+  {
+    "id": "L3",
+    "commit": "356281b828",
+    "bundle": null,
+    "date": "2026-12-11",
+    "kind": "static",
+    "seen": "Every dashboard screen is in one folder."
+  },
+  {
+    "id": "L6",
+    "commit": "356281b828",
+    "bundle": null,
+    "date": "2026-12-11",
+    "kind": "static",
+    "seen": "The desktop's hash router and T3's thread route are unchanged."
+  },
+  {
+    "id": "L8",
+    "commit": "356281b828",
+    "bundle": null,
+    "date": "2026-12-11",
+    "kind": "view",
+    "seen": "Pulse says offline where a feed is missing."
+  },
+  {
+    "id": "N1",
+    "commit": "356281b828",
+    "bundle": null,
+    "date": "2026-12-11",
+    "kind": "view",
+    "seen": "The menu shows Home, Spaces, Pulse and Skills, and Skills opens a draft."
+  },
+  {
+    "id": "N9",
+    "commit": "356281b828",
+    "bundle": null,
+    "date": "2026-12-11",
+    "kind": "view",
+    "seen": "A Space's row opened its pinned lead's chat."
+  },
+  {
+    "id": "H1",
+    "commit": "356281b828",
+    "bundle": null,
+    "date": "2026-12-11",
+    "kind": "view",
+    "seen": "Home greets by the time of day; the copy had no account name."
+  },
+  {
+    "id": "H2",
+    "commit": "356281b828",
+    "bundle": null,
+    "date": "2026-12-11",
+    "kind": "view",
+    "seen": "Home counted zero, one and two things ready."
+  },
+  {
+    "id": "H5",
+    "commit": "356281b828",
+    "bundle": null,
+    "date": "2026-12-11",
+    "kind": "view",
+    "seen": "Running chats sit below the cards."
+  },
+  {
+    "id": "H6",
+    "commit": "356281b828",
+    "bundle": null,
+    "date": "2026-12-11",
+    "kind": "view",
+    "seen": "The composer floats over Home and has a + button."
+  },
+  {
+    "id": "S3",
+    "commit": "356281b828",
+    "bundle": null,
+    "date": "2026-12-11",
+    "kind": "view",
+    "seen": "A Space shows its icon, title and chips."
+  },
+  {
+    "id": "S7",
+    "commit": "356281b828",
+    "bundle": null,
+    "date": "2026-12-11",
+    "kind": "view",
+    "seen": "Chats show the Lead badge, the machine and the age."
+  },
+  {
+    "id": "S22",
+    "commit": "356281b828",
+    "bundle": null,
+    "date": "2026-12-11",
+    "kind": "view",
+    "seen": "The All-Spaces page lists every Space."
+  },
+  {
+    "id": "U4",
+    "commit": "356281b828",
+    "bundle": null,
+    "date": "2026-12-11",
+    "kind": "view",
+    "seen": "The Devices tab lists simulators by machine; the copy had none."
+  },
+  {
+    "id": "U7",
+    "commit": "356281b828",
+    "bundle": null,
+    "date": "2026-12-11",
+    "kind": "view",
+    "seen": "The usage tab opened and was still loading; its spend and shares were not seen."
+  },
+  {
+    "id": "U16",
+    "commit": "356281b828",
+    "bundle": null,
+    "date": "2026-12-11",
+    "kind": "view",
+    "seen": "Pulse asks no favicon service for site icons."
+  },
+  {
+    "id": "U21",
+    "commit": "356281b828",
+    "bundle": null,
+    "date": "2026-12-11",
+    "kind": "view",
+    "seen": "The Machines tab lists the connected machine."
+  }
+]
