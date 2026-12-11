@@ -3,6 +3,7 @@ import styles from "./pulse.module.css";
 import {
   USAGE_CONTRACT_VERSION,
   type DeviceSession,
+  type DeviceSummary,
   type EnvironmentId,
   type UsageSummary,
 } from "@t3tools/contracts";
@@ -171,6 +172,14 @@ function SessionLink({
   );
 }
 
+const PLATFORM_NAMES = { ios: "iOS", android: "Android" } as const;
+
+// Most hosts already lead with the platform ("iOS 27.0"); some send the number alone.
+function platformVersion({ platform, version }: DeviceSummary) {
+  const name = PLATFORM_NAMES[platform];
+  return version.startsWith(name) ? version : `${name} ${version}`;
+}
+
 function EnvironmentDevices({
   environmentId,
   label,
@@ -233,7 +242,7 @@ function EnvironmentDevices({
           <span aria-hidden className={styles["pulse-picture"]} />
           <div className={styles["pulse-row-title"]}>
             {device.name}
-            <small className={styles["pulse-mono"]}>{device.version} · Sim</small>
+            <small className={styles["pulse-mono"]}>{platformVersion(device)} · Sim</small>
           </div>
           <div className={styles["pulse-claims"]}>
             <small
