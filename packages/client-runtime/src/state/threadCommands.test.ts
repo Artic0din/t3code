@@ -632,6 +632,8 @@ describe("thread removal from the sidebar", () => {
 
       expect(listedThreadIds(h)).toEqual([]);
       expect(h.registry.get(source)).toBe(SNAPSHOT);
+      h.registry.set(source, null);
+      expect(removalKeys(h)).toEqual(new Set([threadKey(targetRef)]));
       h.registry.set(source, { ...SNAPSHOT, snapshotSequence: 2 });
       expect(listedThreadIds(h)).toEqual([]);
       expect(h.registry.get(pending)).toEqual(new Set([THREAD_ID]));

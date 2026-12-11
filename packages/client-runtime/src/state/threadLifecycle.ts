@@ -121,8 +121,11 @@ export function createOptimisticThreadLifecycle(
             const reconcile = () => {
               const snapshot = registry.get(source);
               const currentHistory = registry.get(history);
+              const invalidated = shellCommandHistoryInvalidated(dispatched, currentHistory);
+              // An empty shell cannot confirm an acknowledged archive or delete.
+              if (snapshot === null && update.apply === "hide-row" && !invalidated) return;
               if (
-                shellCommandHistoryInvalidated(dispatched, currentHistory) ||
+                invalidated ||
                 snapshot === null ||
                 snapshot.snapshotSequence >= sequence ||
                 (currentHistory === undefined && snapshot.snapshotSequence < latestSequence)

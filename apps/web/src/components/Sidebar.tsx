@@ -165,6 +165,7 @@ import {
 import { environmentPresentations } from "../state/presentation";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { environmentProjects } from "../state/projects";
+import { threadKey as threadEntityKey } from "@t3tools/client-runtime/state/entities";
 import { pendingSidebarRemovalKeysAtom, threadEnvironment } from "../state/threads";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
 import { useThreadSearch } from "../state/queries";
@@ -635,6 +636,7 @@ function useSidebarThreads(input: {
   }
   return {
     ...partition,
+    pendingRemovalKeys,
     threads,
     searchableThreads: [
       ...pinnedThreads,
@@ -1351,6 +1353,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
 
   const {
+    pendingRemovalKeys,
     pinnedThreads,
     draggableThreadKeys,
     activeThreads,
@@ -1430,7 +1433,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Unpin group also covers pinned members the outline hides (other projects, snoozed, settled),
   // since any of them would bring the group back to Pinned.
   const pinnedThreadsByGroup = threadGroups(
-    threads.filter((thread) => thread.archivedAt === null && thread.pinnedAt != null),
+    threads.filter(
+      (thread) =>
+        thread.archivedAt === null &&
+        thread.pinnedAt != null &&
+        !pendingRemovalKeys.has(threadEntityKey(scopeThreadRef(thread.environmentId, thread.id))),
+    ),
   );
   const groupPinTargets = (outline: Parameters<typeof SidebarThreadGroup>[0]["outline"]) =>
     outline.section === "pinned"

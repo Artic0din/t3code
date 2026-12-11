@@ -28,6 +28,11 @@ import {
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { AsyncResult } from "effect/reactivity";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { RegistryContext } from "@effect/atom-react";
+import { threadKey as threadEntityKey } from "@t3tools/client-runtime/state/entities";
+import { pendingSidebarRemovalKeysAtom } from "../state/threads";
+import { readEnvironmentScope } from "../state/session";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { useState } from "react";
@@ -67,6 +72,13 @@ vi.mock(import("../state/olderSettledShelf"), async (original) => {
 });
 vi.mock("../state/assets", { spy: true });
 vi.mock("../state/entities", { spy: true });
+vi.mock(import("../state/threads"), async (original) => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    ...(await original()),
+    pendingSidebarRemovalKeysAtom: Atom.make<ReadonlySet<string>>(new Set<string>()),
+  };
+});
 vi.mock("../state/environments", { spy: true });
 vi.mock("../hooks/useHandleNewThread", { spy: true });
 vi.mock("../hooks/useNowMinute", { spy: true });
@@ -1310,5 +1322,67 @@ describe("sidebar thread group collapse", () => {
     await userEvent.click(heading("snoozed"));
     await expect.element(heading("snoozed")).toHaveAttribute("aria-expanded", "false");
     expect(heading("active").getAttribute("aria-expanded")).toBe("true");
+  });
+});
+
+it("unpins the other group members while a pinned member is pending removal", async () => {
+  using stack = new DisposableStack();
+  const proj = project("pin-project");
+  const members = ["keep-one", "removing", "keep-two"].map((id) =>
+    makeThreadFixture({
+      environmentId: proj.environmentId,
+      id: ThreadId.make(id),
+      projectId: proj.id,
+      title: id,
+      group: { id: "pin-group", name: "Pinned work" },
+      pinnedAt: "2026-01-01T00:00:00.000Z",
+    }),
+  );
+  const hidden = threadEntityKey(scopeThreadRef(proj.environmentId, ThreadId.make("removing")));
+  const registry = AtomRegistry.make({
+    initialValues: [[pendingSidebarRemovalKeysAtom, new Set([hidden])]],
+  });
+  registry.mount(pendingSidebarRemovalKeysAtom);
+  stack.defer(() => registry.dispose());
+  const dispatch = vi.fn().mockResolvedValue(AsyncResult.success(undefined));
+  vi.mocked(useProjects).mockReturnValue([proj]);
+  vi.mocked(useQuietThreadShells).mockReturnValue(members);
+  vi.mocked(readThreadShell).mockImplementation(
+    (ref) => members.find((t) => t.id === ref.threadId) ?? null,
+  );
+  vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true);
+  vi.mocked(readEnvironmentScope).mockReturnValue(true);
+  vi.mocked(useOrchestrationCommand).mockReturnValue(dispatch);
+  vi.mocked(useServerConfigs).mockReturnValue(
+    new Map([
+      [proj.environmentId, { environment: { environmentId: proj.environmentId } } as never],
+    ]),
+  );
+  stack.defer(() => {
+    vi.mocked(useProjects).mockReset();
+    vi.mocked(useQuietThreadShells).mockReset();
+    vi.mocked(readThreadShell).mockReset();
+    vi.mocked(readEnvironmentServerConfigLoaded).mockReset();
+    vi.mocked(readEnvironmentScope).mockReset();
+    vi.mocked(useOrchestrationCommand).mockReset();
+    vi.mocked(useServerConfigs).mockReset();
+  });
+
+  await using screen = await render(
+    <RegistryContext.Provider value={registry}>
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>
+    </RegistryContext.Provider>,
+  );
+  await expect.element(screen.getByText("keep-one", { exact: true }).first()).toBeVisible();
+  expect(screen.container.querySelector('[data-thread-item$="removing"]')).toBeNull();
+  await screen.getByRole("button", { name: "Group actions for Pinned work" }).click();
+  await page.getByRole("menuitem", { name: "Unpin group" }).click();
+  await vi.waitFor(() => {
+    expect(dispatch.mock.calls.map(([target]) => target.input.threadId).sort()).toEqual([
+      "keep-one",
+      "keep-two",
+    ]);
   });
 });
