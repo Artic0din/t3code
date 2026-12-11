@@ -5,25 +5,23 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { randomUUID } from "../../lib/utils";
 
+import { ClockTime } from "../RequestReceipt";
 import {
   decisionAnchor,
   decisionKey,
+  dismissReasonLabels,
   dismissReasons,
+  isRefused,
   type DecisionCardView,
   type DecisionHandoff,
   type DismissReason,
   type OpenDecisionCard,
 } from "./model";
+import { readPendingSend, writePendingSend } from "./pendingSend";
 import type { DecisionQueueActions } from "./useDecisionQueue";
 
 import "./decisionCard.css";
 
-const reasonLabels = {
-  "already-handled": "Already handled",
-  "stale-suggestion": "Stale suggestion",
-  "not-relevant": "Not relevant",
-  "wrong-context": "Wrong context",
-} satisfies Record<DismissReason, string>;
 const kindLabels = {
   decision: "Decision",
   review: "Ready to review",
@@ -63,6 +61,19 @@ interface DecisionCardProps {
   readonly projectMark?: ReactNode;
   readonly threadLink?: ReactNode;
   readonly canSend?: boolean;
+}
+
+type Confirmation = Extract<Panel, { type: "confirm" }>;
+
+function confirmation(
+  card: OpenDecisionCard,
+  { clientRequestId, text }: Pick<DecisionHandoff, "clientRequestId" | "text">,
+): Confirmation {
+  return {
+    type: "confirm",
+    request: { scope: card.scope, cardId: card.key, clientRequestId, text },
+    revision: revision(card),
+  };
 }
 
 function revision(card: OpenDecisionCard) {
@@ -114,9 +125,9 @@ export function DecisionCard({
         />
       )}
       {sent && (
-        <div data-decision-receipt="" role="status">
+        <div data-decision-receipt="">
           <CheckIcon aria-hidden />
-          <span>
+          <span role="status">
             {threadLabel ? `Sent to ${threadLabel}` : "Sent to thread"}
             {actions.unsavedReceipts.has(card.receipt.eventId) && (
               <>
@@ -125,6 +136,7 @@ export function DecisionCard({
               </>
             )}
           </span>
+          <ClockTime at={card.receipt.at} />
           {threadLink}
         </div>
       )}
@@ -149,12 +161,15 @@ function OpenControls({
   readonly threadLink?: ReactNode;
   readonly canSend: boolean;
 }) {
-  const [panel, setPanel] = useState<Panel | null>(null);
+  const [unconfirmed] = useState(() => readPendingSend(card.key));
+  const [panel, setPanel] = useState<Panel | null>(() =>
+    unconfirmed ? confirmation(card, unconfirmed) : null,
+  );
   const [text, setText] = useState("");
   const [note, setNote] = useState("");
   const [reason, setReason] = useState<DismissReason>();
   const [sending, setSending] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(unconfirmed ? "Couldn’t confirm the reply was sent." : "");
   const panelId = useId();
   const panelNode = useRef<HTMLDivElement>(null);
   const panelTrigger = useRef<HTMLElement | null>(null);
@@ -167,9 +182,9 @@ function OpenControls({
   const handledLabel = "Mark handled";
 
   const panelType = panel?.type;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves DOM focus to the visible panel after it commits
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves DOM focus to the panel the user opened after it commits
   useEffect(() => {
-    if (panelType) panelNode.current?.focus();
+    if (panelType && panelTrigger.current) panelNode.current?.focus();
   }, [panelType]);
 
   function switchPanel(next: Panel | null) {
@@ -188,18 +203,12 @@ function OpenControls({
   }
 
   function prepare(instruction: string) {
-    const trimmed = instruction.trim();
-    if (!trimmed) return;
-    switchPanel({
-      type: "confirm",
-      request: {
-        scope: card.scope,
-        cardId: card.key,
-        clientRequestId: randomUUID(),
-        text: trimmed,
-      },
-      revision: revision(card),
-    });
+    const text = instruction.trim();
+    if (!text) return;
+    const unsent = readPendingSend(card.key);
+    switchPanel(
+      confirmation(card, unsent?.text === text ? unsent : { clientRequestId: randomUUID(), text }),
+    );
   }
 
   function apply(action: () => void) {
@@ -210,18 +219,29 @@ function OpenControls({
     }
   }
 
-  async function confirm(confirmation: Extract<Panel, { type: "confirm" }>) {
+  async function confirm(confirmed: Confirmation) {
     if (sendingRef.current || !canSend) return;
-    if (confirmation.revision !== revision(card)) {
+    if (confirmed.revision !== revision(card)) {
       setError("This decision changed. Review the latest details before sending a reply.");
+      return;
+    }
+    const { clientRequestId, text: reply } = confirmed.request;
+    writePendingSend(card.key, { clientRequestId, text: reply });
+    if (readPendingSend(card.key)?.clientRequestId !== clientRequestId) {
+      setError("Couldn’t save the reply on this device, so it wasn’t sent.");
       return;
     }
     sendingRef.current = true;
     setSending(true);
     setError("");
     try {
-      await actions.send(card, confirmation.request);
+      await actions.send(card, confirmed.request);
+      writePendingSend(card.key, null);
     } catch (failure) {
+      if (isRefused(failure)) {
+        writePendingSend(card.key, null);
+        setPanel(confirmation(card, { clientRequestId: randomUUID(), text: reply }));
+      }
       setError(failure instanceof Error ? failure.message : "Couldn’t send the reply.");
     }
     sendingRef.current = false;
@@ -386,7 +406,7 @@ function OpenControls({
                       checked={reason === value}
                       onChange={() => setReason(value)}
                     />
-                    {reasonLabels[value]}
+                    {dismissReasonLabels[value]}
                   </label>
                 ))}
               </fieldset>

@@ -179,9 +179,11 @@ it("keeps a failed approval actionable and focuses only the current request on t
   await expect.element(screen.getByRole("button", { name: "Do not run" })).toBeVisible();
   expect(screen.getByRole("button", { name: "More approval options" }).all()).toHaveLength(0);
   await once.click();
-  await expect.element(screen.getByRole("alert")).toHaveTextContent("Approval refused");
+  await expect
+    .element(screen.getByRole("alert"))
+    .toHaveTextContent("Couldn’t send “Run once”. Approval refused");
   await once.click();
-  await expect.element(screen.getByRole("status")).toHaveTextContent("Sent");
+  await expect.element(screen.getByText("Sent “Run once”", { exact: true })).toBeVisible();
   const card = screen.getByRole("article");
   expect(card.all()).toHaveLength(1);
   const firstAnchor = card.element().id;
@@ -197,7 +199,7 @@ it("keeps a failed approval actionable and focuses only the current request on t
   });
 
   await act(() => registry.set(atom, { approvals: [approval("fallback")], userInputs: [] }));
-  await expect.element(screen.getByRole("status")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Sent “Run once”", { exact: true })).toBeVisible();
   await expect
     .element(screen.getByRole("button", { name: "Approve", exact: true }))
     .not.toBeInTheDocument();
@@ -209,12 +211,13 @@ it("keeps a failed approval actionable and focuses only the current request on t
   ];
   await screen.rerender(view());
   await expect.element(screen.getByRole("button", { name: "Approve", exact: true })).toBeEnabled();
-  const secondAnchor = card.element().id;
+  const next = screen.getByRole("article").filter({ hasText: "needs your ok" });
+  const secondAnchor = next.element().id;
   expect(secondAnchor).not.toBe(firstAnchor);
-  await expect.element(card).not.toHaveFocus();
+  await expect.element(next).not.toHaveFocus();
   await act(() => screen.router!.navigate({ hash: secondAnchor }));
-  await expect.element(card).toHaveFocus();
-  await expect.element(screen.getByRole("status")).not.toBeInTheDocument();
+  await expect.element(next).toHaveFocus();
+  await expect.element(next.getByRole("status")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Always allow this session" }).all()).toHaveLength(0);
 });
 
@@ -259,7 +262,7 @@ it("submits provider option values and custom text together, then leaves a non-r
   await screen.getByRole("button", { name: "Other…" }).click();
   await screen.getByRole("textbox", { name: "Your answer" }).fill("  ./src  ");
   await screen.getByRole("button", { name: "Send", exact: true }).click();
-  await expect.element(screen.getByRole("status")).toHaveTextContent("Sent");
+  await expect.element(screen.getByText("Sent “Zed, ./src”", { exact: true })).toBeVisible();
   expect(state.answer).toHaveBeenCalledExactlyOnceWith({
     environmentId: local,
     input: {
@@ -377,7 +380,7 @@ it("recovers from a stalled approval using the same command identity and choice"
       decision: "accept",
     },
   });
-  await expect.element(card.getByRole("status")).toHaveTextContent("Sent");
+  await expect.element(card.getByText("Sent “Approve”", { exact: true })).toBeVisible();
   expect(timeout).toHaveBeenCalledTimes(3);
 });
 

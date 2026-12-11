@@ -23,6 +23,9 @@ const state = vi.hoisted(() => ({
   approve: vi.fn(),
   detailStream: vi.fn(),
   answer: vi.fn(),
+  dismissOnHost: vi.fn(),
+  reply: vi.fn(),
+  snooze: vi.fn(),
   openDraft: vi.fn(),
 }));
 
@@ -34,6 +37,10 @@ vi.mock("/src/state/entities.ts", async (original) => ({
   useProjects: () => state.projects,
   useAllEnvironmentShellsBootstrapped: () => true,
   readProject: () => state.projects[0] ?? null,
+  readThreadShell: ({ environmentId, threadId }: ScopedThreadRef) =>
+    state.threads.find(
+      (thread) => thread.environmentId === environmentId && thread.id === threadId,
+    ) ?? null,
 }));
 vi.mock("/src/state/environments.ts", async (original) => ({
   ...(await original<typeof import("~/state/environments")>()),
@@ -59,12 +66,20 @@ vi.mock("/src/state/threads.ts", async (original) => {
         ...actual.threadEnvironment.respondToUserInput,
         run: (_registry: unknown, target: unknown) => state.answer(target),
       },
+      dismissUserInput: {
+        ...actual.threadEnvironment.dismissUserInput,
+        run: (_registry: unknown, target: unknown) => state.dismissOnHost(target),
+      },
+      startTurn: {
+        ...actual.threadEnvironment.startTurn,
+        run: (_registry: unknown, target: unknown) => state.reply(target),
+      },
     },
   };
 });
 vi.mock("/src/hooks/useHandleNewThread.ts", () => ({ useNewThreadHandler: () => state.openDraft }));
 vi.mock("/src/hooks/useThreadActions.ts", () => ({
-  useThreadActions: () => ({ snoozeThread: vi.fn() }),
+  useThreadActions: () => ({ snoozeThread: state.snooze }),
 }));
 vi.mock("/src/components/ui/sidebar.tsx", async (original) => ({
   ...(await original<typeof import("~/components/ui/sidebar")>()),
@@ -111,6 +126,11 @@ export function setup(
     });
   state.approve.mockReset().mockReturnValue(Effect.void);
   state.answer.mockReset().mockReturnValue(Effect.void);
+  state.dismissOnHost.mockReset().mockReturnValue(Effect.void);
+  state.reply.mockReset().mockReturnValue(Effect.void);
+  state.snooze.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  // Browser tests in one file share storage.
+  window.localStorage.clear();
   state.openDraft.mockReset().mockResolvedValue({ draftId: "draft", threadId: "new" });
   return { detail, subscribed, registry, detailSubscription, state };
 }

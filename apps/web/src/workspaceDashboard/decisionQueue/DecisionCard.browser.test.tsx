@@ -5,7 +5,7 @@ import { SharedTooltipProvider } from "../../components/ui/shared-tooltip";
 import { DecisionCard } from "./DecisionCard";
 import { decisionFixture, decisionStorageFixture, fixtureScope } from "./fixtures.test-fixtures";
 import { readDecisionHistory } from "./history";
-import { decisionAnchor, decisionKey, type SendDecisionHandoff } from "./model";
+import { decisionAnchor, decisionKey, HandoffRefused, type SendDecisionHandoff } from "./model";
 import { useDecisionQueue, type UseDecisionQueueOptions } from "./useDecisionQueue";
 
 const card = decisionFixture();
@@ -31,7 +31,7 @@ function Queue({ focused, ...options }: UseDecisionQueueOptions & { focused?: bo
 }
 
 describe("the shared decision card", () => {
-  it("never sends on render, choice or cancellation and focuses a sidebar target", async () => {
+  it("D22: never sends on render, choice or cancellation and focuses a sidebar target", async () => {
     const sendHandoff = vi.fn<SendDecisionHandoff>().mockResolvedValue({ messageId: "unused" });
     const storage = decisionStorageFixture();
     await using screen = await render(
@@ -54,7 +54,7 @@ describe("the shared decision card", () => {
     expect(sendHandoff).not.toHaveBeenCalled();
   });
 
-  it("sends a confirmed typed reply once to the owning thread and keeps the receipt after remount", async () => {
+  it("D6, D22: sends a confirmed typed reply once to the owning thread and keeps the receipt after remount", async () => {
     const sendHandoff = vi
       .fn<SendDecisionHandoff>()
       .mockResolvedValue({ messageId: "sent-message-42" });
@@ -89,7 +89,7 @@ describe("the shared decision card", () => {
     expect(sendHandoff).toHaveBeenCalledTimes(1);
   });
 
-  it("preserves the draft and idempotency key across an ambiguous send failure and retry", async () => {
+  it("D8: preserves the draft and idempotency key across an ambiguous send failure and retry", async () => {
     const sendHandoff = vi
       .fn<SendDecisionHandoff>()
       .mockRejectedValueOnce(new Error("Connection interrupted"))
@@ -109,7 +109,7 @@ describe("the shared decision card", () => {
     expect(sendHandoff.mock.calls[0]).toEqual(sendHandoff.mock.calls[1]);
   });
 
-  it("requires a new confirmation if the card changes while the reply is under review", async () => {
+  it("D22: requires a new confirmation if the card changes while the reply is under review", async () => {
     const sendHandoff = vi.fn<SendDecisionHandoff>();
     const storage = decisionStorageFixture();
     await using screen = await render(
@@ -134,7 +134,7 @@ describe("the shared decision card", () => {
     expect(sendHandoff).not.toHaveBeenCalled();
   });
 
-  it("requires a dismissal reason, then keeps its note and dismissal after remount", async () => {
+  it("D10, D11: requires a dismissal reason, then keeps its note and dismissal after remount", async () => {
     const storage = decisionStorageFixture();
     await using screen = await render(<Queue candidates={candidates} storage={storage} />);
     await article(screen).getByRole("button", { name: "Dismiss", exact: true }).click();
@@ -155,7 +155,7 @@ describe("the shared decision card", () => {
     ]);
   });
 
-  it("keeps a snooze across remount and wakes on its timer", async () => {
+  it("D9: keeps a snooze across remount and wakes on its timer", async () => {
     using _clock = fakeTimers();
     const storage = decisionStorageFixture();
     await using screen = await render(<Queue candidates={candidates} storage={storage} />);
@@ -179,7 +179,7 @@ describe("the shared decision card", () => {
     expect(article(remounted).getByRole("heading", { name: card.title }).element()).toBeVisible();
   });
 
-  it("records personal actions as handled without starting a turn", async () => {
+  it("D9, D23: records personal actions as handled without starting a turn", async () => {
     const sendHandoff = vi.fn<SendDecisionHandoff>();
     const storage = decisionStorageFixture();
     await using screen = await render(
@@ -197,6 +197,89 @@ describe("the shared decision card", () => {
     await expect.element(article(screen)).not.toBeInTheDocument();
     expect(readDecisionHistory(storage)).toMatchObject([{ type: "handled" }]);
     expect(sendHandoff).not.toHaveBeenCalled();
+  });
+
+  it("D8: a reload part way through a send keeps its text and ID for the retry", async () => {
+    const sendHandoff = vi
+      .fn<SendDecisionHandoff>()
+      .mockRejectedValueOnce(new Error("Connection interrupted"))
+      .mockResolvedValueOnce({ messageId: "accepted" });
+    const storage = decisionStorageFixture();
+    const queue = <Queue candidates={candidates} sendHandoff={sendHandoff} storage={storage} />;
+    await using screen = await render(queue);
+    await article(screen).getByRole("button", { name: "Use the short cover" }).click();
+    await article(screen).getByRole("button", { name: "Confirm and send" }).click();
+    await expect.element(article(screen).getByRole("alert")).toBeVisible();
+    await screen.unmount();
+    await using reloaded = await render(queue);
+    await expect
+      .element(article(reloaded).getByRole("alert"))
+      .toHaveTextContent("Couldn’t confirm the reply was sent.");
+    await expect.element(document.body).toHaveFocus();
+    await article(reloaded).getByRole("button", { name: "Confirm and send" }).click();
+    await expect.element(article(reloaded).getByRole("status")).toBeVisible();
+    expect(sendHandoff.mock.calls[1]).toEqual(sendHandoff.mock.calls[0]);
+  });
+
+  it("D8: a message the host refused is retried as a new one", async () => {
+    const sendHandoff = vi
+      .fn<SendDecisionHandoff>()
+      .mockRejectedValueOnce(new HandoffRefused({ message: "Couldn’t send message" }))
+      .mockResolvedValueOnce({ messageId: "accepted" });
+    const storage = decisionStorageFixture();
+    await using screen = await render(
+      <Queue candidates={candidates} sendHandoff={sendHandoff} storage={storage} />,
+    );
+    await article(screen).getByRole("button", { name: "Use the short cover" }).click();
+    const send = article(screen).getByRole("button", { name: "Confirm and send" });
+    await send.click();
+    await expect
+      .element(article(screen).getByRole("alert"))
+      .toHaveTextContent("Couldn’t send message");
+    await send.click();
+    await expect.element(article(screen).getByRole("status")).toBeVisible();
+    const [first, second] = sendHandoff.mock.calls.map(([request]) => request.clientRequestId);
+    expect(second).not.toBe(first);
+  });
+
+  it("D8: the receipt shows the time it was sent", async () => {
+    const storage = decisionStorageFixture();
+    const sendHandoff = vi.fn<SendDecisionHandoff>().mockResolvedValue({ messageId: "accepted" });
+    await using screen = await render(
+      <Queue candidates={candidates} sendHandoff={sendHandoff} storage={storage} />,
+    );
+    await article(screen).getByRole("button", { name: "Use the short cover" }).click();
+    await article(screen).getByRole("button", { name: "Confirm and send" }).click();
+    await expect.element(article(screen).getByText(/^\d{1,2}:\d\d/)).toBeVisible();
+  });
+
+  it("D23: a personal item offers no reply and starts no turn", async () => {
+    const sendHandoff = vi.fn<SendDecisionHandoff>();
+    const storage = decisionStorageFixture();
+    const personal = decisionFixture({ owner: "personal", kind: "follow-up" });
+    await using screen = await render(
+      <Queue candidates={[personal]} sendHandoff={sendHandoff} storage={storage} />,
+    );
+    await expect
+      .element(article(screen).getByRole("button", { name: "Use the short cover" }))
+      .not.toBeInTheDocument();
+    await expect
+      .element(article(screen).getByRole("button", { name: "Other…" }))
+      .not.toBeInTheDocument();
+    await article(screen).getByRole("button", { name: "Mark handled" }).click();
+    await article(screen).getByRole("button", { name: "Confirm handled" }).click();
+    expect(readDecisionHistory(storage)).toMatchObject([{ type: "handled" }]);
+    expect(sendHandoff).not.toHaveBeenCalled();
+  });
+
+  it("D24: a draft reads as a draft, in its own box with its line breaks", async () => {
+    const storage = decisionStorageFixture();
+    const draft = decisionFixture({ kind: "draft", draftText: "Hi Sam,\nThe cover is ready." });
+    await using screen = await render(<Queue candidates={[draft]} storage={storage} />);
+    await expect.element(article(screen).getByText("Fixture project › Draft")).toBeVisible();
+    const box = article(screen).getByText(/The cover is ready\./);
+    await expect.element(box).toHaveStyle({ whiteSpace: "pre-wrap" });
+    expect(getComputedStyle(box.element()).backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
   });
 
   it("updates an already mounted queue when another queue writes to the same storage", async () => {

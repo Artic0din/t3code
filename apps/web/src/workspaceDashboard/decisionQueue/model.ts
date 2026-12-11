@@ -1,3 +1,5 @@
+import * as Schema from "effect/Schema";
+
 export interface DecisionScope {
   readonly environmentId: string;
   readonly projectId: string;
@@ -51,6 +53,12 @@ export const dismissReasons = [
   "wrong-context",
 ] as const;
 export type DismissReason = (typeof dismissReasons)[number];
+export const dismissReasonLabels = {
+  "already-handled": "Already handled",
+  "stale-suggestion": "Stale suggestion",
+  "not-relevant": "Not relevant",
+  "wrong-context": "Wrong context",
+} satisfies Record<DismissReason, string>;
 
 interface DispositionBase {
   readonly eventId: string;
@@ -66,6 +74,7 @@ export type DecisionDisposition = DispositionBase &
     | { readonly type: "dismissed"; readonly reason: DismissReason; readonly note?: string }
     | { readonly type: "snoozed"; readonly until: number }
     | { readonly type: "handled" }
+    | { readonly type: "restored" }
     | { readonly type: "sent"; readonly messageId: string; readonly title: string }
   );
 
@@ -79,6 +88,12 @@ export interface DecisionHandoff {
 export type SendDecisionHandoff = (
   request: DecisionHandoff,
 ) => Promise<{ readonly messageId: string }>;
+
+/** The host turned the message down, so a retry needs a new ID. */
+export class HandoffRefused extends Schema.TaggedError<HandoffRefused>()("HandoffRefused", {
+  message: Schema.String,
+}) {}
+export const isRefused = Schema.is(HandoffRefused);
 
 interface CardBase {
   readonly key: string;
@@ -251,6 +266,7 @@ function rank(
 }
 
 function activeDisposition(item: DecisionDisposition, now: number): boolean {
+  if (item.type === "restored") return false;
   return item.type === "snoozed" ? item.until > now : item.at + resolvedCutoffMs > now;
 }
 

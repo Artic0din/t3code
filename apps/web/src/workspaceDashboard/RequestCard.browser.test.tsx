@@ -1,0 +1,502 @@
+import { setup } from "./workspaceDashboard.browser-fixtures";
+import type {
+  PendingThreadRequests,
+  ThreadPendingApproval,
+  ThreadPendingUserInput,
+} from "@t3tools/client-runtime/state/thread-requests";
+import {
+  CommandId,
+  OrchestrationV2DispatchCommandError,
+  RuntimeRequestId,
+} from "@t3tools/contracts";
+import { RegistryContext } from "@effect/atom-react";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import type { ReactNode } from "react";
+import { expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
+
+import { act, fakeTimers, render } from "../../test/render";
+import { fixtureTime, local, project, shell, summary } from "./fixtures.test-support";
+import { requestKey } from "./model";
+
+const { ConfirmDialogHost } = await import("../components/ConfirmDialogHost");
+const { ToastProvider, toastManager } = await import("../components/ui/toast");
+const { WorkspaceHomeRoute } = await import("./WorkspaceOutlet");
+const { WorkspaceSpace } = await import("./WorkspaceSpace");
+const { readDecisionHistory } = await import("./decisionQueue/history");
+const { readOutcome, writeOutcome } = await import("./requestOutcomes");
+
+const approval: ThreadPendingApproval = {
+  requestId: RuntimeRequestId.make("ask"),
+  requestKind: "command",
+  createdAt: fixtureTime,
+  detail: "rg --files src",
+  reason: "Lists the files to check.",
+  responseCapability: "live",
+  supportsFeedback: true,
+};
+
+const question: ThreadPendingUserInput = {
+  requestId: RuntimeRequestId.make("ask"),
+  createdAt: fixtureTime,
+  responseCapability: "live",
+  dismissible: true,
+  questions: [
+    {
+      id: "path",
+      header: "Path",
+      question: "Where should it open?",
+      multiSelect: false,
+      allowCustomAnswer: true,
+      options: [
+        { label: "Project root", description: "Project root" },
+        { label: "Home", description: "Home" },
+      ],
+    },
+  ],
+};
+
+const ok = { approvals: [approval], userInputs: [] } satisfies PendingThreadRequests;
+const ask = { approvals: [], userInputs: [question] } satisfies PendingThreadRequests;
+const gone = { approvals: [], userInputs: [] } satisfies PendingThreadRequests;
+
+/** One thread that waits for the user. */
+function one(requests: PendingThreadRequests = ok, title = "Check files") {
+  const own = project("local");
+  const kind = requests.approvals.length > 0 ? "command" : "user_input";
+  const thread = shell(title, own, { pendingRuntimeRequest: summary("ask", kind) });
+  const fixture = setup([thread], [own]);
+  const ref = { environmentId: local, threadId: thread.id };
+  const atom = fixture.detail(ref);
+  fixture.registry.set(atom, requests);
+  const wrap = (children: ReactNode) => (
+    <RegistryContext.Provider value={fixture.registry}>
+      <ToastProvider timeout={0}>
+        {children}
+        <ConfirmDialogHost />
+      </ToastProvider>
+    </RegistryContext.Provider>
+  );
+  return {
+    ...fixture,
+    [Symbol.dispose]() {
+      toastManager.close();
+      fixture.detailSubscription.mockRestore();
+    },
+    key: requestKey({ ref, requestId: approval.requestId }),
+    thread,
+    home: wrap(<WorkspaceHomeRoute hosted={false} />),
+    space: wrap(<WorkspaceSpace projectRef={{ environmentId: local, projectId: own.id }} />),
+    /** The host settles the request and the thread stops asking. */
+    settle() {
+      fixture.state.threads = [shell(title, own)];
+      return act(() => fixture.registry.set(atom, gone));
+    },
+    pending: (next: PendingThreadRequests) => act(() => fixture.registry.set(atom, next)),
+  };
+}
+
+class FixtureError extends Schema.TaggedError<FixtureError, { readonly brand: unique symbol }>()(
+  "FixtureError",
+  { message: Schema.String },
+) {}
+
+const failed = (message: string) => Effect.fail(new FixtureError({ message }));
+
+const refused = (message: string) =>
+  Effect.fail(
+    new OrchestrationV2DispatchCommandError({
+      commandId: CommandId.make("refused"),
+      commandType: "runtime-request.respond",
+      message,
+    }),
+  );
+
+it("D1: an approval shows the command it would run and why", async () => {
+  using test = one();
+  await using screen = await render(test.home);
+  const card = screen.getByRole("article");
+  await expect.element(card.getByText("rg --files src")).toBeVisible();
+  await expect.element(card.getByText("Lists the files to check.")).toBeVisible();
+});
+
+it("D2: Approve, Always allow and Decline each send that decision", async () => {
+  using test = one({
+    approvals: [
+      {
+        ...approval,
+        options: [
+          { decision: "decline", label: "Decline" },
+          { decision: "accept", label: "Approve" },
+          { decision: "acceptForSession", label: "Always allow" },
+        ],
+      },
+    ],
+    userInputs: [],
+  });
+  test.state.approve.mockReturnValue(failed("Not yet"));
+  await using screen = await render(test.home);
+  const card = screen.getByRole("article");
+  for (const name of ["Approve", "Always allow", "Decline"]) {
+    await card.getByRole("button", { name, exact: true }).click();
+    await expect
+      .element(card.getByRole("alert"))
+      .toHaveTextContent(`Couldn’t send “${name}”. Not yet`);
+  }
+  expect(test.state.approve.mock.calls.map(([target]) => target.input.decision)).toEqual([
+    "accept",
+    "acceptForSession",
+    "decline",
+  ]);
+});
+
+it("D3: a question shows a button for each answer, and D5: the one you press goes to the agent", async () => {
+  using test = one(ask);
+  await using screen = await render(test.home);
+  const card = screen.getByRole("article");
+  await expect.element(card.getByRole("button", { name: "Project root" })).toBeVisible();
+  await card.getByRole("button", { name: "Home", exact: true }).click();
+  await expect.element(card.getByText("Sent “Home”", { exact: true })).toBeVisible();
+  expect(test.state.answer).toHaveBeenCalledExactlyOnceWith({
+    environmentId: local,
+    input: {
+      threadId: test.thread.id,
+      requestId: "ask",
+      answers: { path: "Home" },
+      commandId: expect.any(String),
+    },
+  });
+});
+
+it("D4: Other… takes a typed answer, and D5: sends it to the agent", async () => {
+  using test = one(ask);
+  await using screen = await render(test.home);
+  const card = screen.getByRole("article");
+  await card.getByRole("button", { name: "Other…" }).click();
+  await card.getByRole("textbox", { name: "Your answer" }).fill("./docs");
+  await card.getByRole("button", { name: "Send", exact: true }).click();
+  await expect.element(card.getByText("Sent “./docs”", { exact: true })).toBeVisible();
+  expect(test.state.answer.mock.calls[0]?.[0].input.answers).toEqual({ path: "./docs" });
+});
+
+it("D6: Reply queues a message and leaves the approval open", async () => {
+  using test = one();
+  await using screen = await render(test.home);
+  const card = screen.getByRole("article");
+  await card.getByRole("button", { name: "Reply" }).click();
+  await card.getByRole("textbox", { name: "Reply" }).fill("  Skip the tests folder.  ");
+  await card.getByRole("button", { name: "Send", exact: true }).click();
+  await expect
+    .element(card.getByText(/Reply sent .+ The agent reads it when this turn ends\./))
+    .toBeVisible();
+  expect(test.state.reply).toHaveBeenCalledExactlyOnceWith({
+    environmentId: local,
+    input: {
+      commandId: expect.any(String),
+      threadId: test.thread.id,
+      message: {
+        messageId: expect.any(String),
+        role: "user",
+        text: "Skip the tests folder.",
+        attachments: [],
+      },
+      runtimeMode: test.thread.runtimeMode,
+      interactionMode: test.thread.interactionMode,
+      dispatchMode: "queue",
+    },
+  });
+  expect(test.state.approve).not.toHaveBeenCalled();
+  await expect.element(card.getByRole("button", { name: "Approve", exact: true })).toBeEnabled();
+  await expect.element(card.getByRole("button", { name: "Decline", exact: true })).toBeEnabled();
+});
+
+it("D6: Reply is there for an approval that takes no feedback with a decline", async () => {
+  using test = one({ approvals: [{ ...approval, supportsFeedback: false }], userInputs: [] });
+  await using screen = await render(test.home);
+  await expect.element(screen.getByRole("button", { name: "Reply" })).toBeEnabled();
+});
+
+it("D6: a reply that fails says so and retries with the same IDs", async () => {
+  using test = one();
+  test.state.reply.mockReturnValueOnce(failed("Host is disconnected"));
+  await using screen = await render(test.home);
+  const card = screen.getByRole("article");
+  await card.getByRole("button", { name: "Reply" }).click();
+  await card.getByRole("textbox", { name: "Reply" }).fill("Skip the tests folder.");
+  await card.getByRole("button", { name: "Send", exact: true }).click();
+  await expect
+    .element(card.getByRole("alert"))
+    .toHaveTextContent("Couldn’t send the reply. Host is disconnected");
+  await card.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect.element(card.getByText(/^Reply sent/)).toBeVisible();
+  expect(test.state.reply).toHaveBeenCalledTimes(2);
+  expect(test.state.reply.mock.calls[1]).toEqual(test.state.reply.mock.calls[0]);
+});
+
+it("D6: the same reply sent twice on purpose is two messages", async () => {
+  using test = one();
+  await using screen = await render(test.home);
+  const card = screen.getByRole("article");
+  for (const sent of [1, 2]) {
+    await card.getByRole("button", { name: "Reply" }).click();
+    await card.getByRole("textbox", { name: "Reply" }).fill("Again");
+    await card.getByRole("button", { name: "Send", exact: true }).click();
+    await vi.waitFor(() => expect(test.state.reply).toHaveBeenCalledTimes(sent));
+    await expect.element(card.getByText(/^Reply sent/)).toBeVisible();
+  }
+  const [first, second] = test.state.reply.mock.calls.map(([target]) => target.input);
+  expect(second.commandId).not.toBe(first.commandId);
+  expect(second.message.messageId).not.toBe(first.message.messageId);
+});
+
+it("D7: an answer in a Space shows on Home", async () => {
+  using test = one();
+  await using space = await render(test.space);
+  await space.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect.element(space.getByText("Sent “Approve”", { exact: true })).toBeVisible();
+  await space.unmount();
+  await using home = await render(test.home);
+  await expect.element(home.getByText("Sent “Approve”", { exact: true })).toBeVisible();
+  expect(test.state.approve).toHaveBeenCalledTimes(1);
+});
+
+it("D8: an answered card shows Sent, the time and View, after the thread stops asking", async () => {
+  using test = one();
+  await using screen = await render(test.home);
+  const card = screen.getByRole("article");
+  await card.getByRole("button", { name: "Approve", exact: true }).click();
+  await test.settle();
+  await screen.rerender(test.home);
+  await expect.element(card.getByText("Sent “Approve”", { exact: true })).toBeVisible();
+  await expect.element(card.getByRole("status").getByText(/^\d{1,2}:\d\d/)).toBeVisible();
+  await expect
+    .element(card.getByRole("link", { name: "View" }))
+    .toHaveAttribute("href", "/local/Check%20files");
+  await expect
+    .element(card.getByRole("button", { name: "Approve", exact: true }))
+    .not.toBeInTheDocument();
+});
+
+it("D8: an answered card clears after 15 minutes", async () => {
+  using _clock = fakeTimers();
+  using test = one();
+  await using screen = await render(test.home);
+  const receipt = screen.getByText("Sent “Approve”", { exact: true });
+  await act(() =>
+    writeOutcome(test.key, { ...described(test), status: "sent", label: "“Approve”" }),
+  );
+  await act(() => vi.advanceTimersByTime(14 * 60_000));
+  expect(receipt.query()).not.toBeNull();
+  await act(() => vi.advanceTimersByTime(2 * 60_000));
+  expect(receipt.query()).toBeNull();
+});
+
+it("H3: an answered item leaves the count and is struck through on Home", async () => {
+  using test = one();
+  await using screen = await render(test.home);
+  await expect.element(screen.getByText("One thing is ready for you.")).toBeVisible();
+  await screen.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect.element(screen.getByText("Zero things are ready for you.")).toBeVisible();
+  const item = screen.getByRole("list", { name: "Needs me" }).getByText("Check files");
+  await expect.element(item).toHaveStyle({ textDecorationLine: "line-through" });
+  expect(screen.getByRole("list", { name: "Needs me" }).getByRole("button").all()).toHaveLength(0);
+});
+
+it("D8: a double click on Approve sends once", async () => {
+  // This send never ends, and one request sends once at a time.
+  using test = one(ok, "Check files slowly");
+  test.state.approve.mockReturnValue(Effect.never);
+  await using screen = await render(test.home);
+  const approve = screen.getByRole("button", { name: "Approve", exact: true });
+  await expect.element(approve).toBeEnabled();
+  const button = approve.element() as HTMLButtonElement;
+  await act(() => {
+    button.click();
+    button.click();
+  });
+  await expect.element(screen.getByRole("status")).toHaveTextContent("Sending…");
+  expect(test.state.approve).toHaveBeenCalledTimes(1);
+});
+
+it("D8: the command ID is saved before the answer leaves", async () => {
+  using test = one();
+  const saved = vi.fn();
+  test.state.approve.mockImplementation(() => {
+    saved(readOutcome(test.key));
+    return Effect.void;
+  });
+  await using screen = await render(test.home);
+  await screen.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect.element(screen.getByText("Sent “Approve”", { exact: true })).toBeVisible();
+  expect(saved).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      status: "sending",
+      commandId: test.state.approve.mock.calls[0]?.[0].input.commandId,
+    }),
+  );
+});
+
+it("D8: a reload part way through a send retries with the same command ID", async () => {
+  using test = one();
+  await using screen = await render(test.home);
+  await act(() =>
+    writeOutcome(test.key, {
+      ...described(test),
+      status: "sending",
+      label: "“Approve”",
+      commandId: CommandId.make("before-reload"),
+      payload: { type: "approval", decision: "accept" },
+    }),
+  );
+  const card = screen.getByRole("article");
+  await expect.element(card.getByRole("alert")).toHaveTextContent("Couldn’t confirm the response.");
+  await expect.element(card.getByRole("button", { name: "Decline", exact: true })).toBeDisabled();
+  await card.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect.element(card.getByText("Sent “Approve”", { exact: true })).toBeVisible();
+  expect(test.state.approve.mock.calls.map(([target]) => target.input.commandId)).toEqual([
+    "before-reload",
+  ]);
+});
+
+it("D8: an answer the host refused is retried as a new command", async () => {
+  using test = one();
+  test.state.approve.mockReturnValueOnce(refused("The session has ended."));
+  await using screen = await render(test.home);
+  const card = screen.getByRole("article");
+  await card.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect
+    .element(card.getByRole("alert"))
+    .toHaveTextContent("Couldn’t send “Approve”. The session has ended.");
+  await card.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect.element(card.getByText("Sent “Approve”", { exact: true })).toBeVisible();
+  const [first, second] = test.state.approve.mock.calls.map(([target]) => target.input.commandId);
+  expect(second).not.toBe(first);
+});
+
+it("D8: an answer that never reached the host is retried with the same command ID", async () => {
+  using test = one();
+  test.state.approve.mockReturnValueOnce(failed("Offline"));
+  await using screen = await render(test.home);
+  const card = screen.getByRole("article");
+  await card.getByRole("button", { name: "Approve", exact: true }).click();
+  await card.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect.element(card.getByText("Sent “Approve”", { exact: true })).toBeVisible();
+  expect(test.state.approve.mock.calls[1]).toEqual(test.state.approve.mock.calls[0]);
+});
+
+it("D8: a card answered elsewhere does not send", async () => {
+  using test = one({
+    approvals: [{ ...approval, options: [{ decision: "acceptAlways", label: "Always allow" }] }],
+    userInputs: [],
+  });
+  await using screen = await render(test.home);
+  await screen.getByRole("button", { name: "Always allow" }).click();
+  await expect.element(page.getByRole("alertdialog")).toBeVisible();
+  await test.pending(gone);
+  await page.getByRole("alertdialog").getByRole("button", { name: "Confirm" }).click();
+  await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("button", { name: "Always allow" }))
+    .not.toBeInTheDocument();
+  expect(test.state.approve).not.toHaveBeenCalled();
+});
+
+it("D9: Snooze on an approval hides it here until the time picked, without an answer", async () => {
+  using test = one();
+  await using screen = await render(test.home);
+  await screen.getByRole("button", { name: "Snooze" }).click();
+  await page.getByRole("menuitem").first().click();
+  await expect.element(screen.getByRole("article")).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: "Show hidden (1)" })).toBeVisible();
+  expect(test.state.approve).not.toHaveBeenCalled();
+});
+
+it("D9: the check mark handles a card without an answer, and Undo brings it back", async () => {
+  using test = one();
+  await using screen = await render(test.home);
+  await screen.getByRole("button", { name: "Mark handled" }).click();
+  await expect.element(screen.getByRole("article")).not.toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("list", { name: "Needs me" }).getByText("Check files"))
+    .toHaveStyle({ textDecorationLine: "line-through" });
+  expect(test.state.approve).not.toHaveBeenCalled();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect.element(screen.getByRole("article")).toBeVisible();
+  await expect.element(screen.getByText("One thing is ready for you.")).toBeVisible();
+});
+
+it("D10: Dismiss offers the four reasons", async () => {
+  using test = one();
+  await using screen = await render(test.home);
+  await screen.getByRole("button", { name: "Dismiss" }).click();
+  for (const name of ["Already handled", "Stale suggestion", "Not relevant", "Wrong context"]) {
+    await expect.element(screen.getByRole("button", { name, exact: true })).toBeVisible();
+  }
+});
+
+it("D11: a dismissed card keeps its reason and note, and D12: hands them to the feed", async () => {
+  using test = one();
+  using env = stubFeedback();
+  await using screen = await render(test.home);
+  await screen.getByRole("button", { name: "Dismiss" }).click();
+  await screen.getByRole("textbox", { name: "Optional note" }).fill("  Ran it myself.  ");
+  await screen.getByRole("button", { name: "Already handled" }).click();
+  await expect.element(screen.getByRole("article")).not.toBeInTheDocument();
+  const cardId = JSON.stringify(["local", "local", test.thread.id, "ask"]);
+  expect(readDecisionHistory(window.localStorage)).toEqual([
+    {
+      type: "dismissed",
+      eventId: expect.any(String),
+      cardId,
+      scope: { environmentId: "local", projectId: "local", threadId: test.thread.id },
+      kind: "decision",
+      identities: [cardId],
+      reason: "already-handled",
+      note: "Ran it myself.",
+      at: expect.any(Number),
+    },
+  ]);
+  expect(env.posted()).toMatchObject([{ type: "dismissed", cardId, reason: "already-handled" }]);
+});
+
+it("D10: dismissing a question never answers it, and Undo takes the reason back", async () => {
+  using test = one(ask);
+  using env = stubFeedback();
+  await using screen = await render(test.home);
+  await screen.getByRole("button", { name: "Dismiss" }).click();
+  await screen.getByRole("button", { name: "Not relevant" }).click();
+  await expect.element(screen.getByRole("article")).not.toBeInTheDocument();
+  expect(test.state.answer).not.toHaveBeenCalled();
+  expect(test.state.dismissOnHost).not.toHaveBeenCalled();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect.element(screen.getByRole("article")).toBeVisible();
+  expect(readDecisionHistory(window.localStorage)).toEqual([]);
+  expect(env.posted().map(({ type }) => type)).toEqual(["dismissed", "restored"]);
+});
+
+function described({ thread }: ReturnType<typeof one>) {
+  return {
+    ref: { environmentId: local, threadId: thread.id },
+    project: { environmentId: local, projectId: thread.projectId },
+    title: thread.title,
+    kind: "approval",
+    since: fixtureTime,
+  } as const;
+}
+
+/** A feed that takes feedback, and what it was sent. */
+function stubFeedback() {
+  vi.stubEnv("VITE_WORKSPACE_DECISION_FEEDBACK_PATH", "/v1/feedback");
+  const post = vi.spyOn(window, "fetch").mockResolvedValue(new Response("{}"));
+  return {
+    posted: () =>
+      post.mock.calls.flatMap(([url, init]) =>
+        String(url).endsWith("/v1/feedback") ? [JSON.parse(String(init?.body))] : [],
+      ),
+    [Symbol.dispose]() {
+      post.mockRestore();
+      vi.unstubAllEnvs();
+    },
+  };
+}

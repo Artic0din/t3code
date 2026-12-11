@@ -1,14 +1,18 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Workspace dashboard copy is English-only. */
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
   CommandId,
   EnvironmentId,
   MessageId,
+  OrchestrationV2DispatchCommandError,
   ProjectId,
   ThreadId,
 } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
+import { ArrowUpRightIcon } from "lucide-react";
+import * as Schema from "effect/Schema";
 import { createContext, useContext, type ReactNode } from "react";
 
 import { readProject, readThreadShell } from "../state/entities";
@@ -18,13 +22,18 @@ import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { buildThreadRouteParams } from "../threadRoutes";
 import {
   DecisionCard,
+  HandoffRefused,
   useDecisionQueue,
   type DecisionHandoff,
   type DecisionCardView,
   type DecisionQueueActions,
+  type OpenDecisionCard,
 } from "./decisionQueue";
+import { offerUndo, restoreCard } from "./dismissals";
 import { spaceHolds, type Space } from "./model";
+import { writeOutcome } from "./requestOutcomes";
 
+const isDispatchError = Schema.is(OrchestrationV2DispatchCommandError);
 const WorkspaceDecisions = createContext<ReturnType<typeof useDecisionQueue> | null>(null);
 
 export function WorkspaceDecisionsProvider({ children }: { readonly children: ReactNode }) {
@@ -58,7 +67,12 @@ export function WorkspaceDecisionsProvider({ children }: { readonly children: Re
         resendUntilAnswered: true,
       },
     });
-    if (result._tag === "Failure") throw new Error("Couldn’t send message");
+    if (result._tag === "Failure") {
+      const message = "Couldn’t send message";
+      throw isDispatchError(squashAtomCommandFailure(result))
+        ? new HandoffRefused({ message })
+        : new Error(message);
+    }
     return { messageId };
   }
   const queue = useDecisionQueue({
@@ -115,10 +129,35 @@ export function ProjectDecision({
   const environmentId = EnvironmentId.make(card.scope.environmentId);
   const canSend = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const threadRef = scopeThreadRef(environmentId, ThreadId.make(card.scope.threadId));
+  const setAside = (open: OpenDecisionCard, status: "dismissed" | "handled") => {
+    const { scope, key, title, candidate } = open;
+    writeOutcome(key, {
+      ref: threadRef,
+      project: { environmentId, projectId: ProjectId.make(scope.projectId) },
+      title,
+      kind: "suggestion",
+      since: String(candidate.askedAt),
+      status,
+    });
+    offerUndo(status === "dismissed" ? "Dismissed" : "Marked handled", () => {
+      writeOutcome(key, null);
+      restoreCard(key);
+    });
+  };
   return (
     <DecisionCard
       card={card}
-      actions={actions}
+      actions={{
+        ...actions,
+        dismiss(open, reason, note) {
+          actions.dismiss(open, reason, note);
+          setAside(open, "dismissed");
+        },
+        markHandled(open) {
+          actions.markHandled(open);
+          setAside(open, "handled");
+        },
+      }}
       projectMark={mark}
       projectLabel={space.project.title}
       threadLabel={threadLabel}
@@ -126,7 +165,14 @@ export function ProjectDecision({
       canSend={canSend}
       threadLink={
         <Link to="/$environmentId/$threadId" params={buildThreadRouteParams(threadRef)}>
-          Open chat
+          {card.status === "sent" ? (
+            <>
+              View
+              <ArrowUpRightIcon aria-hidden />
+            </>
+          ) : (
+            "Open chat"
+          )}
         </Link>
       }
     />

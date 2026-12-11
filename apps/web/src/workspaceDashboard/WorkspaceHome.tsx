@@ -5,6 +5,7 @@ import { ProjectDecision, useHiddenDecisions, useWorkspaceDecisions } from "./Wo
 import { decisionAnchor } from "./decisionQueue";
 import { projectKey } from "@t3tools/client-runtime/state/entities";
 import { Link } from "@tanstack/react-router";
+import { CheckIcon } from "lucide-react";
 
 import { useContext } from "react";
 import { AccountGivenNameContext } from "./accountGivenName";
@@ -16,6 +17,7 @@ import { useNowMinute } from "../hooks/useNowMinute";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { RequestQueue, requestAnchor } from "./RequestQueue";
 
+import { inRequestOrder, useHandledRequests } from "./requestOutcomes";
 import { useWorkspace } from "./useWorkspace";
 import { SpaceMark, CompactSpaceLink, SectionHeading } from "./WorkspaceRows";
 
@@ -45,7 +47,12 @@ export function WorkspaceHome() {
           : "Good evening";
   const decisions = useWorkspaceDecisions(spaces);
   const openDecisions = decisions.filter((row) => row.card.status === "open");
-  const ready = waiting.length + openDecisions.length;
+  const requests = useHandledRequests(
+    waiting,
+    openDecisions.map((row) => row.card.key),
+  );
+  const index = inRequestOrder([...requests.waiting, ...requests.handled]);
+  const ready = requests.waiting.length + openDecisions.length;
   const readyCount = smallNumbers[ready] ?? ready;
   const readyText =
     ready === 1
@@ -77,35 +84,43 @@ export function WorkspaceHome() {
                   <span>{readyText}</span>
                 </p>
               </header>
-              {ready > 0 ? (
+              {index.length + decisions.length > 0 ? (
                 <ul data-home-request-index="" aria-label="Needs me">
-                  {waiting.map((request) => (
-                    <li key={requestAnchor(request)}>
-                      <button type="button" onClick={() => jumpToRequest(request)}>
-                        <span data-home-project-mark="">
-                          <SpaceMark project={request.project} />
-                        </span>
-                        {request.thread.title}
-                      </button>
-                    </li>
-                  ))}
-                  {openDecisions.map(({ card, space }) => (
-                    <li key={card.key}>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const target = document.getElementById(decisionAnchor(card));
-                          target?.focus({ preventScroll: true });
-                          target?.scrollIntoView({ block: "nearest" });
-                        }}
-                      >
-                        <span data-home-project-mark="">
-                          <SpaceMark project={space.project} />
-                        </span>
-                        {card.title}
-                      </button>
-                    </li>
-                  ))}
+                  {index.map((row) =>
+                    "status" in row ? (
+                      <HandledItem key={row.key} title={row.title} />
+                    ) : (
+                      <li key={requestAnchor(row)}>
+                        <button type="button" onClick={() => jumpToRequest(row)}>
+                          <span data-home-project-mark="">
+                            <SpaceMark project={row.project} />
+                          </span>
+                          {row.thread.title}
+                        </button>
+                      </li>
+                    ),
+                  )}
+                  {decisions.map(({ card, space }) =>
+                    card.status === "sent" ? (
+                      <HandledItem key={card.key} title={card.title} />
+                    ) : (
+                      <li key={card.key}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const target = document.getElementById(decisionAnchor(card));
+                            target?.focus({ preventScroll: true });
+                            target?.scrollIntoView({ block: "nearest" });
+                          }}
+                        >
+                          <span data-home-project-mark="">
+                            <SpaceMark project={space.project} />
+                          </span>
+                          {card.title}
+                        </button>
+                      </li>
+                    ),
+                  )}
                 </ul>
               ) : null}
               <section data-home-active-spaces="">
@@ -122,7 +137,7 @@ export function WorkspaceHome() {
               </section>
             </div>
             <section data-workspace-home-requests="" aria-label="Needs me">
-              {waiting.length > 0 && <RequestQueue requests={waiting} />}
+              <RequestQueue requests={waiting} showsReceipt={() => true} />
               {decisions.map(({ card, space, thread, actions }) => (
                 <ProjectDecision
                   key={card.key}
@@ -133,7 +148,7 @@ export function WorkspaceHome() {
                   mark={<SpaceMark project={space.project} />}
                 />
               ))}
-              {ready === 0 && decisions.length === 0 && (
+              {index.length + decisions.length === 0 && (
                 <p data-home-empty-requests="">No pending requests</p>
               )}
               {hiddenCount > 0 ? (
@@ -160,5 +175,14 @@ export function WorkspaceHome() {
         <FridayComposer />
       </div>
     </SidebarInset>
+  );
+}
+
+function HandledItem({ title }: { readonly title: string }) {
+  return (
+    <li data-handled="">
+      <CheckIcon aria-hidden />
+      <s>{title}</s>
+    </li>
   );
 }
