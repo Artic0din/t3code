@@ -23,7 +23,7 @@ import {
   type DecisionCardView,
   type DecisionQueueActions,
 } from "./decisionQueue";
-import type { Space } from "./model";
+import { spaceHolds, type Space } from "./model";
 
 const WorkspaceDecisions = createContext<ReturnType<typeof useDecisionQueue> | null>(null);
 
@@ -79,17 +79,16 @@ export function useWorkspaceDecisions(spaces: readonly Space[]) {
   const queue = useContext(WorkspaceDecisions);
   return (
     queue?.cards.flatMap((card) => {
-      const space = spaces.find(
-        (s) =>
-          s.ref.environmentId === card.scope.environmentId &&
-          s.ref.projectId === card.scope.projectId,
-      );
+      const space = spaces.find((candidate) => spaceHolds(candidate, card.scope));
       if (!space) return [];
-      const ref = scopeThreadRef(space.ref.environmentId, ThreadId.make(card.scope.threadId));
+      const ref = scopeThreadRef(
+        EnvironmentId.make(card.scope.environmentId),
+        ThreadId.make(card.scope.threadId),
+      );
       const thread = readThreadShell(ref);
       if (
         !thread ||
-        thread.projectId !== space.ref.projectId ||
+        thread.projectId !== card.scope.projectId ||
         thread.archivedAt != null ||
         thread.deletedAt != null
       )
@@ -114,8 +113,9 @@ export function ProjectDecision({
   readonly threadLabel: string;
   readonly mark: ReactNode;
 }) {
-  const canSend = useEnvironmentScope(space.ref.environmentId, AuthOrchestrationOperateScope);
-  const threadRef = scopeThreadRef(space.ref.environmentId, ThreadId.make(card.scope.threadId));
+  const environmentId = EnvironmentId.make(card.scope.environmentId);
+  const canSend = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const threadRef = scopeThreadRef(environmentId, ThreadId.make(card.scope.threadId));
   return (
     <DecisionCard
       card={card}

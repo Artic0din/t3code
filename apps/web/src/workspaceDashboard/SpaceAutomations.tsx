@@ -4,7 +4,14 @@ import { T, useMessages } from "gt-react";
 import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
 
-export function SpaceAutomations({ project }: { project: ScopedProjectRef }) {
+export function SpaceAutomations({
+  project,
+  machine,
+}: {
+  readonly project: ScopedProjectRef;
+  /** Names the machine when the Space is on several. */
+  readonly machine?: string | undefined;
+}) {
   const query = useEnvironmentQuery(
     serverEnvironment.scheduledTasksLive({
       environmentId: project.environmentId,
@@ -15,9 +22,7 @@ export function SpaceAutomations({ project }: { project: ScopedProjectRef }) {
   const tasks = query.data?.tasks.filter((task) => task.projectId === project.projectId);
   return (
     <section>
-      <h2>
-        <T>Automations</T>
-      </h2>
+      <h2>{machine ?? <T>Automations</T>}</h2>
       {query.error ? (
         <p>{query.error}</p>
       ) : tasks === undefined ? (

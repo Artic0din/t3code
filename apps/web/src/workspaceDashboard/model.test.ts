@@ -1,3 +1,4 @@
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { GitRefName, RunId, ThreadId, type ThreadPullRequestLink } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { expect, it } from "vite-plus/test";
@@ -11,7 +12,7 @@ import {
   shell,
   summary,
 } from "./fixtures.test-support";
-import { deriveWorkspace, requestKey } from "./model";
+import { deriveWorkspace, requestKey, spaceHolds } from "./model";
 
 const date = DateTime.makeUnsafe(fixtureTime);
 const later = DateTime.makeUnsafe("2026-01-02T00:00:00.000Z");
@@ -99,7 +100,7 @@ it("attributes local and remote descendants to the ordered lead without duplicat
   expect(withoutActiveThread.spaces[0]?.quiet).toBe(true);
 });
 
-it("sorts real requests by kind and age while respecting archive, snooze and non-card summaries", () => {
+it("shows every request the sidebar marks, by kind and age, respecting archive and snooze", () => {
   const main = project("main");
   const retired = { ...project("retired"), archivedAt: fixtureTime };
   const oldestQuestion = shell("Question", main, {
@@ -138,10 +139,13 @@ it("sorts real requests by kind and age while respecting archive, snooze and non
   ];
   const workspace = deriveWorkspace([retired, main], candidates, now);
   expect(workspace.spaces.map((space) => space.project.id)).toEqual([main.id]);
-  expect(workspace.waiting.map((row) => row.thread.id)).toEqual([
-    earlierApproval.id,
-    laterApproval.id,
-    oldestQuestion.id,
+  expect(workspace.waiting.map((row) => [row.thread.id, row.chatOnly])).toEqual([
+    [earlierApproval.id, false],
+    ["Tool", true],
+    [laterApproval.id, false],
+    ["Background wait", true],
+    [oldestQuestion.id, false],
+    ["Secret", true],
   ]);
   expect(
     deriveWorkspace([main], candidates, DateTime.toEpochMillis(later)).waiting.at(-1)?.thread.id,
@@ -200,7 +204,7 @@ it("prioritizes waiting Spaces, then working count, then latest activity", () =>
   ]);
 });
 
-it("excludes scratch projects and moved copies only while their destination is visible", () => {
+it("keeps scratch projects out of Spaces and moved copies out only while their destination is visible", () => {
   const own = project("work");
   const destination = project("other", remote);
   const scratch = { ...project("internal"), isScratch: true as const };
@@ -226,10 +230,48 @@ it("excludes scratch projects and moved copies only while their destination is v
   expect(workspace.spaces.map((space) => space.project.id).toSorted()).toEqual(
     [destination.id, own.id].toSorted(),
   );
-  expect(workspace.waiting).toHaveLength(0);
+  expect(workspace.waiting.map((row) => row.thread.id)).toEqual([hidden.id]);
   expect(
     deriveWorkspace([own], [departed, continued], now).waiting.map((row) => row.thread.id),
   ).toEqual([departed.id]);
+});
+
+it("merges one repository's checkouts on several machines into one Space", () => {
+  const repositoryIdentity = {
+    canonicalKey: "github.com/owner/repo",
+    locator: {
+      source: "git-remote" as const,
+      remoteName: "origin",
+      remoteUrl: "https://github.com/owner/repo.git",
+    },
+  };
+  const away = { ...project("away", remote, "repo"), repositoryIdentity };
+  const home = { ...project("home", local, "Repo"), repositoryIdentity };
+  const homeChat = shell("Home chat", home);
+  const awayPin = shell("Away pin", away, {
+    pinnedAt: date,
+    updatedAt: later,
+    pendingRuntimeRequest: summary("ask", "user_input"),
+  });
+  const { spaces, waiting } = deriveWorkspace(
+    [away, home],
+    [awayPin, homeChat],
+    now,
+    undefined,
+    undefined,
+    local,
+  );
+  expect(spaces).toHaveLength(1);
+  const [space] = spaces;
+  expect(space?.project).toBe(home);
+  expect(space?.lead?.thread.id).toBe(awayPin.id);
+  expect(space?.otherChats.map((row) => row.thread.id)).toEqual([homeChat.id]);
+  expect(space?.latestMachine).toBe(remote);
+  expect(space?.waiting).toEqual(waiting);
+  expect(
+    space &&
+      [home, away].every((copy) => spaceHolds(space, scopeProjectRef(copy.environmentId, copy.id))),
+  ).toBe(true);
 });
 
 it("drops only the dismissed request from a thread and its Space", () => {
