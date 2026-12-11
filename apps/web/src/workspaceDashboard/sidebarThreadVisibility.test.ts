@@ -169,12 +169,15 @@ describe("thread visibility in the sidebar", () => {
     );
 
   const listedThreadIds = (h: Effect.Success<ReturnType<typeof makeHarness>>) =>
-    hidePendingSidebarRemovals(
-      (h.registry.get(h.visibleAtom)?.threads ?? []).map((thread) =>
-        presentThreadShell(ENVIRONMENT_ID, thread),
+    filterVisibleThreadListThreads(
+      hidePendingSidebarRemovals(
+        (h.registry.get(h.visibleAtom)?.threads ?? []).map((thread) =>
+          presentThreadShell(ENVIRONMENT_ID, thread),
+        ),
+        {},
+        removalKeys(h),
       ),
       {},
-      removalKeys(h),
     ).map((thread) => thread.id);
 
   it.effect.each(actions)(
