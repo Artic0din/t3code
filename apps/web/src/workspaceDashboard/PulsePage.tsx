@@ -1,9 +1,14 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Workspace dashboard copy is English-only. */
 import styles from "./pulse.module.css";
-import type { DeviceSession, EnvironmentId } from "@t3tools/contracts";
+import {
+  USAGE_CONTRACT_VERSION,
+  type DeviceSession,
+  type EnvironmentId,
+  type UsageSummary,
+} from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { formatPercent, formatTokens, formatUsd, makeWindow } from "@t3tools/shared/usageFormat";
-import { useAtomMount } from "@effect/atom-react";
+import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
 import {
   ActivityIcon,
@@ -13,20 +18,36 @@ import {
   SmartphoneIcon,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
+import { AsyncResult, Atom } from "effect/reactivity";
 
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
+import { Button } from "../components/ui/button";
 import { SidebarInset } from "../components/ui/sidebar";
+import { environmentCatalog } from "../connection/catalog";
 import { isElectron } from "../env";
 import { useFormattingLocale } from "../i18n/I18nProvider";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { deviceHostProbeAtom, NO_DEVICE_PROBE_ATOM, useDeviceState } from "../state/device";
-import { useEnvironments } from "../state/environments";
-import { useQuietThreadShells, useThreadShell } from "../state/entities";
-import { useUsage } from "../state/usage";
+import {
+  deviceEnvironment,
+  deviceHostProbeAtom,
+  NO_DEVICE_PROBE_ATOM,
+  useDeviceState,
+} from "../state/device";
+import {
+  useEnvironmentProviders,
+  useEnvironments,
+  type EnvironmentPresentation,
+} from "../state/environments";
+import { useThreadShell } from "../state/entities";
+import { useUsage, type UsageView } from "../state/usage";
 import { buildThreadRouteParams } from "../threadRoutes";
-import { isModelCostUnknown } from "@t3tools/shared/usageMerge";
+import {
+  isCompatibleUsageContractVersion,
+  isModelCostUnknown,
+  type ModelTotals,
+} from "@t3tools/shared/usageMerge";
 import {
   AnalyticsReport,
   GatewayReport,
@@ -34,25 +55,87 @@ import {
   PhoneReport,
   WalletReport,
 } from "./PulseReports";
-import { usePulseReport, type PulseReport } from "./pulseFeed";
+import { usePulseReport, type PulseReport, type PulseSection } from "./pulseFeed";
+import { PulseDisclosure } from "./PulseDisclosure";
+import { pulseUsageGroups } from "./pulseUsage";
+import { PulseShipping, usePulseShipping } from "./PulseShipping";
+import { pulseAge } from "./pulseReportData";
 import { pulseDeviceHosts } from "./pulseDevices";
 
-type PulseTab = "all" | "machines" | "devices" | "usage" | "wallets" | "analytics" | "shipping";
+const tabs = [
+  ["all", "All"],
+  ["machines", "Machines"],
+  ["devices", "Devices"],
+  ["usage", "Usage"],
+  ["wallets", "Wallets"],
+  ["analytics", "Analytics"],
+  ["shipping", "Shipping"],
+] as const;
+type PulseTab = (typeof tabs)[number][0];
 
-function Panel({ title, children }: { title: ReactNode; children: ReactNode }) {
+const deviceCount = Atom.family((key: string) =>
+  Atom.make((get) => {
+    let count: number | undefined;
+    for (const environmentId of JSON.parse(key) as ReadonlyArray<EnvironmentId>) {
+      const state = AsyncResult.getOrElse(
+        get(deviceEnvironment.state({ environmentId, input: {} })),
+        () => null,
+      );
+      if (state === null || state.hostStatus === "disabled") continue;
+      const hosts = pulseDeviceHosts(state);
+      count =
+        (count ?? 0) +
+        hosts.reduce((total, host) => total + host.devices.length + host.missing.length, 0);
+    }
+    return count;
+  }),
+);
+
+const unreachableMachines = Atom.family((key: string) =>
+  Atom.make((get) => {
+    const unreachable = new Set<EnvironmentId>();
+    for (const id of JSON.parse(key) as ReadonlyArray<EnvironmentId>) {
+      const failure = AsyncResult.getOrElse(
+        get(environmentCatalog.stateAtom(id)),
+        () => null,
+      )?.lastFailure;
+      if (
+        failure?.failureCause === "origin_unreachable" ||
+        failure?.reason === "endpoint-unavailable" ||
+        failure?.reason === "network" ||
+        failure?.reason === "timeout" ||
+        failure?.reason === "transport"
+      ) {
+        unreachable.add(id);
+      }
+    }
+    return unreachable;
+  }),
+);
+
+function Panel({
+  title,
+  children,
+  freshness,
+}: {
+  title: ReactNode;
+  children: ReactNode;
+  freshness?: ReactNode;
+}) {
   return (
     <section className={styles["pulse-panel"]}>
       <h2>{title}</h2>
+      {freshness}
       <div className={styles["pulse-surface"]}>{children}</div>
     </section>
   );
 }
 
-function FeedStatus({ title, loading }: { title: ReactNode; loading: boolean }) {
+function FeedStatus({ title, status }: { title: ReactNode; status: string }) {
   return (
     <div className={styles["pulse-row"]}>
       <span>{title}</span>
-      <small>{loading ? "Loading…" : "Offline"}</small>
+      <small>{status}</small>
     </div>
   );
 }
@@ -111,7 +194,7 @@ function EnvironmentDevices({
     return (
       <div className={styles["pulse-row"]}>
         <span>{label}</span>
-        <small>No device hosts</small>
+        <small>Not connected</small>
       </div>
     );
   return hosts.map(({ host, devices, missing }) => (
@@ -163,20 +246,138 @@ function EnvironmentDevices({
   ));
 }
 
-function UsagePanel({ report, loading }: { report: PulseReport | null; loading: boolean }) {
+function supportsUsage(summary: UsageSummary) {
+  return isCompatibleUsageContractVersion(summary.contractVersion, USAGE_CONTRACT_VERSION);
+}
+
+function hasUsageSource(summary: UsageSummary | null) {
+  return (
+    summary !== null &&
+    supportsUsage(summary) &&
+    (summary.buckets.length > 0 ||
+      summary.sources.some((source) => source.status === "ok" || source.status === "partial"))
+  );
+}
+
+function usageProblems({ summary, error }: UsageView["selectedEnvironments"][number]) {
+  if (error) return [error];
+  if (summary === null) return [];
+  if (!supportsUsage(summary)) return ["Usage unavailable for this server version"];
+  return [
+    ...new Set(
+      summary.sources.flatMap((source) =>
+        source.status === "failed" ? [source.message ?? "Could not read usage source"] : [],
+      ),
+    ),
+  ];
+}
+
+const machineStatus: Record<EnvironmentPresentation["connection"]["phase"], string> = {
+  connected: "Connected",
+  offline: "Offline",
+  connecting: "Connecting",
+  reconnecting: "Connecting",
+  available: "Available",
+  error: "Connection failed",
+  unsupported: "Unsupported",
+};
+
+function SourceTime({
+  timestamp,
+  now,
+  label,
+  locale,
+  viewedAt,
+}: {
+  timestamp: string | null;
+  now: string;
+  label: string;
+  locale: string | undefined;
+  viewedAt: string;
+}) {
+  const age = timestamp ? pulseAge(timestamp, now) : null;
+  const time = timestamp && age ? timestamp : viewedAt;
+  return (
+    <span>
+      {age ? label : "No successful update · Viewed at"}{" "}
+      <time dateTime={time}>
+        {new Date(time).toLocaleTimeString(locale, {
+          hour: "2-digit",
+          minute: "2-digit",
+          hourCycle: "h23",
+          timeZoneName: "short",
+        })}
+      </time>
+      {age && ` · ${age}`}
+    </span>
+  );
+}
+
+function UsageModels({
+  models,
+  spend,
+  locale,
+  showProvider,
+}: {
+  models: ReadonlyArray<ModelTotals>;
+  spend: number;
+  locale: string | undefined;
+  showProvider?: boolean;
+}) {
+  return models.map((model) => {
+    const unpriced = isModelCostUnknown(model);
+    return (
+      <div key={JSON.stringify([model.provider, model.model])} className={styles["pulse-row"]}>
+        <div className={styles["pulse-row-title"]}>
+          <span>{model.model}</span>
+          {showProvider ? <small>{model.provider}</small> : null}
+        </div>
+        <span>{formatTokens(model.totalTokens, locale)}</span>
+        <span>{unpriced ? "Unpriced" : formatUsd(model.costUsd, locale)}</span>
+        <small>
+          {unpriced ? null : formatPercent(spend === 0 ? 0 : model.costUsd / spend, 1, locale)}
+        </small>
+      </div>
+    );
+  });
+}
+
+function UsagePanel({
+  report,
+  status,
+  usage,
+  days,
+  setDays,
+  machineId,
+  setMachineId,
+  environments,
+  freshness,
+}: {
+  report: PulseReport["gateway"];
+  status: string;
+  usage: UsageView;
+  days: number;
+  setDays: (days: number) => void;
+  machineId: EnvironmentId | null;
+  setMachineId: (machineId: EnvironmentId | null) => void;
+  environments: ReturnType<typeof useEnvironments>["environments"];
+  freshness?: ReactNode;
+}) {
   const locale = useFormattingLocale();
-  const [range, setRange] = useState(() => ({ days: 7, window: makeWindow(7) }));
-  const [machineId, setMachineId] = useState<EnvironmentId | null>(null);
-  const { environments } = useEnvironments();
-  const selected = machineId ? new Set([machineId]) : null;
-  const usage = useUsage(range.window, selected);
-  const answered = usage.selectedEnvironments.some((env) => env.summary !== null);
-  const failures = usage.selectedEnvironments.filter((env) => env.error !== null);
+  const providers = useEnvironmentProviders();
+  const nativeGroups =
+    usage.isPending || usage.isPartial
+      ? []
+      : pulseUsageGroups(usage.selectedEnvironments, providers);
+  const answered = usage.selectedEnvironments.some((env) => hasUsageSource(env.summary));
+  const failures = usage.selectedEnvironments.flatMap((env) =>
+    usageProblems(env).map((message) => ({ env, message })),
+  );
   const unpricedShare = formatPercent(usage.merged.costQuality.unpricedShare, undefined, locale);
   const allUnpriced =
     usage.merged.models.length > 0 && usage.merged.models.every(isModelCostUnknown);
   return (
-    <Panel title="Model gateway">
+    <Panel title="Usage" freshness={freshness}>
       <div className={styles["pulse-row"]}>
         <strong>Model usage</strong>
         <select
@@ -198,32 +399,21 @@ function UsagePanel({ report, loading }: { report: PulseReport | null; loading: 
         </select>
         <select
           aria-label="Date range"
-          value={range.days}
-          onChange={(event) => {
-            const days = Number(event.target.value);
-            setRange({ days, window: makeWindow(days, undefined, days === 1 ? "hour" : "day") });
-          }}
+          value={days}
+          onChange={(event) => setDays(Number(event.target.value))}
         >
           <option value={1}>24 hours</option>
           <option value={7}>7 days</option>
           <option value={30}>30 days</option>
         </select>
-        <button
-          type="button"
-          aria-label="Refresh usage"
-          className={styles["pulse-refresh"]}
-          onClick={() => {
-            const nextWindow = makeWindow(range.days, undefined, range.days === 1 ? "hour" : "day");
-            setRange({ days: range.days, window: nextWindow });
-            void usage.refresh(nextWindow);
-          }}
-        >
-          <RefreshCwIcon />
-        </button>
       </div>
-      {failures.map((env) => (
-        <p role="status" key={env.environmentId} className={styles["pulse-empty"]}>
-          {env.label} · {env.error}
+      {failures.map(({ env, message }) => (
+        <p
+          role="status"
+          key={JSON.stringify([env.environmentId, message])}
+          className={styles["pulse-empty"]}
+        >
+          {env.label} · {message}
         </p>
       ))}
       {usage.isPartial || usage.isPending ? (
@@ -247,32 +437,31 @@ function UsagePanel({ report, loading }: { report: PulseReport | null; loading: 
               API estimate excludes {unpricedShare} unpriced records.
             </p>
           ) : null}
-          {usage.merged.models.map((model) => (
-            <div
-              key={JSON.stringify([model.provider, model.model])}
-              className={styles["pulse-row"]}
-            >
-              <div className={styles["pulse-row-title"]}>
-                {model.model}
-                <small>{model.provider}</small>
-              </div>
-              <span>{formatTokens(model.totalTokens, locale)}</span>
-              <span>
-                {isModelCostUnknown(model) ? "Unpriced" : formatUsd(model.costUsd, locale)}
-              </span>
-              <small>
-                {isModelCostUnknown(model) ? null : formatPercent(model.costShare, 1, locale)}
-              </small>
-            </div>
-          ))}
+          {nativeGroups.length === 0 ? (
+            <UsageModels
+              models={usage.merged.models}
+              spend={usage.merged.costUsd}
+              locale={locale}
+              showProvider
+            />
+          ) : (
+            <>
+              <h3>Native models</h3>
+              {nativeGroups.map(({ key, title, environment, models }) => (
+                <PulseDisclosure key={key} title={title} detail={environment} defaultOpen>
+                  <UsageModels models={models} spend={usage.merged.costUsd} locale={locale} />
+                </PulseDisclosure>
+              ))}
+            </>
+          )}
         </>
       ) : failures.length === 0 ? (
-        <p className={styles["pulse-empty"]}>No usage reported</p>
+        <p className={styles["pulse-empty"]}>Not connected</p>
       ) : null}
-      {report?.gateway ? (
-        <GatewayReport rows={report.gateway} />
+      {report ? (
+        <GatewayReport rows={report} />
       ) : (
-        <FeedStatus loading={loading} title="Gateway caps and errors" />
+        <FeedStatus status={status} title="Gateway caps and errors" />
       )}
       <Link to="/usage" className={[styles["pulse-row"], styles["pulse-link"]].join(" ")}>
         Open usage
@@ -282,83 +471,154 @@ function UsagePanel({ report, loading }: { report: PulseReport | null; loading: 
   );
 }
 
-function Shipping() {
-  const threads = useQuietThreadShells();
-  const urls = new Set<string>();
-  const rows = threads
-    .filter((thread) => !thread.archivedAt && !thread.deletedAt)
-    .flatMap((thread) =>
-      thread.pullRequests.flatMap((pull) => {
-        if (
-          pull.snapshot?.state !== "open" ||
-          pull.source === "stack-dismissed" ||
-          urls.has(pull.url)
-        )
-          return [];
-        urls.add(pull.url);
-        return [{ pull, title: pull.snapshot.title, thread }];
-      }),
-    );
-  return (
-    <Panel title="Open pull requests">
-      {rows.map(({ pull, title, thread }) => (
-        <Link
-          className={styles["pulse-row"]}
-          key={pull.url}
-          to="/pull-requests"
-          search={{
-            state: "open",
-            involvement: "all",
-            repository: pull.repository,
-            number: pull.number,
-            selectedHost: pull.host,
-            selectedProjectId: thread.projectId,
-            selectedEnvironmentId: thread.environmentId,
-          }}
-        >
-          <div className={styles["pulse-row-title"]}>
-            {title}
-            <small>{thread.title}</small>
-          </div>
-          <ArrowUpRightIcon />
-        </Link>
-      ))}
-      {rows.length === 0 && <p className={styles["pulse-empty"]}>No open pull requests</p>}
-    </Panel>
-  );
+function usageWindow(days: number) {
+  return makeWindow(days, undefined, days === 1 ? "hour" : "day");
 }
 
 export function PulsePage() {
   const formattingLocale = useFormattingLocale();
   const now = useNowMinute() + ":00.000Z";
   const { environments } = useEnvironments();
-  const { report, loading, refreshReport } = usePulseReport(
-    import.meta.env.VITE_WORKSPACE_PULSE_PATH,
-  );
+  const pulsePath = import.meta.env.VITE_WORKSPACE_PULSE_PATH;
+  const feed = usePulseReport(pulsePath);
+  const { report } = feed;
+  const [receipt, setReceipt] = useState(() => ({ report, at: report === null ? null : now }));
+  if (report !== null && receipt.report !== report) setReceipt({ report, at: now });
+  const [viewedAt] = useState(now);
+  const feedTime = report?.updatedAt ?? receipt.report?.updatedAt ?? receipt.at;
   const [tab, setTab] = useState<PulseTab>("devices");
-  const connected = environments.filter((env) => env.connection.phase === "connected");
-  const tabs: ReadonlyArray<readonly [PulseTab, string]> = [
-    ["all", "All"],
-    ["machines", "Machines"],
-    ["devices", "Devices"],
-    ["usage", "Usage"],
-    ["wallets", "Wallets"],
-    ["analytics", "Analytics"],
-    ["shipping", "Shipping"],
-  ];
-  const lowWallets = report?.wallets?.filter((wallet) => wallet.low).length ?? 0;
-  const counts: Partial<Record<PulseTab, { count: number; alert?: boolean }>> = {
-    devices: { count: report?.ledger?.filter((slot) => slot.state !== "recent").length ?? 0 },
-    wallets: { count: lowWallets, alert: lowWallets > 0 },
-    analytics: { count: report?.sites?.length ?? 0 },
-  };
+  const [range, setRange] = useState(() => ({ days: 7, window: usageWindow(7) }));
+  const [machineId, setMachineId] = useState<EnvironmentId | null>(null);
+  const selected = machineId ? new Set([machineId]) : null;
+  const usage = useUsage(range.window, selected);
+  const connected = environments.filter(
+    (environment) => environment.connection.phase === "connected",
+  );
+  const simulators = useAtomValue(
+    deviceCount(JSON.stringify(connected.map((environment) => environment.environmentId))),
+  );
   const shows = (key: PulseTab) => tab === "all" || tab === key;
+  const unreachable = useAtomValue(
+    unreachableMachines(
+      JSON.stringify(
+        environments
+          .filter((env) => env.connection.phase === "reconnecting")
+          .map((env) => env.environmentId),
+      ),
+    ),
+  );
+  const machinePhases = environments.map((env) => ({
+    ...env,
+    phase: unreachable.has(env.environmentId) ? ("offline" as const) : env.connection.phase,
+  }));
+  const offlineMachines = machinePhases.filter((env) => env.phase === "offline");
+  const shipping = usePulseShipping(
+    environments,
+    shows("shipping"),
+    machinePhases.filter(({ phase }) => phase !== "connected" && phase !== "connecting"),
+  );
+
+  const machineSnapshot = JSON.stringify(
+    machinePhases.map((env) => [env.environmentId, env.phase]),
+  );
+  const [machineObservation, setMachineObservation] = useState({
+    snapshot: machineSnapshot,
+    at: now,
+  });
+  if (machineObservation.snapshot !== machineSnapshot) {
+    setMachineObservation({ snapshot: machineSnapshot, at: now });
+  }
+  const machineTime = environments.length > 0 ? machineObservation.at : null;
+  const usageTime = usage.selectedEnvironments.reduce<string | null>((latest, { summary }) => {
+    if (!summary || !hasUsageSource(summary)) return latest;
+    return latest === null || Date.parse(summary.readAt) > Date.parse(latest)
+      ? summary.readAt
+      : latest;
+  }, null);
+  const section = <Key extends PulseSection>(key: Key) =>
+    report?.notConnected?.includes(key) ? undefined : report?.[key];
+  const feedStatus = feed.loading
+    ? "Loading…"
+    : pulsePath && report === null
+      ? "Offline"
+      : "Not connected";
+  const phone = section("phone");
+  const ledger = section("ledger");
+  const wallets = section("wallets");
+  const subscriptions = section("subscriptions");
+  const sites = section("sites");
+  const services = section("services");
+  const gateway = section("gateway");
+  const modelCount = usage.selectedEnvironments.some((env) => hasUsageSource(env.summary))
+    ? usage.merged.models.length
+    : undefined;
+  const alerts: Record<Exclude<PulseTab, "all">, number> = {
+    machines: offlineMachines.length,
+    devices: ledger?.filter((slot) => slot.state === "queued").length ?? 0,
+    usage:
+      (gateway?.filter((row) => row.errors > 0 || (row.cap > 0 && row.requests >= row.cap))
+        .length ?? 0) +
+      usage.selectedEnvironments.filter((env) => usageProblems(env).length > 0).length,
+    wallets: wallets?.filter((wallet) => wallet.low).length ?? 0,
+    analytics: 0,
+    shipping:
+      shipping.entries.filter((pull) => pull.checksState === "failing").length +
+      Number(shipping.incomplete),
+  };
+  const counts: Record<Exclude<PulseTab, "all">, number | undefined> = {
+    machines: environments.length,
+    devices:
+      ledger?.filter((slot) => slot.state !== "recent").length ??
+      simulators ??
+      (phone ? 1 : undefined),
+    usage: gateway?.length ?? modelCount,
+    wallets: subscriptions?.length,
+    analytics: sites?.length,
+    shipping: shipping.available ? shipping.entries.length : undefined,
+  };
+  const allAlerts =
+    Object.values(alerts).reduce((sum, count) => sum + count, 0) +
+    (services?.filter((service) => !service.healthy).length ?? 0);
+  const allCount = sumKnownCounts([...Object.values(counts), services?.length]);
+  const unavailableStatus = {
+    all: feedStatus,
+    machines: "Not connected",
+    devices: feedStatus,
+    usage: usage.isPending ? "Loading…" : "Not connected",
+    wallets: feedStatus,
+    analytics: feedStatus,
+    shipping: shipping.status,
+  };
+  const freshness = (timestamp: string | null, label: string) => (
+    <SourceTime
+      timestamp={timestamp}
+      now={now}
+      label={label}
+      locale={formattingLocale}
+      viewedAt={viewedAt}
+    />
+  );
+  const times = {
+    machines: [machineTime, "Last observed"],
+    usage: [usageTime, "Last updated"],
+    shipping: [shipping.updatedAt, "Last updated"],
+    feed: [feedTime, report?.updatedAt || receipt.report?.updatedAt ? "Last updated" : "Last read"],
+  } as const;
+  const activeTime =
+    tab === "machines" || tab === "usage" || tab === "shipping" ? times[tab] : times.feed;
+
+  function refreshUsage() {
+    const window = usageWindow(range.days);
+    setRange({ days: range.days, window });
+    void usage.refresh(window);
+  }
   function refresh() {
-    refreshReport();
-    if (shows("devices"))
-      for (const env of connected) {
-        appAtomRegistry.refresh(deviceHostProbeAtom(env.environmentId));
-      }
+    feed.refreshReport();
+    if (shows("devices")) {
+      for (const env of connected) appAtomRegistry.refresh(deviceHostProbeAtom(env.environmentId));
+    }
+    if (shows("usage")) refreshUsage();
+    if (shows("shipping")) shipping.refresh();
   }
   return (
     <SidebarInset
@@ -371,50 +631,49 @@ export function PulsePage() {
         <div className={styles["pulse-content"]}>
           <h1>Pulse</h1>
           <div className={styles["pulse-intro"]}>
-            <p>
-              Live across your machines, wallets, sites, and GitHub ·{" "}
-              <time dateTime={now}>
-                {new Date(now).toLocaleTimeString(formattingLocale, {
-                  hour: "2-digit",
-                  minute: "2-digit",
-                  hourCycle: "h23",
-                  timeZoneName: "short",
-                })}
-              </time>
-            </p>
-            {(shows("devices") || import.meta.env.VITE_WORKSPACE_PULSE_PATH) && (
-              <button
-                type="button"
-                className={styles["pulse-refresh"]}
-                aria-label="Refresh Pulse"
-                onClick={refresh}
-              >
-                <RefreshCwIcon />
-                Refresh
-              </button>
-            )}
+            <div>
+              {freshness(activeTime[0], activeTime[1])}
+              {activeTime === times.feed && report === null && (
+                <span> · Pulse feed · {feedStatus}</span>
+              )}
+            </div>
+            <Button variant="outline" size="sm" aria-label="Refresh Pulse" onClick={refresh}>
+              <RefreshCwIcon aria-hidden />
+              Refresh
+            </Button>
           </div>
           <nav className={styles["pulse-nav"]} aria-label="Pulse sections">
-            {tabs.map(([key, title]) => (
-              <button
-                key={key}
-                type="button"
-                aria-pressed={key === tab}
-                onClick={() => setTab(key)}
-              >
-                {counts[key]?.alert ? <i aria-hidden /> : null}
-                {title}
-                {counts[key]?.count ? <small>{counts[key].count}</small> : null}
-              </button>
-            ))}
+            {tabs.map(([key, title]) => {
+              const count = key === "all" ? allCount : counts[key];
+              const alert = key === "all" ? allAlerts : alerts[key];
+              const more =
+                (key === "shipping" || key === "all") && shipping.truncated && count !== undefined;
+              const label =
+                count === undefined
+                  ? unavailableStatus[key].toLowerCase()
+                  : `${count}${more ? "+" : ""}`;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  aria-pressed={key === tab}
+                  aria-description={`${label}${alert > 0 ? `, ${alert} ${alert === 1 ? "alert" : "alerts"}` : ""}`}
+                  onClick={() => setTab(key)}
+                >
+                  {alert > 0 ? <i aria-hidden /> : null}
+                  {title}
+                  <small aria-hidden>{count === undefined ? "–" : label}</small>
+                </button>
+              );
+            })}
           </nav>
           {shows("machines") && (
-            <Panel title="Machines">
-              {environments.map((env) => (
+            <Panel title="Machines" freshness={tab === "all" && freshness(...times.machines)}>
+              {machinePhases.map((env) => (
                 <div key={env.environmentId} className={styles["pulse-row"]}>
                   <LaptopIcon />
                   <span>{env.label}</span>
-                  <small>{env.connection.phase === "connected" ? "Connected" : "Offline"}</small>
+                  <small>{machineStatus[env.phase]}</small>
                 </div>
               ))}
               {!environments.length && <p className={styles["pulse-empty"]}>No linked machines</p>}
@@ -424,10 +683,10 @@ export function PulsePage() {
             <section className={styles["pulse-panel"]}>
               <h2>Devices &amp; test hub</h2>
               <div className={styles["pulse-surface"]}>
-                {report?.phone ? (
-                  <PhoneReport phone={report.phone} />
+                {phone ? (
+                  <PhoneReport phone={phone} />
                 ) : (
-                  <FeedStatus loading={loading} title="Phone status" />
+                  <FeedStatus status={feedStatus} title="Phone status" />
                 )}
               </div>
               <div className={styles["pulse-surface"]}>
@@ -440,42 +699,68 @@ export function PulsePage() {
                   />
                 ))}
                 {!connected.length && (
-                  <p className={styles["pulse-empty"]}>No connected machines</p>
+                  <p className={styles["pulse-empty"]}>
+                    {environments.length > 0 ? "Offline" : "Not connected"}
+                  </p>
                 )}
               </div>
               <div className={styles["pulse-surface"]}>
-                {report?.ledger ? (
-                  <LedgerReport slots={report.ledger} />
+                {ledger ? (
+                  <LedgerReport slots={ledger} />
                 ) : (
-                  <FeedStatus loading={loading} title="Device ledger" />
+                  <FeedStatus status={feedStatus} title="Device ledger" />
                 )}
               </div>
             </section>
           )}
-          {shows("usage") && <UsagePanel report={report} loading={loading} />}
+          {shows("usage") && (
+            <UsagePanel
+              freshness={tab === "all" && freshness(...times.usage)}
+              report={gateway}
+              status={feedStatus}
+              usage={usage}
+              days={range.days}
+              setDays={(days) => setRange({ days, window: usageWindow(days) })}
+              machineId={machineId}
+              setMachineId={setMachineId}
+              environments={environments}
+            />
+          )}
           {shows("wallets") && (
             <Panel title="Wallets & subscriptions">
-              {loading ? (
-                <p className={styles["pulse-empty"]}>Loading…</p>
-              ) : (
-                <WalletReport wallets={report?.wallets} subscriptions={report?.subscriptions} />
-              )}
+              <WalletReport
+                wallets={wallets}
+                subscriptions={subscriptions}
+                walletsStatus={feedStatus}
+                subscriptionsStatus={feedStatus}
+              />
             </Panel>
           )}
           {shows("analytics") && (
             <Panel title="Website analytics">
-              {report?.sites ? (
-                <AnalyticsReport sites={report.sites} />
+              {sites ? (
+                <AnalyticsReport sites={sites} />
               ) : (
-                <FeedStatus loading={loading} title="Website traffic" />
+                <FeedStatus status={feedStatus} title="Website traffic" />
               )}
             </Panel>
           )}
-          {shows("shipping") && <Shipping />}
+          {shows("shipping") && (
+            <Panel
+              title="Open pull requests"
+              freshness={tab === "all" && freshness(...times.shipping)}
+            >
+              <PulseShipping shipping={shipping} />
+            </Panel>
+          )}
           {tab === "all" && (
             <Panel title="Services">
-              {report?.services ? (
-                report.services.map((service) => (
+              {services === undefined ? (
+                <FeedStatus status={feedStatus} title="Service status" />
+              ) : services.length === 0 ? (
+                <p className={styles["pulse-empty"]}>No services reported</p>
+              ) : (
+                services.map((service) => (
                   <div key={service.name} className={styles["pulse-row"]}>
                     <ActivityIcon />
                     <span>{service.name}</span>
@@ -484,8 +769,6 @@ export function PulsePage() {
                     </small>
                   </div>
                 ))
-              ) : (
-                <FeedStatus loading={loading} title="Service status" />
               )}
             </Panel>
           )}
@@ -493,4 +776,9 @@ export function PulsePage() {
       </div>
     </SidebarInset>
   );
+}
+
+function sumKnownCounts(counts: ReadonlyArray<number | undefined>) {
+  const known = counts.filter((count) => count !== undefined);
+  return known.length === 0 ? undefined : known.reduce((total, count) => total + count, 0);
 }

@@ -11,8 +11,8 @@ import {
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
 
-import type { EnvironmentThreadShell } from "./models.ts";
 import { createOptimisticThreadLifecycle } from "./threadLifecycle.ts";
+import { withThreadRemovals } from "./threadRemovals.ts";
 import {
   type EnvironmentShellState,
   type EnvironmentShellStatus,
@@ -31,7 +31,6 @@ import {
 import { waitForTitleRegenerationOutcome } from "./threadTitleRegeneration.ts";
 import {
   type InterruptThreadTurnInput,
-  type UnarchiveThreadInput,
   type UpdateThreadMetadataInput,
   archiveThread,
   closeGuestShare,
@@ -90,10 +89,6 @@ export type LoadEarlierThreadHistoryInput = {
   readonly detach?: boolean;
   readonly gapSeamItemId?: string;
   readonly runId?: RunId | null;
-};
-
-type UnarchiveThreadCommandInput = UnarchiveThreadInput & {
-  readonly restoreFrom?: Pick<EnvironmentThreadShell, "environmentId" | "source">;
 };
 
 function applySettle(
@@ -285,7 +280,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     }),
     delete: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:delete",
-      execute: withShellReceipt(deleteThread),
+      execute: deleteThread,
       scheduler,
       concurrency,
     }),
@@ -303,13 +298,13 @@ export function createThreadEnvironmentAtoms<R, E>(
     }),
     archive: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:archive",
-      execute: withShellReceipt(archiveThread),
+      execute: archiveThread,
       scheduler,
       concurrency,
     }),
     unarchive: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:unarchive",
-      execute: withShellReceipt((input: UnarchiveThreadCommandInput) => unarchiveThread(input)),
+      execute: unarchiveThread,
       scheduler,
       concurrency,
     }),
@@ -619,7 +614,6 @@ export function createThreadEnvironmentAtoms<R, E>(
     }),
   });
   const optimistic = createOptimisticThreadLifecycle(triage.snapshotAtom, commandHistoryAtom);
-  const optimisticDelete = optimistic.wrap(commands.delete, "delete");
   const settle = optimistic.wrap(commands.settle, (thread, _input, now, accepted) =>
     applySettle(thread, now, accepted),
   );
@@ -660,28 +654,14 @@ export function createThreadEnvironmentAtoms<R, E>(
         ),
       ),
   };
-  return {
+  const removals = { runtime, scheduler, concurrency, withShellReceipt, commandHistoryAtom };
+  return withThreadRemovals(removals, {
     ...commands,
-    archive: optimistic.wrap(commands.archive, "archive"),
-    unarchive: optimistic.wrap(commands.unarchive, {
-      unarchive: ({ environmentId, input: { threadId, restoreFrom } }) =>
-        restoreFrom?.environmentId === environmentId && restoreFrom.source.id === threadId
-          ? restoreFrom.source
-          : undefined,
-    }),
-    delete: {
-      label: optimisticDelete.label,
-      run: (registry, target) =>
-        target.input.onlyIfUnused === true
-          ? commands.delete.run(registry, target).pipe(Effect.map(({ value }) => value))
-          : optimisticDelete.run(registry, target),
-    } satisfies typeof optimisticDelete,
     regenerateTitle,
     rowActionsAtom,
     mcpSignedInAtom,
     snapshotAtom: optimistic.snapshotAtom,
     pendingThreadIdsAtom: optimistic.pendingThreadIdsAtom,
-    pendingRemovalIdsAtom: optimistic.pendingRemovalIdsAtom,
     pendingSyncAtom: triage.pendingSyncAtom,
     // Queued inside the optimistic update, so it stays shown until the queued entry replaces it.
     settle: optimistic.wrap(
@@ -756,5 +736,5 @@ export function createThreadEnvironmentAtoms<R, E>(
       ...thread,
       modelSelection: input.modelSelection,
     })),
-  };
+  });
 }

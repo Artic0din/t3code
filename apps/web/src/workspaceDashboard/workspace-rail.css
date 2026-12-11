@@ -9,11 +9,20 @@
   font-size: 13px;
   line-height: 18px;
 }
-@media (min-width: 768px) {
-  [data-workspace-home][data-sidebar-state="expanded"]:has([data-home-rail-brand])
-    > [data-sidebar-control] {
-    display: none;
-  }
+/* Over the page's top corner, where T3 keeps it. */
+[data-workspace-sidebar-toggle] {
+  position: fixed;
+  inset-block-start: var(--workspace-controls-top);
+  inset-inline-start: var(--workspace-controls-left);
+  z-index: 50;
+  display: flex;
+  height: var(--workspace-topbar-height);
+  align-items: center;
+}
+/* Focus moves here as the sidebar closes, so it stays in the page. */
+[data-workspace-sidebar-toggle][data-hidden] {
+  opacity: 0;
+  pointer-events: none;
 }
 [data-home-rail-brand],
 [data-home-rail-quick] {
@@ -67,7 +76,7 @@
 [data-home-rail-quick] {
   margin-top: 6px;
 }
-[data-home-rail-quick] button {
+[data-home-rail-quick] > * {
   display: flex;
   height: 32px;
   min-width: 32px;
@@ -78,10 +87,10 @@
   border-radius: 10px;
   background: var(--card);
 }
-[data-home-rail-quick] button:first-child {
+[data-home-rail-quick] > :first-child {
   flex: 1;
 }
-[data-home-rail-quick] button:first-child svg {
+[data-home-rail-quick] > :first-child svg {
   color: var(--warning);
   width: 13px;
 }
@@ -105,7 +114,7 @@
 }
 [data-home-rail-nav] > :hover,
 [data-home-rail-icon]:hover,
-[data-home-rail-quick] button:hover {
+[data-home-rail-quick] > :hover {
   background: var(--accent);
 }
 :is([data-home-rail-brand], [data-home-rail-quick], [data-home-rail-nav]) {
@@ -115,16 +124,15 @@
   margin-top: 8px;
 }
 [data-home-rail-sections] {
-  margin-top: 15px;
-  padding-inline: 8px;
-}
-[data-home-rail-sections]:has(> [data-home-rail-recents]:not([open])) ~ * {
-  display: none;
+  padding: 15px 8px 8px;
 }
 [data-workspace-home-rail] [data-sidebar="footer"] [data-sidebar="menu"] {
   gap: 0;
 }
-[data-home-rail-sections] details + details {
+[data-home-rail-section] {
+  position: relative;
+}
+[data-home-rail-section] + [data-home-rail-section] {
   margin-top: 13px;
   padding-top: 10px;
   border-top: 1px solid var(--border);
@@ -227,19 +235,158 @@
     opacity: 1;
   }
 }
-[data-home-rail-quick] button {
+[data-home-rail-quick] > :not(:hover) {
   background: var(--home-rail-button);
 }
 [data-home-rail-nav] > [data-status="active"] {
   background: var(--home-rail-active);
 }
+[data-home-space-group] {
+  margin-top: 6px;
+}
 [data-home-rail-space-label] {
-  padding: 4px 8px;
+  display: flex;
+  min-height: 26px;
+  align-items: center;
+  padding-inline: 8px 4px;
   color: var(--muted-foreground);
   font-size: 11px;
 }
-[data-window-controls-inset] [data-home-rail-brand] {
-  padding-inline-start: var(--workspace-controls-left);
+[data-home-rail-space-label] > span {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-home-rail-action] {
+  position: absolute;
+  inset-block-start: 1px;
+  inset-inline-end: 4px;
+  display: flex;
+  height: 28px;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+[data-home-rail-action] > button {
+  pointer-events: auto;
+}
+[data-home-rail-section] + [data-home-rail-section] > [data-home-rail-action] {
+  inset-block-start: 11px;
+}
+/* A save that takes under a second says nothing. */
+[data-home-rail-sync] {
+  color: var(--muted-foreground);
+  font-size: 11px;
+  animation: home-rail-sync 0s 1s backwards;
+}
+@keyframes home-rail-sync {
+  from {
+    visibility: hidden;
+  }
+}
+[data-home-rail-retry] {
+  height: 24px;
+  padding-inline: 6px;
+  border-radius: 6px;
+  font-size: 11px;
+}
+[data-home-rail-retry]:hover {
+  background: var(--accent);
+}
+[data-home-recent] {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border-radius: 7px;
+}
+[data-home-recent] > a {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  padding: 6px 9px;
+  border-radius: 7px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-home-recent]:is(:hover, :focus-within) > a {
+  background: var(--accent);
+  padding-inline-end: 36px;
+}
+[data-home-recent][data-open] > a {
+  background: var(--home-rail-active);
+  font-weight: 550;
+}
+/* Shift-click selects rows, not their text. */
+:is([data-home-recent] > a, [data-home-rail-request]) {
+  user-select: none;
+}
+:is([data-home-recent] > a, [data-home-rail-request])[data-selected] {
+  background: var(--sidebar-row-selected);
+}
+[data-home-recent] > [data-jump-hint] {
+  position: absolute;
+  inset-inline-end: 6px;
+}
+:is([data-home-recent], [data-home-rail-space-label]) > button {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  place-items: center;
+  border-radius: 6px;
+  color: var(--muted-foreground);
+  opacity: 0;
+}
+[data-home-recent] > button {
+  position: absolute;
+  inset-inline-end: 4px;
+}
+:is([data-home-recent], [data-home-rail-space-label]):is(:hover, :focus-within) > button {
+  opacity: 1;
+}
+:is([data-home-recent], [data-home-rail-space-label]) > button:hover {
+  background: var(--home-rail-active);
+  color: var(--foreground);
+}
+[data-home-recent]:has(> [data-jump-hint]) > button {
+  visibility: hidden;
+}
+@media (hover: none) {
+  :is([data-home-recent], [data-home-rail-space-label]) > button {
+    opacity: 1;
+  }
+  [data-home-recent] > a {
+    padding-inline-end: 36px;
+  }
+}
+[data-home-rail-more] {
+  min-height: 28px;
+  padding-inline: 9px;
+  border-radius: 7px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+[data-home-rail-more]:hover {
+  background: var(--accent);
+}
+[data-home-rail-name] {
+  width: 100%;
+  min-height: 30px;
+  padding-inline: 8px;
+  border: 1px solid var(--input);
+  border-radius: 7px;
+  background: var(--card);
+}
+[data-workspace-home-rail] :is(a, button, summary, [data-home-rail-name]):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+/* T3 sets the inset on its shell, which the narrow window's sheet opens outside of. */
+:root:has([data-slot="sidebar-wrapper"][style*="--workspace-controls-left:"])
+  [data-home-rail-brand] {
+  padding-inline-start: var(--desktop-window-controls-inset, 90px);
 }
 [data-home-rail-caught-up] {
   padding: 4px 10px;

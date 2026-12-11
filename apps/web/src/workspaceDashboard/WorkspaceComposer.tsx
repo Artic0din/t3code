@@ -60,8 +60,10 @@ export function FridayComposer({ projectRef }: { readonly projectRef?: ScopedPro
   const picker = useRef<HTMLInputElement>(null);
   const addFiles = (incoming: FileList | readonly File[] | null) => {
     if (!incoming?.length || opening.current) return;
+    // Read now: the picker empties its live FileList before React runs the update.
+    const added = Array.from(incoming);
     setStatus("ready");
-    setFiles((current) => [...current, ...Array.from(incoming)]);
+    setFiles((current) => [...current, ...added]);
   };
   const project = useProject(projectRef ?? null);
   const placeholder = project ? `Ask anything in ${project.title}…` : "Ask Friday anything…";

@@ -226,12 +226,7 @@ function SidebarUtilityItem({
   );
 }
 
-type SidebarUtilitySlots = { settings?: ReactNode; extraUtility?: ReactNode };
-
-const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
-  settings,
-  extraUtility,
-}: SidebarUtilitySlots) {
+const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const navigate = useNavigate();
   const navigateToMainApp = useNavigateToMainApp();
   const gt = useGT();
@@ -288,13 +283,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
         </SidebarMenuItem>
       ) : (
         <>
-          {settings ?? (
-            <SidebarUtilityItem
-              icon={<SettingsIcon />}
-              label={gt`Settings`}
-              onClick={handleSettingsClick}
-            />
-          )}
+          <SidebarUtilityItem
+            icon={<SettingsIcon />}
+            label={gt`Settings`}
+            onClick={handleSettingsClick}
+          />
           {pullRequestsSupported && !hiddenEntries.includes("pullRequests") ? (
             <SidebarUtilityItem
               icon={<PullRequestGlyph.pullRequest />}
@@ -316,7 +309,6 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
               onClick={handleUsageClick}
             />
           ) : null}
-          {extraUtility}
         </>
       )}
       <SidebarThreadUndoNotice />
@@ -325,7 +317,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   );
 });
 
-export const SidebarChromeFooter = memo(function SidebarChromeFooter(slots: SidebarUtilitySlots) {
+export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
   return (
     <SidebarFooter>
       {/* Half the footer's gap: the icon buttons below already have space above their icons. */}
@@ -334,7 +326,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter(slots: Side
         <SidebarProviderUpdatePill />
         <SidebarUpdateArchitectureWarning />
       </div>
-      <SidebarUtilityMenu {...slots} />
+      <SidebarUtilityMenu />
     </SidebarFooter>
   );
 });

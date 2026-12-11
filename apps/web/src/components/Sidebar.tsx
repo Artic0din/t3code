@@ -165,10 +165,7 @@ import {
 import { environmentPresentations } from "../state/presentation";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { environmentProjects } from "../state/projects";
-import { threadKey as threadEntityKey } from "@t3tools/client-runtime/state/entities";
 import { threadEnvironment } from "../state/threads";
-import { pendingSidebarRemovalKeysAtom } from "../workspaceDashboard/pendingSidebarRemovals";
-import { hidePendingSidebarRemovals } from "../workspaceDashboard/sidebarThreadVisibility";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
 import { useThreadSearch } from "../state/queries";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
@@ -425,7 +422,6 @@ type SidebarOptimisticDrop = {
 };
 
 interface SidebarThreadPartitionInput {
-  readonly pendingRemovalKeys: ReadonlySet<string>;
   readonly threads: readonly EnvironmentThreadShell[];
   readonly scopedProjectKeys: ReadonlySet<string> | null;
   /** Tasks linked environments run for a listed thread; they show under it. */
@@ -443,10 +439,7 @@ interface SidebarThreadPartitionInput {
 }
 
 function scrollSidebarToTop(content: HTMLElement | null) {
-  const viewport = content?.closest("[data-slot=scroll-area-viewport]");
-  // The list starts below the rail's sections, so a view still above it stays put.
-  const sections = content?.querySelector<HTMLElement>("[data-home-rail-sections]");
-  viewport?.scrollTo({ top: sections ? Math.min(viewport.scrollTop, sections.offsetHeight) : 0 });
+  content?.closest("[data-slot=scroll-area-viewport]")?.scrollTo({ top: 0 });
 }
 
 function threadShellKey(thread: Pick<SidebarThreadSummary, "environmentId" | "id">): string {
@@ -491,8 +484,6 @@ function useSidebarThreads(input: {
   readonly folderGroups: readonly SidebarProjectSnapshot[] | null;
   // Keeps folders with no active threads, so a project the user filtered to or pinned can start one.
   readonly keepEmptyFolders: (group: SidebarProjectSnapshot) => boolean;
-  /** Pinned chats listed elsewhere. They stay searchable. */
-  readonly leadKeys: ReadonlySet<string>;
 }) {
   const {
     projectScopeKey,
@@ -506,7 +497,6 @@ function useSidebarThreads(input: {
     departingThreadKey,
     folderGroups,
     keepEmptyFolders: keepEmpty,
-    leadKeys,
   } = input;
   const shelfRouteThreadKey = routeRowThreadKey === departingThreadKey ? null : routeRowThreadKey;
   // Folders already separate the work, so boring mode has no Working shelf.
@@ -550,9 +540,7 @@ function useSidebarThreads(input: {
       ? settledTail.count
       : THREAD_LIST_SETTLED_INITIAL_COUNT;
 
-  const pendingRemovalKeys = useAtomValue(pendingSidebarRemovalKeysAtom);
   const partition = partitionSidebarThreads({
-    pendingRemovalKeys,
     threads,
     scopedProjectKeys,
     delegatedUnderParent,
@@ -564,10 +552,8 @@ function useSidebarThreads(input: {
     clockKey: `${nowMinute}:${snoozeWakeClock}:${inboxReturnsVersion}`,
   });
 
-  const { activeThreads, workingThreads, snoozedThreads, settledThreads } = partition;
-  const pinnedThreads = partition.pinnedThreads.filter(
-    (thread) => !leadKeys.has(threadShellKey(thread)),
-  );
+  const { pinnedThreads, activeThreads, workingThreads, snoozedThreads, settledThreads } =
+    partition;
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
   const olderSettledShelf = useOlderSettledShelf({
     scopes: resolveOlderSettledScopes({
@@ -646,11 +632,9 @@ function useSidebarThreads(input: {
   }
   return {
     ...partition,
-    pinnedThreads,
-    pendingRemovalKeys,
     threads,
     searchableThreads: [
-      ...partition.pinnedThreads,
+      ...pinnedThreads,
       ...activeThreads,
       ...workingThreads,
       ...snoozedThreads,
@@ -722,11 +706,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
   const inboxObservation = inboxReturns.observe(workingShelfEnabled ? threads : null);
   // Availability gates dragging only; sorting stays consistent across clients.
   const partition = partitionThreadList({
-    threads: hidePendingSidebarRemovals(
-      threads,
-      { scopedProjectKeys, delegatedUnderParent },
-      input.pendingRemovalKeys,
-    ),
+    threads,
     now: preciseNow,
     scopedProjectKeys,
     delegatedUnderParent,
@@ -975,7 +955,6 @@ const SIDEBAR_AUTO_SCROLL: AutoScrollOptions = { threshold: { x: 0, y: 0.05 }, a
 
 const SIDEBAR_DRAG_LABEL_HEIGHT = 24;
 
-const EMPTY_LEAD_KEYS: ReadonlySet<string> = new Set();
 const threadSearchResultId = (index: number) => `sidebar-thread-search-result-${index}`;
 
 // Continuations that outlive a render read the open thread from the router.
@@ -989,19 +968,7 @@ function readRouteThreadKey(router: AnyRouter): string | null {
   return ref === null ? null : scopedThreadKey(ref);
 }
 
-export default function Sidebar({
-  routeReveal,
-  rail,
-}: {
-  routeReveal: SidebarRouteReveal;
-  rail?: {
-    readonly header: ReactNode;
-    readonly sections: ReactNode;
-    readonly footer: ReactNode;
-    readonly rowLayout: ReturnType<typeof resolveSidebarRowLayout>;
-    readonly leadKeys: ReadonlySet<string>;
-  };
-}) {
+export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReveal }) {
   const gt = useGT();
   const messages = useMessages();
   const {
@@ -1221,14 +1188,11 @@ export default function Sidebar({
   // The open draft's first send names its thread in place; a finalized draft reached by
   // navigation resolves through its redirect instead, and still reveals.
   const routeKeyInPlace = routeDraftThread?.promotedTo != null;
-  // A lead chat, an unsent draft or a utility page such as Pull Requests lists no row but is
+  // An unsent draft or a utility page such as Pull Requests lists no row but is
   // still a route, so returning to the previous thread counts as a new route;
   // null is left for Settings' gap.
-  const leadKeys = rail?.leadKeys ?? EMPTY_LEAD_KEYS;
   const routeRevealKey =
-    (routeRowThreadKey !== null && leadKeys.has(routeRowThreadKey)
-      ? `lead:${routeRowThreadKey}`
-      : routeRowThreadKey) ??
+    routeRowThreadKey ??
     (routeTarget?.kind === "draft"
       ? `draft:${routeTarget.draftId}`
       : routeUtilityPathname === null
@@ -1280,7 +1244,7 @@ export default function Sidebar({
   const stayOnRouteThread = (threadKey: string) =>
     setDepartingThreadKey((current) => (current === threadKey ? null : current));
   const showProjectEnvironments = projectGroupsSpanEnvironments(projectGroups);
-  const rowLayout = rail?.rowLayout ?? resolveSidebarRowLayout(storedRowLayout);
+  const rowLayout = resolveSidebarRowLayout(storedRowLayout);
   const scopedProjectGroups = revealWidensScope ? [] : chosenProjectGroups;
   const scopedProjectRefs = scopedProjectGroups.flatMap((project) => project.memberProjectRefs);
   const scopedProjectKeys = revealWidensScope ? null : chosenScopeProjectKeys;
@@ -1383,7 +1347,6 @@ export default function Sidebar({
   );
 
   const {
-    pendingRemovalKeys,
     pinnedThreads,
     draggableThreadKeys,
     activeThreads,
@@ -1434,7 +1397,6 @@ export default function Sidebar({
           [...scopeGroups, ...projectGroups.filter((project) => project.archived)]
         : scopedProjectGroups
       : null,
-    leadKeys,
     keepEmptyFolders: (group) =>
       scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
   });
@@ -1464,12 +1426,7 @@ export default function Sidebar({
   // Unpin group also covers pinned members the outline hides (other projects, snoozed, settled),
   // since any of them would bring the group back to Pinned.
   const pinnedThreadsByGroup = threadGroups(
-    threads.filter(
-      (thread) =>
-        thread.archivedAt === null &&
-        thread.pinnedAt != null &&
-        !pendingRemovalKeys.has(threadEntityKey(scopeThreadRef(thread.environmentId, thread.id))),
-    ),
+    threads.filter((thread) => thread.archivedAt === null && thread.pinnedAt != null),
   );
   const groupPinTargets = (outline: Parameters<typeof SidebarThreadGroup>[0]["outline"]) =>
     outline.section === "pinned"
@@ -3530,57 +3487,58 @@ export default function Sidebar({
       ? shortcutLabelForCommand(keybindings, "chat.newLocal")
       : undefined);
   const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
-  const threadHeader = (
-    <SidebarGroup className="z-[1]">
-      <SidebarThreadHeader
-        hasProjects={projectGroups.length > 0}
-        projectScope={
-          <SidebarProjectScopeMenu
-            scopeGroups={scopeGroups}
-            scopedProjectGroups={scopedProjectGroups}
-            projectScopeKeys={projectScopeKeys}
-            showProjectEnvironments={showProjectEnvironments}
-            primaryEnvironmentId={primaryEnvironmentId}
-            environmentMachineById={environmentMachineById}
-            keybindings={keybindings}
-            onSetProjectScopeKeys={setProjectScopeKeys}
-            onToggleProjectScopeKey={toggleProjectScopeKey}
-            onOpenProjectSettings={openProjectSettings}
-            onOpenAddProject={openAddProjectCommandPalette}
-          />
-        }
-        onNewThread={handleNewThreadClick}
-        newThreadDisabled={projects.length === 0}
-        newThreadShortcutLabel={newThreadShortcutLabel}
-        newThreadInProjectShortcutLabel={newThreadInProjectShortcutLabel}
-        showNewThreadInProjectHint={
-          !shouldCreateNewThreadInCurrentProject(false, scopeGroups.length, projectGroups.length)
-        }
-        searchInputRef={threadSearchInputRef}
-        searchQuery={threadSearchQuery}
-        onSearchQueryChange={(value) => {
-          setThreadSearchQuery(value);
-          setScrollActiveSearchResult(true);
-          setSearchHighlightKey(null);
-        }}
-        onSearchKeyDown={handleThreadSearchKeyDown}
-        isSearching={isSearchingThreads}
-        searchResultCount={threadSearchResults.length}
-        activeSearchResultIndex={activeSearchResultIndex}
-        onClearSearch={clearThreadSearch}
-      />
-    </SidebarGroup>
-  );
   return (
     <SidebarFolderDrop>
-      {rail?.header ?? <SidebarChromeHeader isElectron={isElectron} />}
+      <SidebarChromeHeader isElectron={isElectron} />
       <SidebarContent
         ref={sidebarContentRef}
         className="min-h-full"
-        fixedHeader={rail ? undefined : threadHeader}
+        fixedHeader={
+          <SidebarGroup className="z-[1]">
+            <SidebarThreadHeader
+              hasProjects={projectGroups.length > 0}
+              projectScope={
+                <SidebarProjectScopeMenu
+                  scopeGroups={scopeGroups}
+                  scopedProjectGroups={scopedProjectGroups}
+                  projectScopeKeys={projectScopeKeys}
+                  showProjectEnvironments={showProjectEnvironments}
+                  primaryEnvironmentId={primaryEnvironmentId}
+                  environmentMachineById={environmentMachineById}
+                  keybindings={keybindings}
+                  onSetProjectScopeKeys={setProjectScopeKeys}
+                  onToggleProjectScopeKey={toggleProjectScopeKey}
+                  onOpenProjectSettings={openProjectSettings}
+                  onOpenAddProject={openAddProjectCommandPalette}
+                />
+              }
+              onNewThread={handleNewThreadClick}
+              newThreadDisabled={projects.length === 0}
+              newThreadShortcutLabel={newThreadShortcutLabel}
+              newThreadInProjectShortcutLabel={newThreadInProjectShortcutLabel}
+              showNewThreadInProjectHint={
+                !shouldCreateNewThreadInCurrentProject(
+                  false,
+                  scopeGroups.length,
+                  projectGroups.length,
+                )
+              }
+              searchInputRef={threadSearchInputRef}
+              searchQuery={threadSearchQuery}
+              onSearchQueryChange={(value) => {
+                setThreadSearchQuery(value);
+                setScrollActiveSearchResult(true);
+                setSearchHighlightKey(null);
+              }}
+              onSearchKeyDown={handleThreadSearchKeyDown}
+              isSearching={isSearchingThreads}
+              searchResultCount={threadSearchResults.length}
+              activeSearchResultIndex={activeSearchResultIndex}
+              onClearSearch={clearThreadSearch}
+            />
+          </SidebarGroup>
+        }
       >
-        {rail && !isSearchingThreads ? rail.sections : null}
-        {rail ? <div className="sticky top-0 z-[1] bg-sidebar">{threadHeader}</div> : null}
         <SidebarGroup className="flex-1" role="presentation">
           {isSearchingThreads ? (
             threadSearchResults.length > 0 ? (
@@ -4195,7 +4153,7 @@ export default function Sidebar({
           ) : null}
         </SidebarGroup>
       </SidebarContent>
-      {rail?.footer ?? <SidebarChromeFooter />}
+      <SidebarChromeFooter />
     </SidebarFolderDrop>
   );
 }

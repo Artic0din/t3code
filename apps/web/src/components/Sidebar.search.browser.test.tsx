@@ -20,6 +20,8 @@ import {
 import { render } from "../../test/render";
 
 vi.mock("~/environments/primary/auth", { spy: true });
+// The dashboard's own sidebar takes the place of the one tested here.
+vi.mock("~/workspaceDashboard/AppSidebarLayout", () => import("~/components/AppSidebarLayout"));
 vi.mock("~/components/ThreadRouteView", () => ({ ThreadRouteView: () => null }));
 
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {

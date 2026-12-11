@@ -1,12 +1,25 @@
 import { setup } from "./workspaceDashboard.browser-fixtures";
 import { RegistryContext } from "@effect/atom-react";
-import { expect, it } from "vite-plus/test";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
+import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 
+import type { ChatComposerHandle } from "~/components/chat/ChatComposer";
 import { act, render } from "../../test/render";
 
-import { project } from "./fixtures.test-support";
+import { project, remote } from "./fixtures.test-support";
 
 const { WorkspaceHomeRoute } = await import("./WorkspaceOutlet");
+const { DraftId, useComposerDraftStore } = await import("~/composerDraftStore");
+const { ComposerHandleContext } = await import("~/composerHandleContext");
 
 it("attaches Finder file copies without pasting their name and reports an incomplete image", async () => {
   const own = project("clipboard");
@@ -47,4 +60,55 @@ it("attaches Finder file copies without pasting their name and reports an incomp
   await expect
     .element(screen.getByRole("button", { name: "Remove phone.png" }))
     .not.toBeInTheDocument();
+});
+
+it("hands files to a draft that moved to another machine before its composer showed", async () => {
+  const own = project("moved");
+  const { registry, detailSubscription, state } = setup([], [own]);
+  using _detail = detailSubscription;
+  const drafts = useComposerDraftStore.getState();
+  const draftId = DraftId.make("draft-moved");
+  const threadId = ThreadId.make("thread-moved");
+  using _draft = { [Symbol.dispose]: () => drafts.clearDraftThread(draftId) };
+  state.openDraft.mockImplementation(async (ref) => {
+    drafts.setProjectDraftThreadId(ref, draftId, { threadId });
+    return { draftId, threadId };
+  });
+  const attachFilesToThread = vi.fn((thread: ScopedThreadRef, _files: File[]) =>
+    thread.environmentId === remote ? Promise.resolve(true) : null,
+  );
+  const composer = { current: { attachFilesToThread } as Partial<ChatComposerHandle> };
+  const root = createRootRoute();
+  const draftRoute = createRoute({
+    getParentRoute: () => root,
+    path: "/draft/$draftId",
+    component: () => <WorkspaceHomeRoute hosted={false} />,
+  });
+  const router = createRouter({
+    routeTree: root.addChildren([draftRoute]),
+    history: createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }),
+  });
+  await router.load();
+  await using screen = await render(
+    <RegistryContext.Provider value={registry}>
+      <ComposerHandleContext value={composer as { current: ChatComposerHandle }}>
+        <RouterProvider router={router as never} />
+      </ComposerHandleContext>
+    </RegistryContext.Provider>,
+    { router: false },
+  );
+  await userEvent.upload(
+    screen.container.querySelector<HTMLInputElement>('[data-home-composer] input[type="file"]')!,
+    new File(["picked"], "picked.txt", { type: "text/plain" }),
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Open Friday draft" }));
+  await vi.waitFor(() => expect(attachFilesToThread).toHaveBeenCalled());
+  expect(attachFilesToThread.mock.lastCall![0].environmentId).toBe(own.environmentId);
+
+  drafts.setDraftThreadContext(draftId, { projectRef: scopeProjectRef(remote, own.id) });
+  await vi.waitFor(() => {
+    const [thread, files] = attachFilesToThread.mock.lastCall!;
+    expect(thread).toMatchObject({ environmentId: remote, threadId });
+    expect(files.map((file) => file.name)).toEqual(["picked.txt"]);
+  });
 });

@@ -10,10 +10,12 @@ import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
 import { readLocalApi } from "../localApi";
 import { useEnvironments } from "../state/environments";
+import { groupOf, spaceNames } from "./groupSpaces";
 import type { Space } from "./model";
+import { spaceGroups } from "./workspaceSync";
 
-/** T3's project menu for a Space, and its actions for the Space's own page. */
-export function useSpaceMenu(space: Space) {
+/** T3's project menu for a Space with its group, and its actions for the Space's own page. */
+export function useSpaceMenu(space: Space, onNewGroup?: () => void) {
   const navigate = useNavigate();
   const newThread = useNewThreadHandler();
   const { setOpenMobile } = useSidebar();
@@ -50,6 +52,17 @@ export function useSpaceMenu(space: Space) {
     const api = readLocalApi();
     if (!api) return;
     event.preventDefault();
+    const groups = spaceGroups.read();
+    const current = groupOf(space, groups);
+    const moves = [
+      ...groups.map((group) => ({
+        id: "group:" + group.id,
+        label: group.name,
+        checked: group === current,
+      })),
+      ...(onNewGroup ? [{ id: "new-group", label: "New group…", separatorBefore: true }] : []),
+      ...(current ? [{ id: "ungroup", label: "Remove from group", separatorBefore: true }] : []),
+    ];
     const clicked = await settlePromise(() =>
       api.contextMenu.show(
         [
@@ -61,6 +74,9 @@ export function useSpaceMenu(space: Space) {
                   : { id: "pin", label: "Pin project", icon: "pin" },
               ]
             : []),
+          ...(moves.length > 0
+            ? [{ id: "group", label: "Move to group", icon: "folder", children: moves }]
+            : []),
           { id: "settings", label: "Project settings", icon: "settings" },
         ],
         { x: event.clientX, y: event.clientY },
@@ -68,6 +84,10 @@ export function useSpaceMenu(space: Space) {
       ),
     );
     if (clicked._tag === "Failure" || !clicked.value) return;
+    if (clicked.value === "new-group") return onNewGroup?.();
+    if (clicked.value === "ungroup") return spaceGroups.assign(spaceNames(space), null);
+    if (clicked.value.startsWith("group:"))
+      return spaceGroups.assign(spaceNames(space), clicked.value.slice("group:".length));
     setOpenMobile(false);
     if (clicked.value === "new-thread") startThread();
     else if (clicked.value === "pin") togglePin();

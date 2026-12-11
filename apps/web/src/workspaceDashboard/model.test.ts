@@ -290,3 +290,77 @@ it("drops only the dismissed request from a thread and its Space", () => {
   });
   expect(deriveWorkspace([own], [askingAgain], now, isHidden).waiting).toHaveLength(1);
 });
+
+const early = DateTime.makeUnsafe("2025-12-30T00:00:00.000Z");
+const recent = DateTime.makeUnsafe("2025-12-31T00:00:00.000Z");
+const leadsOf = (threads: ReturnType<typeof shell>[], owner = project("app", local, "My App")) => {
+  const [space] = deriveWorkspace([owner], threads, now).spaces;
+  return {
+    lead: space?.lead?.thread.id,
+    retired: space?.retiredLeads.map((row) => row.thread.id),
+    chats: space?.otherChats.map((row) => row.thread.id),
+  };
+};
+
+it("takes a Space's lead from its name when nothing is pinned", () => {
+  const owner = project("app", local, "My App");
+  const named = shell("my-app Lead", owner, { createdAt: early });
+  const plain = shell("Lead generation form", owner, { createdAt: recent });
+  expect(leadsOf([plain, named])).toEqual({ lead: named.id, retired: [], chats: [plain.id] });
+
+  const pinned = shell("Anything", owner, { pinnedAt: date, createdAt: early });
+  expect(leadsOf([named, pinned]).lead).toBe(pinned.id);
+
+  const helper = shell("Lead", owner, {
+    lineage: { rootThreadId: plain.id, parentThreadId: plain.id, relationshipToParent: "subagent" },
+  });
+  expect(leadsOf([plain, helper]).lead).toBeUndefined();
+});
+
+it("lists only the new lead after a rollover", () => {
+  const owner = project("app", local, "My App");
+  const name = "My App lead";
+  const old = { id: ThreadId.make("old"), createdAt: early };
+  const next = { id: ThreadId.make("next"), createdAt: recent };
+  const rolledOver = { lead: next.id, retired: [old.id], chats: [] };
+
+  expect(leadsOf([shell(name, owner, old), shell(name, owner, next)])).toEqual(rolledOver);
+  // Settling the old one changes it last, which must not bring it back.
+  const settled = {
+    ...old,
+    settledAt: date,
+    settledOverride: "settled" as const,
+    updatedAt: later,
+  };
+  expect(leadsOf([shell(name, owner, settled), shell(name, owner, next)])).toEqual(rolledOver);
+  expect(
+    leadsOf([shell("Captain", owner, old), shell("Captain", owner, { ...next, pinnedAt: date })]),
+  ).toEqual(rolledOver);
+  // Until the pin moves, it holds, and the new chat stays in reach.
+  expect(
+    leadsOf([shell(name, owner, { ...old, pinnedAt: date }), shell(name, owner, next)]),
+  ).toEqual({ lead: old.id, retired: [], chats: [next.id] });
+  // Once the new one is put away, the one it replaced is the lead again.
+  const away = { ...next, settledAt: date, settledOverride: "settled" as const };
+  expect(leadsOf([shell(name, owner, old), shell(name, owner, away)])).toEqual({
+    lead: old.id,
+    retired: [],
+    chats: [],
+  });
+});
+
+it("keeps a replaced lead's work and requests", () => {
+  const owner = project("app", local, "My App");
+  const old = shell("Lead", owner, {
+    id: ThreadId.make("old"),
+    createdAt: early,
+    pendingRuntimeRequest: summary("ask", "user_input"),
+  });
+  const child = shell("Child", owner, {
+    lineage: { rootThreadId: old.id, parentThreadId: old.id, relationshipToParent: "subagent" },
+  });
+  const next = shell("Lead", owner, { id: ThreadId.make("next"), createdAt: recent });
+  const [space] = deriveWorkspace([owner], [old, child, next], now).spaces;
+  expect(space?.leadChildren.map((row) => row.thread.id)).toEqual([child.id]);
+  expect(space?.waiting.map((row) => row.thread.id)).toEqual([old.id]);
+});

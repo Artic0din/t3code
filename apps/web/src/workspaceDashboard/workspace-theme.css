@@ -13,7 +13,8 @@
   --home-rail: light-dark(#f4f2f0, #1b1a1d);
   --home-rail-button: light-dark(#fff, #202022);
   --home-rail-active: light-dark(#e3e1dd, #2c2c2e);
-  --background: light-dark(#fdfbf9, #141316);
+  --workspace-canvas: light-dark(#fdfbf9, #141316);
+  --background: var(--workspace-canvas);
   --card: light-dark(#fff, #1f1f21);
   --dashboard-band: light-dark(#f1f0ec, #252527);
   --dashboard-inset: light-dark(#fdfbf9, #141316);
@@ -78,9 +79,6 @@
   border-inline-end-width: 0;
 }
 @media (min-width: 768px) {
-  [data-workspace-chat] {
-    --chat-canvas: var(--background);
-  }
   [data-workspace-home] > [data-slot="sidebar-inset"]:where(:not([data-workspace-home-shell])),
   [data-workspace-area="space"] {
     margin: 8px 8px 8px 0;
@@ -89,56 +87,10 @@
     border-radius: 12px;
     background: var(--background);
   }
-  [data-workspace-chat] [data-user-message-bubble] {
-    border-radius: 17px;
-    background: #087ffc;
-    color: white;
-    border-color: transparent;
-  }
-  [data-workspace-chat] [data-message-role="assistant"] [data-thread-find-text="true"] {
-    width: fit-content;
-    max-width: min(100%, 68ch);
-    position: relative;
-    background: light-dark(#e9e8ea, #29292d);
-    padding: 10px 14px;
-    border-radius: 17px;
-  }
-  [data-workspace-chat] [data-message-role="assistant"] [data-thread-find-text="true"]::before {
-    content: "";
-    position: absolute;
-    bottom: 0;
-    left: -6px;
-    width: 12px;
-    height: 12px;
-    background: radial-gradient(
-      circle at 0 0,
-      var(--chat-canvas) 8px,
-      light-dark(#e9e8ea, #29292d) 8.6px
-    );
-  }
-}
-
-@media (min-width: 768px) {
   [data-workspace-home] {
     --workspace-controls-top: calc(env(titlebar-area-y, 0px) + 9px);
   }
   [data-workspace-home] [data-workspace-titlebar-controls] {
     margin-inline-end: 9px;
-  }
-  [data-workspace-chat] [data-user-message-bubble] {
-    position: relative;
-    margin-inline-end: 6px;
-    --muted-foreground: #f0f6ff;
-    --contrast-muted-foreground: #f0f6ff;
-  }
-  [data-workspace-chat] [data-user-message-bubble]::after {
-    content: "";
-    pointer-events: none;
-    position: absolute;
-    right: -6px;
-    bottom: 0;
-    width: 12px;
-    height: 12px;
-    background: radial-gradient(circle at 100% 0, var(--chat-canvas) 8px, #087ffc 8.6px);
   }
 }

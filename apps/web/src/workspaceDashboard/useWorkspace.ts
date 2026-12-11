@@ -1,3 +1,6 @@
+import { useAtomValue } from "@effect/atom-react";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+
 import { useClientSettings } from "../hooks/useSettings";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import { useSnoozeWakeClock } from "../components/Sidebar.logic";
@@ -10,10 +13,15 @@ import {
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { deriveWorkspace, requestKey } from "./model";
 import { useHiddenRequests } from "./hiddenRequests";
+import { pendingSidebarRemovalKeysAtom } from "./pendingSidebarRemovals";
 
 export function useWorkspace() {
   const projects = useProjects();
-  const threads = useQuietThreadShells();
+  const shells = useQuietThreadShells();
+  const pendingRemovals = useAtomValue(pendingSidebarRemovalKeysAtom);
+  const threads = shells.filter(
+    ({ environmentId, id }) => !pendingRemovals.has(threadKey({ environmentId, threadId: id })),
+  );
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
   const now = useSnoozeWakeClock(threads);
   const { isHidden, hide } = useHiddenRequests();
