@@ -4,7 +4,12 @@ import {
   type ServerProvider,
   type UsageBucket,
 } from "@t3tools/contracts";
-import { mergeUsage, usageContributions } from "@t3tools/shared/usageMerge";
+import {
+  isCompatibleUsageContractVersion,
+  mergeUsage,
+  sourceIdentity,
+  type EnvironmentUsage,
+} from "@t3tools/shared/usageMerge";
 
 import { PROVIDER_PRESENTATION } from "../components/usage/usageProviders";
 import type { EnvironmentUsageStatus } from "../state/usage";
@@ -27,17 +32,102 @@ function providerOwnsPath(provider: UsageProvider, sourcePath: string) {
   });
 }
 
+function usageCell(bucket: UsageBucket) {
+  return JSON.stringify([bucket.day, bucket.hourStart ?? null, bucket.provider, bucket.model]);
+}
+
+function attributedUsage(environments: ReadonlyArray<EnvironmentUsage>) {
+  const scans = environments
+    .toSorted(
+      (a, b) =>
+        (Date.parse(b.summary.readAt) || 0) - (Date.parse(a.summary.readAt) || 0) ||
+        a.environmentId.localeCompare(b.environmentId),
+    )
+    .flatMap((environment) =>
+      environment.summary.sources.map((source) => ({ environment, source })),
+    );
+  const identity = sourceIdentity(scans.map(({ source }) => source.fingerprint));
+  const owners = new Map<string, (typeof scans)[number]>();
+  for (const status of ["ok", "partial", "failed"] as const) {
+    for (const scan of scans) {
+      if (scan.source.status !== status) continue;
+      const key = identity(scan.source.fingerprint);
+      if (!owners.has(key)) owners.set(key, scan);
+    }
+  }
+
+  const sourceBuckets = ({ environment, source }: (typeof scans)[number]) => {
+    const { provider, resolvedHomePath } = source.fingerprint;
+    const allowPathless =
+      environment.summary.sources.filter((candidate) => candidate.fingerprint.provider === provider)
+        .length === 1;
+    return environment.summary.buckets.filter(
+      (bucket) =>
+        bucket.provider === provider &&
+        (bucket.sourcePath === resolvedHomePath ||
+          (bucket.sourcePath === undefined && allowPathless)),
+    );
+  };
+
+  // Newer partial scans can fill gaps in a complete scan of the same source and model filter.
+  const seen = new Map<string, Set<string>>();
+  const supplemental = new Map<EnvironmentUsage, Set<UsageBucket>>();
+  for (const scan of scans) {
+    if (scan.source.status !== "partial") continue;
+    const key = identity(scan.source.fingerprint);
+    const owner = owners.get(key);
+    if (
+      owner?.source.status !== "ok" ||
+      Date.parse(scan.environment.summary.readAt) <= Date.parse(owner.environment.summary.readAt) ||
+      JSON.stringify(scan.environment.summary.modelFilter) !==
+        JSON.stringify(owner.environment.summary.modelFilter)
+    )
+      continue;
+    const cells = seen.get(key) ?? new Set(sourceBuckets(owner).map(usageCell));
+    seen.set(key, cells);
+    for (const bucket of sourceBuckets(scan)) {
+      const cell = usageCell(bucket);
+      if (cells.has(cell)) continue;
+      cells.add(cell);
+      const buckets = supplemental.get(scan.environment) ?? new Set<UsageBucket>();
+      buckets.add(bucket);
+      supplemental.set(scan.environment, buckets);
+    }
+  }
+
+  return environments.map((environment) => {
+    const ownedProviders = new Set<UsageBucket["provider"]>();
+    const ownedPaths = new Set<string>();
+    for (const source of environment.summary.sources) {
+      const owner = owners.get(identity(source.fingerprint));
+      if (owner?.environment !== environment || owner.source !== source) continue;
+      const { provider, resolvedHomePath } = source.fingerprint;
+      ownedProviders.add(provider);
+      ownedPaths.add(`${provider}\u0000${resolvedHomePath}`);
+    }
+    const extra = supplemental.get(environment);
+    const buckets = environment.summary.buckets.filter(
+      (bucket) =>
+        extra?.has(bucket) ||
+        (bucket.sourcePath === undefined
+          ? ownedProviders.has(bucket.provider)
+          : ownedPaths.has(`${bucket.provider}\u0000${bucket.sourcePath}`)),
+    );
+    return { environment, buckets };
+  });
+}
+
 export function pulseUsageGroups(
   environments: ReadonlyArray<EnvironmentUsageStatus>,
   providersByEnvironment: ReadonlyMap<EnvironmentId, ReadonlyArray<UsageProvider>>,
 ) {
-  const { contributions } = usageContributions(
-    environments.flatMap(({ environmentId, label, summary }) =>
-      summary === null ? [] : [{ environmentId, label, summary }],
-    ),
-    USAGE_CONTRACT_VERSION,
+  const scans = environments.flatMap(({ environmentId, label, summary }) =>
+    summary !== null &&
+    isCompatibleUsageContractVersion(summary.contractVersion, USAGE_CONTRACT_VERSION)
+      ? [{ environmentId, label, summary }]
+      : [],
   );
-  return contributions.flatMap(({ environment, buckets }) => {
+  return attributedUsage(scans).flatMap(({ environment, buckets }) => {
     const { environmentId, label, summary } = environment;
     const providers = providersByEnvironment.get(environmentId) ?? [];
     const groups = new Map<string, { label: string; buckets: UsageBucket[] }>();

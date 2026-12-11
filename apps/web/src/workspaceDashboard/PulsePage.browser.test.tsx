@@ -108,7 +108,7 @@ vi.mock("../state/pullRequests", () => ({
       observations: [],
       refresh: vi.fn(),
     };
-    return { ...answer, targetObservations: answer.observations };
+    return answer;
   },
 }));
 vi.mock("../state/usage", () => ({
@@ -356,48 +356,25 @@ it("U22: shows unlinked open pull requests from the host list", async () => {
       ],
     },
   ];
-  const firstRead = "2026-12-10T22:00:00.000Z";
-  const laterRead = "2026-12-11T04:00:00.000Z";
-  let continuationFailed = true;
-  scenario.list.mockImplementation(
-    (targets: ReadonlyArray<{ input: { limit: number; cursors?: object } }>) => {
-      if (!targets.length) return undefined;
-      const continuation = targets.find(({ input }) => input.cursors !== undefined);
-      const expanded = continuation !== undefined && !continuationFailed;
-      const answer = {
-        entries: expanded
-          ? [
-              pull,
-              {
-                ...pull,
-                number: 22,
-                title: "Older change",
-                url: "https://example.test/example/demo/pull/22",
-              },
-            ]
-          : [pull],
-        errors: [],
-        providers: [{ host: "example.test", configured: true, projectIds: [projectId] }],
-        nextCursors: expanded ? {} : { repository: "next" },
-        truncated: !expanded,
-      };
-      return {
-        data: answer,
-        error: null,
-        isPending: false,
-        observations: [
-          [
-            environmentId,
-            answer,
-            Date.parse(continuation ? laterRead : firstRead),
-            continuation ?? targets[0],
-          ],
-        ],
-        failed: continuation && continuationFailed ? [continuation] : [],
-        refresh,
-      };
-    },
-  );
+  const readAt = "2026-12-10T22:00:00.000Z";
+  scenario.list.mockImplementation(([target]) => {
+    if (!target) return undefined;
+    const answer = {
+      entries: [pull],
+      errors: [],
+      providers: [{ host: "example.test", configured: true, projectIds: [projectId] }],
+      nextCursors: {},
+      truncated: false,
+    };
+    return {
+      data: answer,
+      error: null,
+      isPending: false,
+      observations: [[environmentId, answer, Date.parse(readAt)]],
+      failed: [],
+      refresh,
+    };
+  });
   await using screen = await render(<PulsePage />);
   await screen.getByRole("button", { name: /^Shipping/ }).click();
   expect(scenario.list.mock.calls[0]?.[0]).toEqual([]);
@@ -406,25 +383,12 @@ it("U22: shows unlinked open pull requests from the host list", async () => {
   const link = screen.getByRole("link", { name: /Unlinked change/ });
   await expect.element(link).toBeVisible();
   expect(new URL((link.element() as HTMLAnchorElement).href).searchParams.get("number")).toBe("23");
-  const more = screen.getByRole("button", { name: "Load more" });
-  await expect.element(more).toBeVisible();
-  await more.click();
-  await expect.element(more).toBeVisible();
-  await expect.element(screen.getByRole("time")).toHaveAttribute("datetime", firstRead);
-  await more.click();
-  expect(refresh).toHaveBeenCalledWith([
-    expect.objectContaining({
-      input: expect.objectContaining({ cursors: { repository: "next" } }),
-    }),
-  ]);
-  continuationFailed = false;
-  await screen.rerender(<PulsePage />);
-  await expect.element(screen.getByRole("link", { name: /Older change/ })).toBeVisible();
-  await expect.element(link).toBeVisible();
-  await expect.element(screen.getByRole("time")).toHaveAttribute("datetime", laterRead);
+  const requests = [{ environmentId, input: { state: "open", involvement: "all", limit: 500 } }];
+  expect(scenario.list).toHaveBeenCalledWith(requests);
+  await expect.element(screen.getByRole("time")).toHaveAttribute("datetime", readAt);
   await screen.getByRole("button", { name: "Refresh Pulse" }).click();
   expect(scenario.invalidate).toHaveBeenCalledWith({ environmentId, input: {} });
-  expect(refresh).toHaveBeenCalled();
+  expect(refresh).toHaveBeenCalledWith(requests);
   scenario.list.mockReset();
 });
 
@@ -735,7 +699,7 @@ it("explains missing forge access and clears the alert when another checkout cov
       error: null,
       failed: [],
       isPending: false,
-      observations: [[target.environmentId, answer, 1, target]],
+      observations: [[target.environmentId, answer, 1]],
       refresh: vi.fn(),
     };
   });
@@ -750,7 +714,7 @@ it("explains missing forge access and clears the alert when another checkout cov
   await expect.element(tab).toHaveAttribute("aria-description", "0");
 });
 
-it("marks shipping incomplete when a forge cannot page beyond 500 results", async () => {
+it("links to Pull Requests when Shipping reaches the server limit", async () => {
   setup();
   const environmentId = EnvironmentId.make("fixture-large-repo");
   const projectId = ProjectId.make("large-project");
@@ -763,8 +727,7 @@ it("marks shipping incomplete when a forge cannot page beyond 500 results", asyn
     },
   ];
   scenario.projects = [{ id: projectId, environmentId }];
-  scenario.list.mockImplementation((targets) => {
-    const target = targets.at(-1);
+  scenario.list.mockImplementation(([target]) => {
     if (!target) return undefined;
     const answer = {
       entries: [],
@@ -778,16 +741,16 @@ it("marks shipping incomplete when a forge cannot page beyond 500 results", asyn
       error: null,
       failed: [],
       isPending: false,
-      observations: [[environmentId, answer, 1, target]],
+      observations: [[environmentId, answer, 1]],
       refresh: vi.fn(),
     };
   });
   await using screen = await render(<PulsePage />);
   await screen.getByRole("button", { name: "Shipping", exact: true }).click();
-  const more = screen.getByRole("button", { name: "Load more" });
-  for (let limit = 30; limit < 500; limit += 30) await more.click();
-  await expect
-    .element(screen.getByText("More open pull requests exist than can be shown"))
-    .toBeVisible();
-  await expect.element(more).not.toBeInTheDocument();
+  const link = screen.getByRole("link", { name: "Open Pull Requests" });
+  await expect.element(link).toBeVisible();
+  expect(link.element().parentElement?.textContent).toContain("This list is incomplete.");
+  const url = new URL((link.element() as HTMLAnchorElement).href);
+  expect(url.pathname).toBe("/pull-requests");
+  expect(url.searchParams.get("state")).toBe("open");
 });

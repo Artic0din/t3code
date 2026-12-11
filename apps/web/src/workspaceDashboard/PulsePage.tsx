@@ -642,7 +642,7 @@ export function PulsePage() {
               const count = key === "all" ? allCount : counts[key];
               const alert = key === "all" ? allAlerts : alerts[key];
               const more =
-                (key === "shipping" || key === "all") && shipping.more && count !== undefined;
+                (key === "shipping" || key === "all") && shipping.truncated && count !== undefined;
               const label =
                 count === undefined
                   ? unavailableStatus[key].toLowerCase()

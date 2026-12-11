@@ -84,6 +84,23 @@ it("attributes one scan when two environments read the same physical usage sourc
   ]);
 });
 
+it("keeps only new cells from a newer partial scan of the same source", () => {
+  const newer = machine("Partial", {
+    ...summary,
+    readAt: "2026-12-11T00:00:00.000Z",
+    sources: summary.sources.map((source) => ({ ...source, status: "partial" })),
+    buckets: summary.buckets.flatMap((bucket) => [
+      { ...bucket, costUsd: 10 },
+      { ...bucket, day: UsageDay.make("2026-12-11"), costUsd: 2 },
+    ]),
+  });
+  const groups = pulseUsageGroups([machine("Complete"), newer], new Map());
+  expect(groups.map(({ environment, models }) => [environment, models[0]?.costUsd])).toEqual([
+    ["Complete", 4],
+    ["Partial", 2],
+  ]);
+});
+
 it.each([
   { label: "a disabled account's home", sourcePath: home },
   { label: "a pathless bucket with multiple accounts", sourcePath: undefined },

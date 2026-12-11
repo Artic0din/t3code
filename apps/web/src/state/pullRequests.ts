@@ -830,9 +830,7 @@ interface EnvironmentQueryError {
 }
 
 interface MergedEnvironmentQueryView<Input, A> {
-  readonly observations: ReadonlyArray<
-    readonly [EnvironmentId, A, number, EnvironmentQueryTarget<Input>]
-  >;
+  readonly observations: ReadonlyArray<readonly [EnvironmentId, A, number]>;
   readonly values: ReadonlyArray<readonly [EnvironmentId, A]>;
   readonly error: EnvironmentQueryError | null;
   /** Targets whose latest read failed, even when an earlier answer is still shown. */
@@ -874,9 +872,7 @@ function createMergedEnvironmentQuery<Input, A>(
     Atom.make((get): MergedEnvironmentQueryView<Input, A> => {
       const targets = JSON.parse(key) as ReadonlyArray<EnvironmentQueryTarget<Input>>;
       const values: Array<readonly [EnvironmentId, A]> = [];
-      const observations: Array<
-        readonly [EnvironmentId, A, number, EnvironmentQueryTarget<Input>]
-      > = [];
+      const observations: Array<readonly [EnvironmentId, A, number]> = [];
       const pendingEnvironments = new Set<EnvironmentId>();
       const failed: Array<EnvironmentQueryTarget<Input>> = [];
       let error: EnvironmentQueryError | null = null;
@@ -895,16 +891,11 @@ function createMergedEnvironmentQuery<Input, A>(
         if (value !== null) values.push([target.environmentId, value]);
         if (result._tag === "Failure") failed.push(target);
         if (result._tag === "Success") {
-          observations.push([target.environmentId, result.value, result.timestamp, target]);
+          observations.push([target.environmentId, result.value, result.timestamp]);
         } else if (result._tag === "Failure") {
           const observation = observeFailure?.(result);
           if (observation !== undefined) {
-            observations.push([
-              target.environmentId,
-              observation.value,
-              observation.observedAt,
-              target,
-            ]);
+            observations.push([target.environmentId, observation.value, observation.observedAt]);
           }
         }
       }
@@ -1021,11 +1012,7 @@ export function usePullRequestList(
     error: query.error,
     failed: query.failed,
     isPending: query.isPending,
-    observations: query.observations.map(([environmentId, answer, at]) => [
-      environmentId,
-      answer,
-      at,
-    ]),
+    observations: query.observations,
     refresh: query.refresh,
     retry: query.retry,
   };
@@ -1033,16 +1020,7 @@ export function usePullRequestList(
 
 export function usePullRequestHostList(
   targets: ReadonlyArray<EnvironmentQueryTarget<PullRequestListInput>>,
-): MergedPullRequestListView & {
-  readonly targetObservations: ReadonlyArray<
-    readonly [
-      EnvironmentId,
-      PullRequestListResult,
-      number,
-      EnvironmentQueryTarget<PullRequestListInput>,
-    ]
-  >;
-} {
+): MergedPullRequestListView {
   const query = usePullRequestHostListsQuery(targets);
   const data = mergePullRequestLists(query.values);
   return {
@@ -1050,12 +1028,7 @@ export function usePullRequestHostList(
     error: query.error,
     failed: query.failed,
     isPending: query.isPending,
-    targetObservations: query.observations,
-    observations: query.observations.map(([environmentId, answer, at]) => [
-      environmentId,
-      answer,
-      at,
-    ]),
+    observations: query.observations,
     refresh: query.refresh,
     retry: query.retry,
   };
