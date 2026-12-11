@@ -8,6 +8,23 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { feedOrigin } from "./feedOrigin";
 import { readSpaceBody } from "./spaceResources/resourceFetch";
 
+const optionalMetadata = <S extends Schema.Top>(schema: S) =>
+  Schema.optionalKey(schema.pipe(Schema.catchDecoding(() => Effect.succeedNone)));
+const timestamp = Schema.String.check(
+  Schema.isPattern(/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/i),
+  Schema.makeFilter((value) => Number.isFinite(Date.parse(value))),
+);
+const pulseSection = Schema.Literals([
+  "phone",
+  "ledger",
+  "sites",
+  "wallets",
+  "subscriptions",
+  "services",
+  "gateway",
+]);
+export type PulseSection = typeof pulseSection.Type;
+
 const count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const link = Schema.String.check(Schema.isPattern(/^https:\/\//i));
 const phone = Schema.Struct({
@@ -24,6 +41,7 @@ const slot = Schema.Struct({
   device: Schema.String,
   state: Schema.Literals(["queued", "active", "recent"]),
   owner: Schema.optional(Schema.Struct({ environmentId: EnvironmentId, threadId: ThreadId })),
+  updatedAt: optionalMetadata(timestamp),
 });
 const site = Schema.Struct({
   domain: Schema.String,
@@ -51,10 +69,15 @@ const gateway = Schema.Struct({
   requests: count,
   cap: count,
   errors: count,
+  models: optionalMetadata(
+    Schema.Array(Schema.Struct({ model: Schema.NonEmptyString, requests: count })),
+  ),
 });
 
 const pulseReport = Schema.Struct({
   version: Schema.Literal(1),
+  updatedAt: optionalMetadata(timestamp),
+  notConnected: optionalMetadata(Schema.Array(pulseSection)),
   phone: Schema.optional(phone),
   ledger: Schema.optional(Schema.Array(slot)),
   sites: Schema.optional(Schema.Array(site)),
