@@ -383,6 +383,8 @@ it("S14: keeps a replaced lead's files, PRs and finished chats across a reload",
         Atom.make(threadId === lead.id ? [family] : []),
       ),
     );
+  const removing = Atom.make(new Set<ThreadId>());
+  using _removing = vi.spyOn(threadEnvironment, "pendingRemovalIdsAtom").mockReturnValue(removing);
   using read = vi.spyOn(window, "fetch").mockImplementation(async (input) => {
     const url = new URL(String(input), window.location.origin);
     if (!/\/threads\/[^/]+\/bounded$/.test(url.pathname))
@@ -434,6 +436,12 @@ it("S14: keeps a replaced lead's files, PRs and finished chats across a reload",
   await files.click();
   await expect.element(screen.getByRole("button", { name: "handoff.pdf" })).toBeVisible();
   expect(reads()).toBe(2);
+
+  // Deleting an older chat hides it at once, and a refused delete brings it back.
+  registry.set(removing, new Set([lead.id]));
+  await expect.element(screen.getByRole("button", { name: "plan.pdf" })).not.toBeInTheDocument();
+  registry.set(removing, new Set());
+  await expect.element(screen.getByRole("button", { name: "plan.pdf" })).toBeVisible();
 });
 
 it.each([
