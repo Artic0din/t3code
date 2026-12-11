@@ -3,7 +3,7 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import type { Claim, LiveProof, Ratchet } from "./scoring.ts";
+import type { Claim, History, LiveProof, Ratchet } from "./scoring.ts";
 import { git } from "./stack.ts";
 
 const HERE = import.meta.dirname;
@@ -21,20 +21,28 @@ export function writeRatchet(ratchet: Ratchet) {
   );
 }
 
-/** Every id a committed ratchet has ever held on the way to this checkout. */
-export function ratchetHistory(): Ratchet {
-  const path = "scripts/glasshouse/ratchet.json";
+/** Every version of a committed file on the way to this checkout. */
+function versions<T>(name: string): T[] {
+  const path = `scripts/glasshouse/${name}`;
   const commits = git("log", "--format=%H", "--", path).split("\n").filter(Boolean);
-  const past = commits.flatMap((commit) => {
+  return commits.flatMap((commit) => {
     try {
-      return [JSON.parse(git("show", `${commit}:${path}`)) as Ratchet];
+      return [JSON.parse(git("show", `${commit}:${path}`)) as T];
     } catch {
       // The commit that deleted the file; the one before it still counts.
       return [];
     }
   });
+}
+
+/** What was committed before, or undefined in a shallow clone or a copied folder: it cannot tell. */
+export function readHistory(): History | undefined {
+  if (git("rev-parse", "--is-shallow-repository").trim() === "true") return undefined;
+  const ratchets = versions<Ratchet>("ratchet.json");
+  if (ratchets.length === 0) return undefined;
   return {
-    green: [...new Set(past.flatMap((entry) => entry.green))],
-    fixture: [...new Set(past.flatMap((entry) => entry.fixture))],
+    green: [...new Set(ratchets.flatMap((entry) => entry.green))],
+    fixture: [...new Set(ratchets.flatMap((entry) => entry.fixture))],
+    proofs: versions<ReadonlyArray<LiveProof>>("live-proof.json").flat(),
   };
 }

@@ -23,9 +23,19 @@ export const LEAD_LINE = "Done: Summarise the launch";
 async function providerReady(backend: Backend, project: Project) {
   const deadline = performance.now() + 60_000;
   for (;;) {
+    let made: Thread | undefined;
     try {
-      return await backend.thread(project, "Check the icons", "Check the icons");
+      return await backend.thread(
+        project,
+        "Check the icons",
+        "Check the icons",
+        "idle",
+        (thread) => {
+          made = thread;
+        },
+      );
     } catch (error) {
+      if (made) await backend.dispatch({ type: "thread.delete", threadId: made.threadId });
       if (!/not advertised/.test(String(error)) || performance.now() > deadline) {
         throw new InfrastructureError(`The scripted agent does not start: ${error}`);
       }

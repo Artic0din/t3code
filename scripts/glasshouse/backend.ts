@@ -63,7 +63,9 @@ export async function connectBackend(stack: Stack) {
   const client = await runPromise(
     rpcClient(stack.home, stack.serverOrigin).pipe(Effect.provideService(Scope.Scope, scope)),
   );
-  const environmentId = await fetch(`${stack.origin}/.well-known/t3/environment`)
+  const environmentId = await fetch(`${stack.origin}/.well-known/t3/environment`, {
+    signal: AbortSignal.timeout(10_000),
+  })
     .then((response) => response.json() as Promise<{ environmentId: string }>)
     .then((environment) => environment.environmentId);
 
@@ -134,12 +136,16 @@ export async function connectBackend(stack: Stack) {
       return { environmentId, projectId: project.id, title, path };
     },
 
-    /** Starts a chat with the scripted agent and waits until it has got to `until`. */
+    /**
+     * Starts a chat with the scripted agent and waits until it has got to `until`. `created` hears
+     * of the chat first, since the rest can fail.
+     */
     async thread(
       project: Project,
       title: string,
       prompt: string,
       until: ThreadState = "idle",
+      created: (thread: Thread) => void = () => {},
     ): Promise<Thread> {
       const threadId = ThreadId.make(uuid());
       const thread = { environmentId, projectId: project.projectId, threadId, title };
@@ -156,6 +162,7 @@ export async function connectBackend(stack: Stack) {
         branch: null,
         worktreePath: null,
       });
+      created(thread);
       await send(thread, prompt);
       await waitFor(thread, until);
       return thread;

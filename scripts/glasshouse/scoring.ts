@@ -52,6 +52,11 @@ export interface Ratchet {
   readonly fixture: ReadonlyArray<string>;
 }
 
+/** What earlier commits held, so that taking something out shows. */
+export interface History extends Ratchet {
+  readonly proofs: ReadonlyArray<LiveProof>;
+}
+
 export interface Outcome {
   /** `error` is trouble with the machinery. It is never a verdict about the claim. */
   readonly verdict: "green" | "red" | "error";
@@ -105,7 +110,7 @@ export function proofProblem(proof: LiveProof, claims: ReadonlyArray<Claim>): st
   if (!claim) return `live proof ${proof.id} is for no claim`;
   if (proof.kind !== claim.proof) return `live proof ${proof.id} must be of kind ${claim.proof}`;
   if (!/^[0-9a-f]{10,40}$/.test(proof.commit)) return `live proof ${proof.id} names no commit`;
-  if (proof.bundle !== null && !/^[0-9a-f]{64}$/.test(proof.bundle)) {
+  if (proof.bundle === null ? proof.kind === "bundle" : !/^[0-9a-f]{64}$/.test(proof.bundle)) {
     return `live proof ${proof.id} has no valid bundle hash`;
   }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(proof.date)) return `live proof ${proof.id} has no date`;
@@ -123,20 +128,25 @@ export interface Run {
   readonly claims: ReadonlyArray<Claim>;
   readonly proofs: ReadonlyArray<LiveProof>;
   readonly ratchet: Ratchet;
-  /** Every id that any committed ratchet has held, so that removing one shows. */
-  readonly everRatcheted: Ratchet;
+  /** Undefined where Git cannot tell. */
+  readonly history: History | undefined;
   readonly checks: ReadonlySet<string>;
   readonly outcomes: ReadonlyMap<string, Outcome>;
   /** Reasons the run itself cannot be trusted, such as a broken isolation. */
   readonly untrusted: ReadonlyArray<string>;
   /** The claims asked for with --only. */
   readonly only?: ReadonlySet<string> | undefined;
+  /** The hash of the built app that was given to test. */
+  readonly bundle?: string | undefined;
   readonly final: boolean;
 }
 
+export const NO_HISTORY =
+  "Git has no full history of ratchet.json here, so a full run proves nothing. Run it in a full clone of the fork, or check a few claims with --only.";
+
 /** Everything wrong with the committed files. Each one fails the run. */
 export function fileProblems(
-  run: Pick<Run, "claims" | "proofs" | "ratchet" | "everRatcheted" | "checks">,
+  run: Pick<Run, "claims" | "proofs" | "ratchet" | "history" | "checks" | "only">,
 ): string[] {
   const problems: string[] = [];
   const ids = run.claims.map((claim) => claim.id);
@@ -150,6 +160,7 @@ export function fileProblems(
     else if (owners.has(check)) problems.push(`${id} shares its check with ${owners.get(check)}`);
     owners.set(check, id);
   }
+  if (!run.history && !run.only) problems.push(NO_HISTORY);
   const proven = new Set<string>();
   for (const proof of run.proofs) {
     const problem = proofProblem(proof, run.claims);
@@ -158,7 +169,7 @@ export function fileProblems(
     proven.add(proof.id);
   }
   for (const part of ["green", "fixture"] as const) {
-    for (const id of run.everRatcheted[part]) {
+    for (const id of run.history?.[part] ?? []) {
       // A fixture half that is ratcheted as a whole claim is still held.
       const held = run.ratchet[part].includes(id) || run.ratchet.green.includes(id);
       if (!held) problems.push(`${id} was removed from the ratchet (${part})`);
@@ -182,10 +193,9 @@ export interface Row {
 
 export function score(run: Run) {
   const isAsked = (id: string) => run.only === undefined || run.only.has(id);
-  const isProven = (id: string) => {
-    const proof = run.proofs.find((entry) => entry.id === id);
-    return proof !== undefined && proofProblem(proof, run.claims) === undefined;
-  };
+  const isValid = (proof: LiveProof) => proofProblem(proof, run.claims) === undefined;
+  const isProven = (id: string) => run.proofs.some((proof) => proof.id === id && isValid(proof));
+  const everProven = new Set(run.history?.proofs.filter(isValid).map((proof) => proof.id));
   const rows = run.claims.map((claim): Row => {
     const outcome = run.outcomes.get(claim.id);
     const dropped = DROPPED_IDS.has(claim.id);
@@ -205,6 +215,9 @@ export function score(run: Run) {
   });
   const regressions = rows.flatMap((row) => {
     if (!isAsked(row.id)) return [];
+    if (everProven.has(row.id) && !DROPPED_IDS.has(row.id) && !isProven(row.id)) {
+      return [`${row.id} lost its live proof`];
+    }
     if (run.ratchet.green.includes(row.id)) {
       return row.check === "green" ? [] : [`${row.id} ${row.check}: ${row.why}`];
     }
@@ -235,16 +248,21 @@ export function score(run: Run) {
     if (totals.score.done !== CEILING) {
       failures.push(`final: the score is ${totals.score.done}/${CLAIM_IDS.length}, not ${CEILING}`);
     }
-    const builds = new Set(run.proofs.map((proof) => `${proof.commit} ${proof.bundle}`));
-    if (builds.size !== 1 || run.proofs.some((proof) => proof.bundle === null)) {
-      failures.push("final: the live proofs are not all from one build");
+    const counted = run.proofs.filter(({ id }) => rows.some((row) => row.id === id && row.scored));
+    const commits = new Set(counted.map((proof) => proof.commit));
+    if (commits.size > 1) failures.push("final: the live proofs are not all from one build");
+    const others = counted.filter(({ bundle }) => !run.bundle || bundle !== run.bundle);
+    if (others.length > 0) {
+      const ids = others.map((proof) => proof.id).join(" ");
+      failures.push(`final: live proofs of another bundle than the one tested with --dist: ${ids}`);
     }
   }
   return { rows, regressions, failures, totals, ok: regressions.length + failures.length === 0 };
 }
 
-/** The ratchet with everything that is green now. It only ever grows. */
-export function grownRatchet(run: Pick<Run, "ratchet" | "outcomes" | "claims">): Ratchet {
+/** The ratchet with everything that is green now, after a full run that passed. It only ever grows. */
+export function grownRatchet(run: Run): Ratchet | undefined {
+  if (run.only || !score(run).ok) return undefined;
   const inOrder = (ids: Iterable<string>) => {
     const wanted = new Set(ids);
     return run.claims.map((claim) => claim.id).filter((id) => wanted.has(id));

@@ -12,8 +12,8 @@ import {
 } from "playwright-core";
 
 import type { Backend, Project, Thread, ThreadState } from "./backend.ts";
+import { openContext } from "./browser.ts";
 import { PROMPTS } from "./fake-agent.ts";
-import { FIXTURE_FEED_ORIGIN } from "./feeds.ts";
 import type { World } from "./seed.ts";
 import { evidenceProblem, type LiveProof, type Outcome } from "./scoring.ts";
 import * as find from "./selectors.ts";
@@ -183,7 +183,8 @@ export class Tools {
       });
       return kept.length === 0 ? null : JSON.stringify(Array.isArray(parsed) ? kept : kept[0]);
     };
-    await this.page.routeWebSocket(/./, (socket) => {
+    const isOwn = ({ host }: URL) => this.stack.hosts.has(host);
+    await this.page.routeWebSocket(isOwn, (socket) => {
       if (performance.now() < this.#cutUntil) return socket.close({ code: 1001 });
       const server = socket.connectToServer();
       this.#sockets.push(socket);
@@ -230,9 +231,7 @@ export class Tools {
   /** A chat of this check's own, deleted when the check ends. The agent gets `prompt`. */
   async thread(project: Project, title: string, prompt: string, until: ThreadState = "idle") {
     const name = `${title} ${++serial}`;
-    const thread = await this.backend.thread(project, name, `${prompt} [${name}]`, until);
-    this.#made.push(thread);
-    return thread;
+    return this.backend.thread(project, name, `${prompt} [${name}]`, until, this.adopt);
   }
 
   /** A chat that asks for approval and then keeps working on the answer. */
@@ -249,7 +248,8 @@ export class Tools {
       .filter((entry) => entry.type === "answer" && entry.prompt.includes(`[${thread.title}]`))
       .map((entry) => entry.value);
 
-  adopt = (thread: Thread) => void this.#made.push(thread);
+  /** Has `thread` deleted when the check ends. */
+  readonly adopt = (thread: Thread) => void this.#made.push(thread);
 
   async cleanUp() {
     for (const { threadId } of this.#made.splice(0)) {
@@ -268,29 +268,13 @@ async function attempt(
   const { browser, stack } = app;
   stack.feeds.reset();
   stack.served.kind = "fixture";
-  const context = await browser.newContext({
+  const context = await openContext(browser, stack, {
     viewport: { width: 1440, height: 900 },
     colorScheme: check.options.colorScheme ?? "light",
     timezoneId: "Australia/Melbourne",
     locale: "en-US",
   });
   context.setDefaultTimeout(PATIENCE);
-  await context.addCookies([...(await stack.signIn())]);
-  await context.route(`${FIXTURE_FEED_ORIGIN}/**`, async (route) => {
-    const request = route.request();
-    const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" };
-    if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
-    const answer = stack.feeds.answer({
-      method: request.method(),
-      url: new URL(request.url()),
-      body: request.postData() ?? "",
-    });
-    await route.fulfill({
-      status: answer.status,
-      headers: { ...headers, "content-type": answer.type },
-      body: answer.body,
-    });
-  });
   const t = new Tools({ ...app, page: await context.newPage() });
   let crashed = false;
   t.page.on("crash", () => (crashed = true));

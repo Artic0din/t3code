@@ -2,15 +2,16 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
-import { chromium, type Page } from "playwright-core";
+import type { Page } from "playwright-core";
 
 import { connectBackend } from "./backend.ts";
+import { launchBrowser, openContext } from "./browser.ts";
 import { candidate, decisionFeed, pulseFeed, spaceFeed } from "./feeds.ts";
-import { REPO, STATE_DIR, STOP_SIGNALS } from "./isolation.ts";
+import { givenFolder, lockCheckout, REPO, STATE_DIR, supervised } from "./isolation.ts";
 import { pairSecondMachine } from "./second-machine.ts";
 import { seed, type World } from "./seed.ts";
 import * as find from "./selectors.ts";
-import { buildBundle, LEAVE_SIGNALS, startStack, type Stack } from "./stack.ts";
+import { buildBundle, startStack, type Stack } from "./stack.ts";
 
 const USAGE = `node scripts/glasshouse/app.ts [options]
   --dist <folder>         serve this built web app instead of building one
@@ -107,28 +108,28 @@ export async function main(args: ReadonlyArray<string>): Promise<number> {
     console.log(USAGE);
     return 0;
   }
-  const folder = given.screenshots ? NodePath.resolve(given.screenshots) : undefined;
+  const folder = givenFolder(given.screenshots);
+  const givenDist = givenFolder(given.dist);
   if (folder === REPO || folder?.startsWith(REPO + NodePath.sep)) {
     console.error("The repository is public: save the screenshots outside of it.");
     return 2;
   }
 
   const kind = given["no-feeds"] ? "plain" : "fixture";
-  const dist = given.dist ? NodePath.resolve(given.dist) : buildBundle(kind);
-  const stack = await startStack({ fixture: dist, plain: dist });
-  stack.served.kind = kind;
-  const ended = Promise.withResolvers<void>();
-  for (const signal of STOP_SIGNALS) process.on(signal, () => ended.resolve());
-  try {
+  let running: Stack | undefined;
+  await supervised(async (started) => {
+    started.defer(lockCheckout());
+    const dist = givenDist ?? buildBundle(kind);
+    const stack = await startStack({ fixture: dist, plain: dist }, started);
+    running = stack;
+    stack.served.kind = kind;
     const backend = await connectBackend(stack);
+    started.defer(backend.close);
     const world = await seed(backend);
     if (kind === "fixture") serveFeeds(stack, world);
-    const browser = await chromium.launch({
-      ...LEAVE_SIGNALS,
-      headless: given.headless || folder !== undefined,
-    });
-    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-    await context.addCookies([...(await stack.signIn())]);
+    const browser = await launchBrowser({ headless: given.headless || folder !== undefined });
+    started.defer(() => browser.close());
+    const context = await openContext(browser, stack, { viewport: { width: 1440, height: 900 } });
     const page = await context.newPage();
     const second = await pairSecondMachine(page, stack);
     await second.stop();
@@ -136,23 +137,22 @@ export async function main(args: ReadonlyArray<string>): Promise<number> {
     if (folder) {
       await takePictures(page, stack, world, folder);
       console.log(`Saved the pictures in ${folder}`);
-    } else {
-      // Signed in and paired, for a script that wants its own browser.
+      return;
+    }
+    console.log(`The app is at ${stack.origin}`);
+    if (!givenDist) {
+      // Signed in and paired, for a script that wants its own browser. Nothing would keep that
+      // browser from the private feeds of a given bundle.
       const state = NodePath.join(STATE_DIR, "browser.json");
       await context.storageState({ path: state, indexedDB: true });
-      console.log(`The app is at ${stack.origin}
-A signed-in browser state for Playwright: ${state}
-Ctrl-C stops it.`);
-      browser.on("disconnected", () => ended.resolve());
-      await ended.promise;
+      console.log(`A signed-in browser state for Playwright: ${state}`);
     }
-    await browser.close();
-    await backend.close();
-  } finally {
-    await stack.stop();
-  }
-  if (stack.watch.breaches.size > 0) {
-    console.error(`NOT ISOLATED: ${[...stack.watch.breaches].join("; ")}`);
+    console.log("Ctrl-C stops it.");
+    await new Promise((resolve) => browser.on("disconnected", resolve));
+  });
+  const breaches = [...(running?.watch.breaches ?? [])];
+  if (breaches.length > 0) {
+    console.error(`NOT ISOLATED: ${breaches.join("; ")}`);
     return 1;
   }
   return 0;

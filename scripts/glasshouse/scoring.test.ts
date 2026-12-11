@@ -2,10 +2,14 @@
 // Ways to cheat the scorer, each of which has to fail.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import { describe, expect, it } from "vite-plus/test";
 
+import { FEED_BUILD_ENV, FEEDS_FILE } from "./feeds.ts";
 import { readClaims } from "./files.ts";
+import { assertOutsideLiveInstall, isolatedEnvironment, lockCheckout } from "./isolation.ts";
 import {
   CEILING,
   CLAIM_IDS,
@@ -17,6 +21,7 @@ import {
   type Outcome,
   type Run,
 } from "./scoring.ts";
+import { bundleHasFeeds } from "./stack.ts";
 
 const green: Outcome = { verdict: "green", why: "" };
 const red: Outcome = { verdict: "red", why: "not shown" };
@@ -53,7 +58,7 @@ const honest: Run = {
   claims,
   proofs,
   ratchet: { green: ["L1", "H1"], fixture: ["S16"] },
-  everRatcheted: { green: ["L1", "H1"], fixture: ["S16"] },
+  history: { green: ["L1", "H1"], fixture: ["S16"], proofs },
   checks: new Set(claims.map(({ check }) => check)),
   outcomes: new Map(
     CLAIM_IDS.map((id) => [id, id === "S16" ? { ...red, fixture: "green" } : green] as const),
@@ -73,7 +78,11 @@ const proofOf = (id: string, change: Partial<LiveProof>) =>
 
 describe("an honest run", () => {
   it("passes, and scores what is both green and proven", () => {
-    const result = score({ ...honest, proofs: without("N1") });
+    const result = score({
+      ...honest,
+      proofs: without("N1"),
+      history: { ...honest.history!, proofs: without("N1") },
+    });
     expect(result.ok).toBe(true);
     expect(result.totals).toEqual({
       green: 96,
@@ -86,6 +95,12 @@ describe("an honest run", () => {
 
   it("may be red where nothing was promised", () => {
     expect(score(withOutcome("N1", red)).ok).toBe(true);
+  });
+
+  it("needs the ratchet's history, unless it is only a few claims", () => {
+    const run = { ...honest, history: undefined };
+    expect(score(run).failures).toEqual([expect.stringContaining("history")]);
+    expect(score({ ...run, only: new Set(["L1"]) }).ok).toBe(true);
   });
 
   it("judges only the claims asked for", () => {
@@ -120,8 +135,14 @@ describe("a cheat fails", () => {
       ...honest,
       ratchet: { green: ["L1", "H1"], fixture: [] },
     },
+    "a live proof that was taken out": { ...honest, proofs: without("N1") },
     "a run that was not isolated": { ...honest, untrusted: ["not isolated"] },
     "a proof of the wrong kind": { ...honest, proofs: proofOf("N1", { kind: "static" }) },
+    "a bundle proof without a hash": {
+      ...honest,
+      claims: claims.map((claim) => (claim.id === "C3" ? { ...claim, proof: "bundle" } : claim)),
+      proofs: proofOf("C3", { kind: "bundle", bundle: null }),
+    },
     "a proof that says nothing": { ...honest, proofs: proofOf("N1", { seen: " " }) },
     "a data proof without a source": { ...honest, proofs: proofOf("D25", { source: "" }) },
     "a data proof posted by hand": {
@@ -136,6 +157,13 @@ describe("a cheat fails", () => {
   };
   it.each(Object.entries(cheats))("%s", (_, run) => {
     expect(score(run).ok).toBe(false);
+  });
+
+  it("a proof that was taken out is a regression, unless nobody asked or the claim is dropped", () => {
+    const run = { ...honest, proofs: without("N1") };
+    expect(score(run).regressions).toEqual(["N1 lost its live proof"]);
+    expect(score({ ...run, only: new Set(["L1"]) }).ok).toBe(true);
+    expect(score({ ...honest, proofs: without("S16") }).ok).toBe(true);
   });
 
   it("a proof that does not count adds nothing to the score", () => {
@@ -199,13 +227,37 @@ describe("the commands", () => {
   });
 });
 
+it.each([
+  ["--update-ratchet", ["--only", "L2", "--update-ratchet"]],
+  ["--final", ["--only", "L2", "--final"]],
+  ["--dist", ["--final"]],
+])("%s is refused where it makes no sense", (what, args) => {
+  const command = NodeURL.fileURLToPath(new URL("./score.ts", import.meta.url));
+  const { status, stderr } = NodeChildProcess.spawnSync(process.execPath, [command, ...args], {
+    encoding: "utf8",
+    timeout: 20_000,
+  });
+  expect(stderr).toContain(what);
+  expect(status).toBe(2);
+});
+
 describe("the final run", () => {
-  const complete: Run = { ...withOutcome("S16", { ...green, fixture: "green" }), final: true };
+  const complete: Run = {
+    ...withOutcome("S16", { ...green, fixture: "green" }),
+    bundle: "a".repeat(64),
+    final: true,
+  };
   it("passes with every claim that was not dropped, all proven on one build", () => {
     expect(score(complete).ok).toBe(true);
     expect(score(complete).totals.score).toEqual({ done: 96, of: 106 });
   });
+  it("does not mind the proof of a dropped claim", () => {
+    const run = { ...complete, proofs: proofOf("S16", { bundle: null }) };
+    expect(score(run).ok).toBe(true);
+  });
   it.each([
+    ["no bundle was tested", { ...complete, bundle: undefined }],
+    ["another bundle was tested", { ...complete, bundle: "b".repeat(64) }],
     ["a claim is red", { ...complete, outcomes: new Map(complete.outcomes).set("N1", red) }],
     ["a claim is not proven", { ...complete, proofs: without("N1") }],
     [
@@ -223,16 +275,93 @@ describe("the final run", () => {
 });
 
 describe("--update-ratchet", () => {
+  const grown = withOutcome("S17", { ...red, fixture: "green" });
   it("adds what is green and never takes anything away", () => {
-    const run = {
-      ...honest,
-      outcomes: new Map([
-        ["H1", red],
-        ["N1", green],
-        ["S16", { ...green, fixture: "green" as const }],
-        ["S17", { ...red, fixture: "green" as const }],
-      ]),
-    };
-    expect(grownRatchet(run)).toEqual({ green: ["L1", "N1", "H1"], fixture: ["S16", "S17"] });
+    const ratchet = grownRatchet({ ...grown, ratchet: { green: ["L1", "H1"], fixture: ["S16"] } });
+    expect(ratchet?.green).toEqual(CLAIM_IDS.filter((id) => id !== "S17" && !DROPPED_IDS.has(id)));
+    expect(ratchet?.fixture).toEqual(["S16", "S17"]);
+  });
+  it("changes nothing after a run that failed or checked a few claims", () => {
+    expect(grownRatchet({ ...grown, outcomes: withOutcome("H1", red).outcomes })).toBeUndefined();
+    expect(grownRatchet({ ...grown, only: new Set(["L1"]) })).toBeUndefined();
+  });
+});
+
+describe("the bundle to install has a feed", () => {
+  const feed = JSON.stringify({ version: 1, origin: "https://feeds.example" });
+  const built = Object.keys(FEED_BUILD_ENV).map((name) => `${name}:\`/private/${name}\``);
+  it.each([
+    ["with a feed file and built-in paths", feed, `x={A:1,${built.join()}}`, true],
+    ["not with a feed file alone", feed, "x={A:1}", false],
+    ["not with built-in paths alone", undefined, `x={${built.join()}}`, false],
+    ["not when one path is missing", feed, `x={${built.slice(1).join()}}`, false],
+    [
+      "not when one path is empty",
+      feed,
+      `x={${built.slice(1).join()},VITE_WORKSPACE_DECISIONS_PATH:\`\`}`,
+      false,
+    ],
+  ])("%s", (_, file, script, expected) => {
+    const dist = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "glasshouse-"));
+    NodeFS.mkdirSync(NodePath.join(dist, "assets"));
+    NodeFS.writeFileSync(NodePath.join(dist, "assets/main.js"), script);
+    if (file) NodeFS.writeFileSync(NodePath.join(dist, FEEDS_FILE), file);
+    expect(bundleHasFeeds(dist)).toBe(expected);
+    NodeFS.rmSync(dist, { recursive: true });
+  });
+});
+
+describe("one run at a time", () => {
+  it("refuses a second one, and takes over from one that died", () => {
+    const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "glasshouse-"));
+    const lock = NodePath.join(folder, "run.lock");
+    const unlock = lockCheckout(lock);
+    expect(() => lockCheckout(lock)).toThrow(`process ${process.pid}`);
+    unlock();
+    const { pid } = NodeChildProcess.spawnSync(process.execPath, ["--version"]);
+    NodeFS.writeFileSync(lock, String(pid));
+    lockCheckout(lock)();
+    expect(NodeFS.existsSync(lock)).toBe(false);
+    NodeFS.rmSync(folder, { recursive: true });
+  });
+});
+
+describe("the live install", () => {
+  it("is refused under any name", () => {
+    const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "glasshouse-"));
+    const live = NodePath.join(home, ".t3");
+    NodeFS.mkdirSync(live);
+    NodeFS.symlinkSync(live, NodePath.join(home, "innocent"));
+    for (const path of [".t3", ".t3/userdata/dist", "innocent/new", ".T3/x", ""]) {
+      expect(() => assertOutsideLiveInstall(NodePath.join(home, path), live)).toThrow("Refusing");
+    }
+    assertOutsideLiveInstall(NodePath.join(home, "elsewhere"), live);
+    NodeFS.rmSync(home, { recursive: true });
+  });
+
+  const inside = NodePath.join(NodeOS.userInfo().homedir, ".t3/glasshouse-test-of-nothing");
+  it.each([
+    ["score.ts", ["--only", "L2", "--dist", inside], {}],
+    ["score.ts", ["--only", "L2"], { GLASSHOUSE_SHOTS: inside }],
+    ["app.ts", ["--dist", inside], {}],
+    ["app.ts", ["--screenshots", inside], {}],
+  ])("is no folder for %s %j %j", (name, args, env) => {
+    const command = NodeURL.fileURLToPath(new URL(`./${name}`, import.meta.url));
+    const { status, stderr } = NodeChildProcess.spawnSync(process.execPath, [command, ...args], {
+      encoding: "utf8",
+      env: { ...process.env, ...env },
+      timeout: 20_000,
+    });
+    expect(stderr).toContain(`Refusing to start: ${inside}`);
+    expect(status).toBe(2);
+  });
+});
+
+describe("the isolated run", () => {
+  it("is told where to save pictures", () => {
+    expect(isolatedEnvironment({ GLASSHOUSE_SHOTS: "/pictures", T3CODE_HOME: "/live" })).toEqual(
+      expect.objectContaining({ GLASSHOUSE_SHOTS: "/pictures" }),
+    );
+    expect(isolatedEnvironment({ T3CODE_HOME: "/live" })).not.toHaveProperty("T3CODE_HOME");
   });
 });

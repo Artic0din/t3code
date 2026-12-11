@@ -75,19 +75,26 @@ const readEnvFiles = () =>
   );
 
 /**
- * Whether the bundle to install knows where its private feeds are: from a run-time feeds file, or
- * from the variables it was built with.
+ * Whether the bundle under test knows where its private feeds are: it needs both a run-time feeds
+ * file and the paths it was built with. Without `dist` it is the one built here.
  */
 export function bundleHasFeeds(dist: string | undefined): boolean {
-  const built = Object.assign({}, ...readEnvFiles()) as Record<string, string>;
-  if (!dist && Object.keys(FEED_BUILD_ENV).every((name) => built[name]?.trim())) return true;
-  const files = [
-    NodePath.join(STATE_DIR, FEEDS_FILE),
-    ...(dist ? [NodePath.join(dist, FEEDS_FILE)] : []),
-  ];
-  return files.some(
-    (file) => NodeFS.existsSync(file) && isFeedsFile(NodeFS.readFileSync(file, "utf8")),
-  );
+  const file = NodePath.join(dist ?? STATE_DIR, FEEDS_FILE);
+  if (!NodeFS.existsSync(file) || !isFeedsFile(NodeFS.readFileSync(file, "utf8"))) return false;
+  const names = Object.keys(FEED_BUILD_ENV);
+  if (!dist) {
+    const built = Object.assign({}, ...readEnvFiles()) as Record<string, string>;
+    return names.every((name) => built[name]?.trim());
+  }
+  // Vite writes every variable it was given into the scripts, as NAME:`value`.
+  const assets = NodePath.join(dist, "assets");
+  const scripts = NodeFS.readdirSync(assets)
+    .filter((name) => name.endsWith(".js"))
+    .map((name) => NodeFS.readFileSync(NodePath.join(assets, name), "utf8"));
+  return names.every((name) => {
+    const value = new RegExp(`\\b${name}["']?:\\s*["'\`][^"'\`\\s]`);
+    return scripts.some((script) => value.test(script));
+  });
 }
 
 /** The two builds of the same source: one that finds the fixture feeds, and one as it would ship. */
@@ -131,9 +138,6 @@ export function buildBundle(kind: BuildKind): string {
   NodeFS.writeFileSync(stamp, key);
   return dist;
 }
-
-/** For a browser: Playwright would exit on a signal, and leave the app's server behind. */
-export const LEAVE_SIGNALS = { handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false };
 
 /** The folders to serve. A given bundle is tested as it is, with and without its feeds. */
 export interface Bundles {
@@ -206,7 +210,7 @@ const readBody = async (request: NodeHttp.IncomingMessage) => {
 };
 
 /** One origin for the page: the bundle's files, the server's routes, and the fixture feeds. */
-function serveWeb(input: {
+export function serveWeb(input: {
   served: { kind: BuildKind };
   bundles: Bundles;
   port: number;
@@ -235,6 +239,7 @@ function serveWeb(input: {
       return;
     }
     if (url.pathname.startsWith("/glasshouse-feeds/")) {
+      if (served.kind === "plain") return response.writeHead(404).end();
       void readBody(request).then((body) => {
         const answer = feeds.answer({ method: request.method ?? "GET", url, body });
         response.writeHead(answer.status, { "content-type": answer.type }).end(answer.body);
@@ -242,13 +247,14 @@ function serveWeb(input: {
       return;
     }
     const dist = bundles[served.kind];
-    if (url.pathname === `/${FEEDS_FILE}`) {
+    const asked = NodePath.join(dist, NodePath.normalize(decodeURIComponent(url.pathname)));
+    // However it is spelled: the bundle's own file would name the private feeds.
+    if (NodePath.basename(asked).toLowerCase() === FEEDS_FILE) {
       if (served.kind === "plain") return response.writeHead(404).end();
       response.writeHead(200, { "content-type": "application/json" });
       response.end(JSON.stringify({ version: 1, origin: FIXTURE_FEED_ORIGIN }));
       return;
     }
-    const asked = NodePath.join(dist, NodePath.normalize(decodeURIComponent(url.pathname)));
     const found =
       asked.startsWith(dist) && NodeFS.existsSync(asked) && NodeFS.statSync(asked).isFile();
     const file = found ? asked : NodePath.join(dist, "index.html");
@@ -287,7 +293,7 @@ function serveWeb(input: {
   });
 }
 
-const freePort = () =>
+export const freePort = () =>
   new Promise<number>((resolve, reject) => {
     const probe = NodeNet.createServer();
     probe.once("error", reject);
@@ -301,6 +307,10 @@ export interface Stack {
   readonly origin: string;
   readonly serverOrigin: string;
   readonly home: string;
+  /** This run's own servers, the only ones the page may reach. */
+  readonly hosts: Set<string>;
+  /** What to stop when the run ends. */
+  readonly started: AsyncDisposableStack;
   /** Which bundle the page gets: one that finds the fixture feeds, or one that knows none. */
   readonly served: { kind: BuildKind };
   readonly bundles: Bundles;
@@ -310,10 +320,81 @@ export interface Stack {
   readonly signIn: () => Promise<ReadonlyArray<{ name: string; value: string; url: string }>>;
   /** Throws when the app is not answering, so a dead app is never mistaken for a failed claim. */
   readonly assertAlive: () => Promise<void>;
-  readonly stop: () => Promise<void>;
 }
 
-export async function startStack(bundles: Bundles): Promise<Stack> {
+/** Starts a T3 server on the prepared `home`. `stop` ends it and every process it started. */
+export function spawnServer(input: {
+  readonly name: string;
+  readonly home: string;
+  readonly port: number;
+  /** The web app that may talk to it. */
+  readonly origin: string;
+  readonly stdio: NodeChildProcess.StdioOptions;
+  readonly env?: NodeJS.ProcessEnv;
+  readonly watch: IsolationWatch;
+}) {
+  const { home, name, origin, port, watch } = input;
+  const server = NodeChildProcess.spawn(
+    process.execPath,
+    [
+      "apps/server/src/bin.ts",
+      "serve",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      String(port),
+      "--base-dir",
+      home,
+      "--dev-url",
+      origin,
+    ],
+    {
+      cwd: REPO,
+      detached: true,
+      stdio: input.stdio,
+      env: {
+        ...process.env,
+        ...MACHINE,
+        PATH: `${NodePath.join(home, "bin")}${NodePath.delimiter}${process.env.PATH}`,
+        T3CODE_HOME: home,
+        T3CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD: "0",
+        ...input.env,
+      },
+    },
+  );
+  let exited: string | undefined;
+  let stopping = false;
+  const ended = new Promise<void>((resolve) => {
+    server.once("error", resolve);
+    server.once("exit", (code, signal) => {
+      exited = `${name} ended (${signal ?? code}).`;
+      if (!stopping) watch.exited(name, signal);
+      resolve();
+    });
+  });
+  const signal = (kind: NodeJS.Signals) => {
+    try {
+      if (server.pid !== undefined) process.kill(-server.pid, kind);
+    } catch {
+      // The group already ended.
+    }
+  };
+  return {
+    server,
+    exited: () => exited,
+    /** Also when the server has ended by itself, since its children may live on. */
+    async stop() {
+      stopping = true;
+      signal("SIGTERM");
+      const force = setTimeout(() => signal("SIGKILL"), 5_000);
+      await ended;
+      clearTimeout(force);
+      signal("SIGKILL");
+    },
+  };
+}
+
+export async function startStack(bundles: Bundles, started: AsyncDisposableStack): Promise<Stack> {
   const home = NodePath.join(STATE_DIR, "t3-home");
   assertOutsideLiveInstall(home);
   const scenarios = await import("../scenarios/start-app.ts");
@@ -340,70 +421,33 @@ export async function startStack(bundles: Bundles): Promise<Stack> {
   const devLogin = NodeCrypto.randomBytes(32).toString("hex");
   const watch = new IsolationWatch();
   const log = NodeFS.openSync(NodePath.join(STATE_DIR, "server.log"), "w");
-  const server = NodeChildProcess.spawn(
-    process.execPath,
-    [
-      "apps/server/src/bin.ts",
-      "serve",
-      "--host",
-      "127.0.0.1",
-      "--port",
-      String(serverPort),
-      "--base-dir",
-      home,
-      "--dev-url",
-      origin,
-    ],
-    {
-      cwd: REPO,
-      detached: true,
-      stdio: ["ignore", log, log],
-      env: {
-        ...process.env,
-        ...MACHINE,
-        PATH: `${NodePath.join(home, "bin")}${NodePath.delimiter}${process.env.PATH}`,
-        T3CODE_HOME: home,
-        T3CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD: "0",
-        T3CODE_DEV_ALLOWED_ORIGINS: origin,
-        T3CODE_DEV_AUTH_TOKEN: devLogin,
-      },
+  started.defer(() => NodeFS.closeSync(log));
+  const { exited, stop } = spawnServer({
+    name: "The app's server",
+    home,
+    port: serverPort,
+    origin,
+    stdio: ["ignore", log, log],
+    env: {
+      T3CODE_DEV_ALLOWED_ORIGINS: origin,
+      T3CODE_DEV_AUTH_TOKEN: devLogin,
     },
-  );
-  let exited: string | undefined;
-  let stopping = false;
-  server.on("exit", (code, signal) => {
-    exited = `The app's server ended (${signal ?? code}).`;
-    if (!stopping) watch.exited("The app's server", signal);
+    watch,
   });
+  started.defer(stop);
   const feeds = new FixtureFeeds();
   const served: { kind: BuildKind } = { kind: "fixture" };
   const web = await serveWeb({ served, bundles, port: webPort, serverPort, feeds });
-  watch.start();
-
-  const stop = async () => {
-    stopping = true;
-    watch.stop();
+  started.defer(() => {
     web.closeAllConnections();
     web.close();
-    if (exited === undefined && server.pid !== undefined) {
-      const ended = new Promise((resolve) => server.once("exit", resolve));
-      const signal = (name: NodeJS.Signals) => {
-        try {
-          process.kill(-server.pid!, name);
-        } catch {
-          // The group already ended.
-        }
-      };
-      signal("SIGTERM");
-      const force = setTimeout(() => signal("SIGKILL"), 5_000);
-      await ended;
-      clearTimeout(force);
-      signal("SIGKILL");
-    }
-    NodeFS.closeSync(log);
-  };
+  });
+  watch.start();
+  started.defer(() => watch.stop());
+
   const assertAlive = async () => {
-    if (exited) throw new InfrastructureError(exited);
+    const end = exited();
+    if (end) throw new InfrastructureError(end);
     const response = await fetch(`${origin}/.well-known/t3/environment`, {
       signal: AbortSignal.timeout(5_000),
     }).catch((cause: unknown) => {
@@ -411,22 +455,17 @@ export async function startStack(bundles: Bundles): Promise<Stack> {
     });
     if (!response.ok) throw new InfrastructureError(`The app's server answers ${response.status}.`);
   };
-  try {
-    const deadline = AbortSignal.timeout(90_000);
-    for (;;) {
-      if (exited) throw new InfrastructureError(exited);
-      const up = await assertAlive().then(
-        () => true,
-        () => false,
-      );
-      if (up) break;
-      if (deadline.aborted)
-        throw new InfrastructureError("The app's server did not start in 90 s.");
-      await new Promise((resolve) => setTimeout(resolve, 250));
-    }
-  } catch (error) {
-    await stop();
-    throw error;
+  const deadline = AbortSignal.timeout(90_000);
+  for (;;) {
+    const end = exited();
+    if (end) throw new InfrastructureError(end);
+    const up = await assertAlive().then(
+      () => true,
+      () => false,
+    );
+    if (up) break;
+    if (deadline.aborted) throw new InfrastructureError("The app's server did not start in 90 s.");
+    await new Promise((resolve) => setTimeout(resolve, 250));
   }
 
   const signIn = async () => {
@@ -447,12 +486,13 @@ export async function startStack(bundles: Bundles): Promise<Stack> {
     origin,
     serverOrigin: `http://127.0.0.1:${serverPort}`,
     home,
+    hosts: new Set([serverPort, webPort].map((port) => `127.0.0.1:${port}`)),
+    started,
     served,
     bundles,
     feeds,
     watch,
     signIn,
     assertAlive,
-    stop,
   };
 }
