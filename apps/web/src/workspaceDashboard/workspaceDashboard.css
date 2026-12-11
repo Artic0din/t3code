@@ -2,13 +2,13 @@
 [data-workspace-home-rail],
 [data-workspace-area="home"],
 [data-workspace-area="space"] {
-  --home-rail: light-dark(#f1f0ee, #1b1b1d);
+  --home-rail: light-dark(#f4f2f0, #1b1a1d);
   --home-rail-button: light-dark(#fff, #202022);
   --home-rail-active: light-dark(#e3e1dd, #2c2c2e);
-  --background: light-dark(#faf9f7, #151517);
-  --card: light-dark(#fdfdfc, #202022);
-  --dashboard-band: light-dark(#f0efec, #252527);
-  --dashboard-inset: light-dark(#faf9f7, #151517);
+  --background: light-dark(#fdfbf9, #141316);
+  --card: light-dark(#fff, #1f1f21);
+  --dashboard-band: light-dark(#f1f0ec, #252527);
+  --dashboard-inset: light-dark(#fdfbf9, #141316);
   --contrast-foreground: light-dark(#1b1a18, #f4f3f6);
   --contrast-muted-foreground: light-dark(#66645e, #a6a5aa);
   --contrast-accent: light-dark(#e3e1de, #2e2e31);
@@ -183,6 +183,9 @@
   font-size: 12px;
 }
 [data-workspace-home-requests] {
+  display: flex;
+  flex-direction: column;
+  gap: 19px;
   min-width: 0;
 }
 [data-home-empty-requests] {
@@ -653,6 +656,143 @@
 }
 [data-home-window-controls] [data-home-rail-brand] {
   padding-inline-start: var(--workspace-controls-left);
+}
+
+[data-space-detail] {
+  width: min(100%, 740px);
+  margin: 0 auto;
+  display: grid;
+  gap: 24px;
+  color: var(--contrast-foreground);
+}
+[data-space-heading] h1 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 36px;
+  line-height: 1.2;
+  font-weight: 400;
+  letter-spacing: -0.05em;
+}
+[data-space-heading] h1 > :first-child {
+  width: 22px;
+  height: 22px;
+}
+[data-space-heading] p {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  color: var(--contrast-muted-foreground);
+  font-size: 12px;
+}
+[data-space-heading] small {
+  padding: 1px 5px;
+  border: 1px solid var(--contrast-border);
+  border-radius: 5px;
+}
+[data-space-tabs] {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+[data-space-tabs] button {
+  padding: 6px 12px;
+  border-radius: 7px;
+  color: var(--contrast-muted-foreground);
+}
+[data-space-tabs] button[aria-pressed="true"] {
+  color: var(--contrast-foreground);
+  background: var(--contrast-accent);
+}
+[data-space-lead] {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: center;
+  border: 1px solid var(--contrast-border);
+  padding: 16px 20px;
+  background: var(--dashboard-inset);
+  border-radius: 11px;
+}
+[data-space-lead] small {
+  color: var(--contrast-muted-foreground);
+}
+[data-space-lead] a {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+}
+[data-space-lead] svg {
+  width: 14px;
+}
+[data-home-recent] {
+  display: block;
+  padding: 6px 14px 6px 24px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+@media (min-width: 768px) {
+  [data-workspace-lead-chat] {
+    --background: light-dark(#fbfaf8, #141416);
+    --chat-canvas: var(--background);
+  }
+  [data-workspace-lead-chat] [data-user-message-bubble] {
+    border-radius: 17px;
+    background: #087ffc;
+    color: white;
+    border-color: transparent;
+  }
+  [data-workspace-lead-chat] [data-message-role="assistant"] [data-thread-find-text="true"] {
+    width: fit-content;
+    max-width: min(100%, 68ch);
+    position: relative;
+    background: light-dark(#e9e8ea, #29292d);
+    padding: 10px 14px;
+    border-radius: 17px;
+  }
+  [data-workspace-lead-chat]
+    [data-message-role="assistant"]
+    [data-thread-find-text="true"]::before {
+    content: "";
+    position: absolute;
+    bottom: 0;
+    left: -6px;
+    width: 12px;
+    height: 12px;
+    background: radial-gradient(
+      circle at 0 0,
+      var(--chat-canvas) 8px,
+      light-dark(#e9e8ea, #29292d) 8.6px
+    );
+  }
+}
+
+@media (min-width: 768px) {
+  [data-workspace-area="space"] {
+    margin: 8px 8px 8px 0;
+    height: calc(100dvh - 16px);
+    border: 1px solid var(--contrast-border);
+    border-radius: 12px;
+    background: var(--background);
+  }
+  [data-workspace-lead-chat] [data-user-message-bubble] {
+    position: relative;
+    --muted-foreground: #f0f6ff;
+  }
+  [data-workspace-lead-chat] [data-user-message-bubble]::after {
+    content: "";
+    pointer-events: none;
+    position: absolute;
+    right: -6px;
+    bottom: 0;
+    width: 12px;
+    height: 12px;
+    background: radial-gradient(circle at 100% 0, var(--chat-canvas) 8px, #087ffc 8.6px);
+  }
 }
 [data-space-composer-clearance] {
   flex-shrink: 0;

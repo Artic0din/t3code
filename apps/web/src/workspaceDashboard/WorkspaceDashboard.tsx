@@ -10,6 +10,10 @@ import {
   imagesToAttachBesidePastedText,
   shouldHandleComposerAttachmentPaste,
 } from "../components/chat/composerAttachmentFiles";
+import { ProjectDecision, useWorkspaceDecisions } from "./WorkspaceDecisions";
+import { decisionAnchor } from "./decisionQueue";
+import { SpaceCatchUp, SpaceFiles, SpaceMeetings, useSpaceResources } from "./spaceResources";
+import { SpaceAutomations } from "./SpaceAutomations";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import type { ScopedProjectRef } from "@t3tools/contracts";
@@ -17,7 +21,6 @@ import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { T, part, plural, useGT } from "gt-react";
 import {
   ActivityIcon,
-  ArrowLeftIcon,
   ArrowUpIcon,
   ArrowUpRightIcon,
   BookOpenIcon,
@@ -45,7 +48,6 @@ import { sortScopedProjectsForSidebar, useSnoozeWakeClock } from "../components/
 import { WorkspacePageContainer } from "../components/WorkspacePageContainer";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { PullRequestGlyph } from "../components/pullRequest/pullRequestIcons";
-import { Button } from "../components/ui/button";
 import { SidebarInset, SidebarTrigger } from "../components/ui/sidebar";
 import { isElectron } from "../env";
 import { useNowMinute } from "../hooks/useNowMinute";
@@ -198,6 +200,17 @@ export function WorkspaceHomeRail() {
     void navigate({ to: "/", hash: fridayComposerId });
   }
 
+  const decisions = useWorkspaceDecisions(workspace.spaces).filter(
+    (row) => row.card.status === "open",
+  );
+  const recent =
+    pathname === "/" || pathname.startsWith("/spaces") || pathname === "/pulse"
+      ? []
+      : workspace.spaces
+          .flatMap((space) => [...space.leadChildren, ...space.otherChats])
+          .toSorted((a, b) => b.thread.updatedAt.localeCompare(a.thread.updatedAt))
+          .slice(0, 8);
+
   const groups =
     environments.length > 1
       ? environments.map((environment) => ({
@@ -262,9 +275,9 @@ export function WorkspaceHomeRail() {
           <LayoutGridIcon />
           <T>Spaces</T>
         </Link>
-        <Link to="/settings/devices">
+        <Link to="/pulse">
           <ActivityIcon />
-          <T>Devices</T>
+          <T>Pulse</T>
         </Link>
         <button type="button" disabled={!destination || opening} onClick={() => void start("$")}>
           <BookOpenIcon />
@@ -280,7 +293,7 @@ export function WorkspaceHomeRail() {
         <details open>
           <summary>
             <ChevronDownIcon />
-            <T>Needs me</T> <b>{workspace.waiting.length}</b>
+            <T>Needs me</T> <b>{workspace.waiting.length + decisions.length}</b>
           </summary>
           {workspace.waiting.map((request) => {
             const subtitle = (
@@ -331,6 +344,21 @@ export function WorkspaceHomeRail() {
               </Link>
             );
           })}
+          {decisions.map(({ card, space }) => (
+            <Link
+              key={card.key}
+              data-home-rail-request=""
+              to="/spaces/$environmentId/$projectId"
+              params={space.ref}
+              hash={decisionAnchor(card)}
+            >
+              <i data-home-attention-dot="" aria-hidden="true" />
+              <span>
+                <strong>{card.title}</strong>
+                <small>{space.project.title}</small>
+              </span>
+            </Link>
+          ))}
         </details>
         <details open>
           <summary>
@@ -348,6 +376,24 @@ export function WorkspaceHomeRail() {
               </div>
             ))}
         </details>
+        {recent.length > 0 && (
+          <details open>
+            <summary>
+              <ChevronDownIcon />
+              <T>Recents</T>
+            </summary>
+            {recent.map((row) => (
+              <Link
+                key={threadKey(row.ref)}
+                data-home-recent=""
+                to="/$environmentId/$threadId"
+                params={buildThreadRouteParams(row.ref)}
+              >
+                {row.thread.title}
+              </Link>
+            ))}
+          </details>
+        )}
       </div>
       <footer data-home-rail-footer="">
         <Link to="/settings">
@@ -577,7 +623,9 @@ export function WorkspaceHome() {
         : name
           ? gt`Good evening,`
           : gt`Good evening`;
-  const ready = waiting.length;
+  const decisions = useWorkspaceDecisions(spaces);
+  const openDecisions = decisions.filter((row) => row.card.status === "open");
+  const ready = waiting.length + openDecisions.length;
   const homeTitle = gt({ context: "the home screen" })`Home`;
 
   if (spaces.length === 0) return bootstrapped ? <NoProjectsHero /> : null;
@@ -622,6 +670,23 @@ export function WorkspaceHome() {
                       </button>
                     </li>
                   ))}
+                  {openDecisions.map(({ card, space }) => (
+                    <li key={card.key}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = document.getElementById(decisionAnchor(card));
+                          target?.focus({ preventScroll: true });
+                          target?.scrollIntoView({ block: "nearest" });
+                        }}
+                      >
+                        <span data-home-project-mark="">
+                          <SpaceMark project={space.project} />
+                        </span>
+                        {card.title}
+                      </button>
+                    </li>
+                  ))}
                 </ul>
               ) : null}
               <section data-home-active-spaces="">
@@ -642,9 +707,18 @@ export function WorkspaceHome() {
               </section>
             </div>
             <section data-workspace-home-requests="" aria-label={gt`Needs me`}>
-              {ready > 0 ? (
-                <RequestQueue requests={waiting} />
-              ) : (
+              {waiting.length > 0 && <RequestQueue requests={waiting} />}
+              {decisions.map(({ card, space, thread, actions }) => (
+                <ProjectDecision
+                  key={card.key}
+                  card={card}
+                  space={space}
+                  actions={actions}
+                  threadLabel={thread.title}
+                  mark={<SpaceMark project={space.project} />}
+                />
+              ))}
+              {ready === 0 && decisions.length === 0 && (
                 <p data-home-empty-requests="">
                   <T>No pending requests</T>
                 </p>
@@ -695,6 +769,11 @@ export function WorkspaceSpaces() {
 
 export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProjectRef }) {
   const gt = useGT();
+  const navigate = useNavigate();
+  const [selected, setSelected] = useState({ key: "", hash: "", tab: "overview" });
+  const resources = useSpaceResources(projectRef, {
+    feedPath: import.meta.env.VITE_WORKSPACE_SPACE_FEED_PATH,
+  });
   const { workspace, bootstrapped } = useWorkspace();
   const focusedRequest = useLocation({ select: (location) => location.hash });
   const { environments } = useEnvironments();
@@ -704,103 +783,181 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
   const key = projectKey(projectRef);
   const space = workspace.spaces.find((candidate) => projectKey(candidate.ref) === key);
 
+  const decisions = useWorkspaceDecisions(space ? [space] : []);
+
   if (!space && !bootstrapped) return null;
 
   const title = space?.project.title ?? gt`Space unavailable`;
   const lead = space?.lead;
+  const tab = selected.key === key && selected.hash === focusedRequest ? selected.tab : "overview";
+  const tabs: ReadonlyArray<readonly [string, string]> = [
+    ["overview", gt`Overview`],
+    ["chats", gt`Chats`],
+    ["prs", gt`PRs`],
+    ["files", gt`Files`],
+    ["meetings", gt`Meetings`],
+    ["automations", gt`Automations`],
+  ];
   return (
     <DashboardPage
       title={title}
-
       composer={space ? <FridayComposer key={key} projectRef={projectRef} /> : undefined}
     >
-      <div>
-        <Button variant="ghost-muted" size="sm" render={<Link to="/" />}>
-          <ArrowLeftIcon aria-hidden />
-          {gt({ context: "the home screen" })`Home`}
-        </Button>
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
-          <h1 className="min-w-0 text-3xl font-semibold tracking-tight wrap-anywhere">{title}</h1>
-          {lead ? (
-            <Button
-              size="sm-pill"
-              variant="outline"
-              render={
-                <Link to="/$environmentId/$threadId" params={buildThreadRouteParams(lead.ref)} />
-              }
-            >
-              <T>Open lead chat</T>
-              <ArrowUpRightIcon aria-hidden />
-            </Button>
-          ) : null}
-        </div>
-        {space && !lead ? (
-          <p className="mt-2 text-sm text-muted-foreground">
+      <div data-space-detail="">
+        <header data-space-heading="">
+          <h1>
+            {space && <SpaceMark project={space.project} />}
+            {title}
+          </h1>
+          {space && (
+            <p>
+              {environmentLabels.get(space.project.environmentId)}
+              {space.openPullRequests.length > 0 && (
+                <small>
+                  {space.openPullRequests.length} <T>PRs</T>
+                </small>
+              )}
+            </p>
+          )}
+        </header>
+        {space && (
+          <nav data-space-tabs="" aria-label={gt`Space sections`}>
+            {tabs.map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={tab === id}
+                onClick={() => setSelected({ key, hash: focusedRequest, tab: id })}
+              >
+                {label}
+              </button>
+            ))}
+          </nav>
+        )}
+        {tab === "overview" &&
+          lead &&
+          (resources.status === "ready" && resources.data.catchUp ? (
+            <SpaceCatchUp
+              resources={resources}
+              onOpenLead={() => {
+                void navigate({
+                  to: "/$environmentId/$threadId",
+                  params: buildThreadRouteParams(lead.ref),
+                });
+              }}
+            />
+          ) : (
+            <section data-space-lead="">
+              <div>
+                <small>
+                  <T>Lead</T>
+                </small>
+                <p>{lead.thread.title}</p>
+              </div>
+              <Link to="/$environmentId/$threadId" params={buildThreadRouteParams(lead.ref)}>
+                <T>Open lead chat</T>
+                <ArrowUpRightIcon />
+              </Link>
+            </section>
+          ))}
+        {tab === "overview" && space && !lead && (
+          <p>
             <T>Pin a thread to set a lead.</T>
           </p>
+        )}
+        {tab === "files" && <SpaceFiles resources={resources} />}
+        {tab === "meetings" && <SpaceMeetings resources={resources} />}
+        {tab === "automations" && <SpaceAutomations project={projectRef} />}
+        {tab === "chats" && lead && (
+          <ThreadRows rows={[lead]} environmentLabels={environmentLabels} />
+        )}
+        {tab === "chats" &&
+          space &&
+          !lead &&
+          !space.leadChildren.length &&
+          !space.otherChats.length && (
+            <p>
+              <T>No active chats</T>
+            </p>
+          )}
+        {tab === "prs" && space && !space.openPullRequests.length && (
+          <p>
+            <T>No open pull requests</T>
+          </p>
+        )}
+        {tab === "overview" && space && (space.waiting.length > 0 || decisions.length > 0) ? (
+          <section>
+            <SectionHeading>
+              <T>Waiting on you</T>
+            </SectionHeading>
+            <RequestQueue requests={space.waiting} focusedRequest={focusedRequest} />
+            {decisions.map(({ card, thread, actions }) => (
+              <ProjectDecision
+                key={card.key}
+                card={card}
+                space={space}
+                actions={actions}
+                threadLabel={thread.title}
+                focused={focusedRequest === decisionAnchor(card)}
+                mark={<SpaceMark project={space.project} />}
+              />
+            ))}
+          </section>
+        ) : null}
+        {(tab === "overview" || tab === "chats") && space && space.leadChildren.length > 0 ? (
+          <section>
+            <SectionHeading>
+              <T>Lead’s threads</T>
+            </SectionHeading>
+            <ThreadRows rows={space.leadChildren} environmentLabels={environmentLabels} />
+          </section>
+        ) : null}
+        {(tab === "overview" || tab === "chats") && space && space.otherChats.length > 0 ? (
+          <section>
+            <SectionHeading>
+              <T>Other chats</T>
+            </SectionHeading>
+            <ThreadRows rows={space.otherChats} environmentLabels={environmentLabels} />
+          </section>
+        ) : null}
+        {(tab === "overview" || tab === "prs") && space && space.openPullRequests.length > 0 ? (
+          <section>
+            <SectionHeading>
+              <T>Pull requests</T>
+            </SectionHeading>
+            <ul className="divide-y divide-border border-y border-border">
+              {space.openPullRequests.map(({ project, link }) => (
+                <li key={link.url}>
+                  <Link
+                    to="/pull-requests"
+                    search={{
+                      state: "open",
+                      involvement: "all",
+                      repository: link.repository,
+                      number: link.number,
+                      selectedHost: link.host,
+                      selectedProjectId: project.id,
+                      selectedEnvironmentId: project.environmentId,
+                    }}
+                    className={rowClass}
+                  >
+                    <PullRequestGlyph.pullRequest
+                      aria-hidden
+                      className="size-4 shrink-0 text-muted-foreground"
+                    />
+                    <span className="min-w-0 flex-1 wrap-anywhere">
+                      {link.snapshot?.title ?? link.repository}
+                    </span>
+                    <span className="shrink-0 text-xs text-muted-foreground">
+                      {gt`#${{ number: link.number }}`}
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </section>
         ) : null}
       </div>
-      {space && space.waiting.length > 0 ? (
-        <section>
-          <SectionHeading>
-            <T>Waiting on you</T>
-          </SectionHeading>
-          <RequestQueue requests={space.waiting} focusedRequest={focusedRequest} />
-        </section>
-      ) : null}
-      {space && space.leadChildren.length > 0 ? (
-        <section>
-          <SectionHeading>
-            <T>Lead’s threads</T>
-          </SectionHeading>
-          <ThreadRows rows={space.leadChildren} environmentLabels={environmentLabels} />
-        </section>
-      ) : null}
-      {space && space.otherChats.length > 0 ? (
-        <section>
-          <SectionHeading>
-            <T>Other chats</T>
-          </SectionHeading>
-          <ThreadRows rows={space.otherChats} environmentLabels={environmentLabels} />
-        </section>
-      ) : null}
-      {space && space.openPullRequests.length > 0 ? (
-        <section>
-          <SectionHeading>
-            <T>Pull requests</T>
-          </SectionHeading>
-          <ul className="divide-y divide-border border-y border-border">
-            {space.openPullRequests.map(({ project, link }) => (
-              <li key={link.url}>
-                <Link
-                  to="/pull-requests"
-                  search={{
-                    state: "open",
-                    involvement: "all",
-                    repository: link.repository,
-                    number: link.number,
-                    selectedHost: link.host,
-                    selectedProjectId: project.id,
-                    selectedEnvironmentId: project.environmentId,
-                  }}
-                  className={rowClass}
-                >
-                  <PullRequestGlyph.pullRequest
-                    aria-hidden
-                    className="size-4 shrink-0 text-muted-foreground"
-                  />
-                  <span className="min-w-0 flex-1 wrap-anywhere">
-                    {link.snapshot?.title ?? link.repository}
-                  </span>
-                  <span className="shrink-0 text-xs text-muted-foreground">
-                    {gt`#${{ number: link.number }}`}
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
     </DashboardPage>
   );
 }
