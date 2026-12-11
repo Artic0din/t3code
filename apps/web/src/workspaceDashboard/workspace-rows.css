@@ -13,8 +13,8 @@
   min-width: 0;
   min-height: 34px;
   align-items: center;
-  gap: 12px;
-  padding-inline-end: 16px;
+  gap: 14px;
+  padding-inline-end: 18px;
   border-radius: 7px;
 }
 [data-home-space-row] > span:not([aria-hidden]) {
@@ -63,18 +63,18 @@
   display: flex;
   align-items: baseline;
   gap: 8px;
-  margin-bottom: 10px;
-  font-size: 15px;
+  margin-bottom: 5px;
+  font-size: 16px;
   font-weight: 600;
 }
 [data-space-section] > small {
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 400;
   order: 1;
 }
 [data-space-rows] > li + li {
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--dashboard-hairline);
 }
 [data-space-rows] a {
   display: flex;
@@ -103,13 +103,16 @@
   min-width: 0;
   align-items: center;
   gap: 8px;
-  font-size: 14px;
-  font-weight: 500;
+  font-size: 13.5px;
+  font-weight: 450;
   overflow-wrap: anywhere;
 }
 [data-space-rows] small {
   color: var(--muted-foreground);
   font-size: 12px;
+}
+[data-space-rows] small[data-mono] {
+  font-size: 11px;
 }
 [data-space-rows] span > small {
   overflow: hidden;
@@ -121,6 +124,12 @@
   flex-shrink: 0;
   align-items: center;
   gap: 5px;
+}
+[data-space-rows] a:has(> [data-space-row-dot]) {
+  padding-inline-end: 29px;
+}
+[data-space-rows] a > svg + span strong {
+  font-weight: 550;
 }
 [data-space-row-dot] {
   width: 7px;

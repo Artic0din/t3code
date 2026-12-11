@@ -516,7 +516,7 @@ describe("the shared decision card", () => {
     const storage = decisionStorageFixture();
     const draft = decisionFixture({ kind: "draft", draftText: "Hi Sam,\nThe cover is ready." });
     await using screen = await render(<Queue candidates={[draft]} storage={storage} />);
-    await expect.element(article(screen).getByText("Fixture project › Draft")).toBeVisible();
+    await expect.element(article(screen).getByText("Fixture project Draft")).toBeVisible();
     const box = article(screen).getByText(/The cover is ready\./);
     await expect.element(box).toHaveStyle({ whiteSpace: "pre-wrap" });
     expect(getComputedStyle(box.element()).backgroundColor).not.toBe("rgba(0, 0, 0, 0)");

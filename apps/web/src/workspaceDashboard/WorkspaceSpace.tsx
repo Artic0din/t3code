@@ -20,7 +20,15 @@ import { projectKey } from "@t3tools/client-runtime/state/entities";
 
 import { Link, useLocation } from "@tanstack/react-router";
 
-import { ArrowRightIcon, ChevronRightIcon, PinIcon, PinOffIcon, SettingsIcon } from "lucide-react";
+import {
+  ArrowRightIcon,
+  ChevronRightIcon,
+  CircleCheckIcon,
+  CircleXIcon,
+  PinIcon,
+  PinOffIcon,
+  SettingsIcon,
+} from "lucide-react";
 
 import { useState } from "react";
 import { EnvironmentMachineIcon } from "../components/EnvironmentMachineIcon";
@@ -31,9 +39,11 @@ import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { useEnvironments } from "../state/environments";
 import { buildThreadRouteParams } from "../threadRoutes";
 
+import { groupOf } from "./groupSpaces";
 import { RequestQueue } from "./RequestQueue";
 import { useSpaceHistory } from "./useSpaceHistory";
 import { useWorkspace } from "./useWorkspace";
+import { useSpaceGroups } from "./workspaceSync";
 import { SpaceMark, SectionHeading } from "./WorkspaceRows";
 
 import { FridayComposer } from "./WorkspaceComposer";
@@ -47,6 +57,7 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
   const tab = selected.key === key && selected.hash === focusedRequest ? selected.tab : "overview";
   const { workspace, bootstrapped } = useWorkspace();
   const space = workspace.spaces.find((candidate) => spaceHolds(candidate, projectRef));
+  const groups = useSpaceGroups();
   const history = useSpaceHistory(space, tab === "files" || tab === "chats" || tab === "prs");
   const lead = space?.lead;
   const copies = space?.copies.map((copy) => {
@@ -92,6 +103,7 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
 
   if (!space && !bootstrapped) return null;
 
+  const group = space && groupOf(space, groups);
   const title = space?.project.title ?? "Space unavailable";
   const chats = space ? [...(lead ? [lead] : []), ...space.leadChildren, ...space.otherChats] : [];
   const pullRequests = space?.openPullRequests ?? [];
@@ -136,6 +148,7 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
           </div>
           {space && (
             <p data-space-chips="">
+              {group && <small>{group.name}</small>}
               {space.pinned && <small>Pinned</small>}
               {machines.map((machine) => (
                 <small key={machine.environmentId}>
@@ -163,7 +176,12 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
                 aria-pressed={tab === id}
                 onClick={() => setSelected({ key, hash: focusedRequest, tab: id })}
               >
-                {label} {counts[id] !== undefined ? <small>{counts[id]}</small> : null}
+                {label}{" "}
+                {counts[id] !== undefined ? (
+                  <small className={id === "overview" || id === "files" ? "sr-only" : undefined}>
+                    {counts[id]}
+                  </small>
+                ) : null}
               </button>
             ))}
           </nav>
@@ -321,13 +339,15 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
                             : undefined
                       }
                     >
-                      {link.snapshot?.checksState === "passing"
-                        ? "Checks passed"
-                        : link.snapshot?.checksState === "failing"
-                          ? "Checks failed"
-                          : link.snapshot?.checksState === "pending"
-                            ? "Checks pending"
-                            : "No check status"}
+                      {link.snapshot?.checksState === "passing" ? (
+                        <CircleCheckIcon role="img" aria-label="Checks passed" />
+                      ) : link.snapshot?.checksState === "failing" ? (
+                        <CircleXIcon role="img" aria-label="Checks failed" />
+                      ) : link.snapshot?.checksState === "pending" ? (
+                        "Checks pending"
+                      ) : (
+                        "No check status"
+                      )}
                     </small>
                   </Link>
                 </li>

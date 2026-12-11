@@ -12,10 +12,10 @@ import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
 import {
   ActivityIcon,
+  ArrowRightIcon,
   ArrowUpRightIcon,
   LaptopIcon,
-  RefreshCwIcon,
-  SmartphoneIcon,
+  RotateCwIcon,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -75,6 +75,8 @@ const tabs = [
   ["shipping", "Shipping"],
 ] as const;
 type PulseTab = (typeof tabs)[number][0];
+/** The tabs whose count shows, and isn't only announced. */
+const countedTabs: ReadonlySet<PulseTab> = new Set(["devices", "wallets", "analytics"]);
 
 const deviceCount = Atom.family((key: string) =>
   Atom.make((get) => {
@@ -120,14 +122,19 @@ function Panel({
   title,
   children,
   freshness,
+  note,
 }: {
   title: ReactNode;
   children: ReactNode;
   freshness?: ReactNode;
+  note?: ReactNode;
 }) {
   return (
     <section className={styles["pulse-panel"]}>
-      <h2>{title}</h2>
+      <div className={styles["pulse-heading"]}>
+        <h2>{title}</h2>
+        {note}
+      </div>
       {freshness}
       <div className={styles["pulse-surface"]}>{children}</div>
     </section>
@@ -159,7 +166,7 @@ function SessionLink({
       params={buildThreadRouteParams(ref)}
     >
       {shell?.title || "Open thread"}
-      <ArrowUpRightIcon />
+      <ArrowRightIcon />
     </Link>
   );
 }
@@ -205,28 +212,39 @@ function EnvironmentDevices({
       <div className={styles["pulse-host-heading"]}>
         <strong>{host.kind === "local" ? label : host.label}</strong>
         {host.kind !== "local" && <small>{label}</small>}
+        {devices.length > 0 && (
+          <small className={styles["pulse-mono"]}>
+            {[
+              [devices.filter(({ device }) => device.booted).length, "booted"],
+              [devices.filter(({ holders }) => holders.length > 0).length, "in use"],
+              [
+                devices.filter(({ device, holders }) => device.booted && holders.length === 0)
+                  .length,
+                "idle",
+              ],
+            ]
+              .map((part) => part.join(" "))
+              .join(" · ")}
+          </small>
+        )}
       </div>
       {devices.map(({ device, holders }) => (
         <div className={styles["pulse-row"]} key={JSON.stringify([device.platform, device.id])}>
-          <SmartphoneIcon aria-hidden />
+          <span aria-hidden className={styles["pulse-picture"]} />
           <div className={styles["pulse-row-title"]}>
             {device.name}
-            <small>
-              {device.platform} · {device.version}
-            </small>
+            <small className={styles["pulse-mono"]}>{device.version} · Sim</small>
           </div>
           <div className={styles["pulse-claims"]}>
-            {holders.length ? (
-              holders.map((session) => (
-                <SessionLink
-                  key={session.threadId}
-                  environmentId={environmentId}
-                  session={session}
-                />
-              ))
-            ) : (
-              <small>{device.booted ? "Free" : "Shut down"}</small>
-            )}
+            <small
+              className={styles["pulse-state"]}
+              data-state={holders.length > 0 ? "active" : undefined}
+            >
+              {holders.length > 0 ? "Testing" : device.booted ? "Free" : "Shut down"}
+            </small>
+            {holders.map((session) => (
+              <SessionLink key={session.threadId} environmentId={environmentId} session={session} />
+            ))}
           </div>
         </div>
       ))}
@@ -557,6 +575,7 @@ export function PulsePage() {
   const sites = section("sites");
   const services = section("services");
   const gateway = section("gateway");
+  const queued = ledger?.filter((slot) => slot.state !== "recent").length;
   const modelCount = usage.selectedEnvironments.some((env) => hasUsageSource(env.summary))
     ? usage.merged.models.length
     : undefined;
@@ -575,10 +594,7 @@ export function PulsePage() {
   };
   const counts: Record<Exclude<PulseTab, "all">, number | undefined> = {
     machines: environments.length,
-    devices:
-      ledger?.filter((slot) => slot.state !== "recent").length ??
-      simulators ??
-      (phone ? 1 : undefined),
+    devices: queued ?? simulators ?? (phone ? 1 : undefined),
     usage: gateway?.length ?? modelCount,
     wallets: subscriptions?.length,
     analytics: sites?.length,
@@ -661,7 +677,7 @@ export function PulsePage() {
               )}
             </div>
             <Button variant="outline" size="sm" aria-label="Refresh Pulse" onClick={refresh}>
-              <RefreshCwIcon aria-hidden />
+              <RotateCwIcon aria-hidden />
               Refresh
             </Button>
           </div>
@@ -683,9 +699,11 @@ export function PulsePage() {
                   aria-description={`${label}${alert > 0 ? `, ${alert} ${alert === 1 ? "alert" : "alerts"}` : ""}`}
                   onClick={() => setTab(key)}
                 >
-                  {alert > 0 ? <i aria-hidden /> : null}
+                  {alert > 0 && key !== "all" ? <i aria-hidden /> : null}
                   {title}
-                  <small aria-hidden>{count === undefined ? "–" : label}</small>
+                  {count !== undefined && countedTabs.has(key) ? (
+                    <small aria-hidden>{label}</small>
+                  ) : null}
                 </button>
               );
             })}
@@ -704,7 +722,10 @@ export function PulsePage() {
           )}
           {shows("devices") && (
             <section className={styles["pulse-panel"]}>
-              <h2>Devices &amp; test hub</h2>
+              <div className={styles["pulse-heading"]}>
+                <h2>Devices &amp; test hub</h2>
+                {ledger ? <span>{queued} queued/active in ledger</span> : null}
+              </div>
               <div className={styles["pulse-surface"]}>
                 {phone ? (
                   <PhoneReport phone={phone} />
@@ -712,7 +733,7 @@ export function PulsePage() {
                   <FeedStatus status={feedStatus} title="Phone status" />
                 )}
               </div>
-              <div className={styles["pulse-surface"]}>
+              <div className={[styles["pulse-surface"], styles["pulse-inset"]].join(" ")}>
                 <h3>Simulators &amp; emulators</h3>
                 {connected.map((env) => (
                   <EnvironmentDevices
@@ -727,7 +748,7 @@ export function PulsePage() {
                   </p>
                 )}
               </div>
-              <div className={styles["pulse-surface"]}>
+              <div className={[styles["pulse-surface"], styles["pulse-inset"]].join(" ")}>
                 {ledger ? (
                   <LedgerReport slots={ledger} />
                 ) : (
@@ -750,7 +771,17 @@ export function PulsePage() {
             />
           )}
           {shows("wallets") && (
-            <Panel title="Wallets & subscriptions">
+            <Panel
+              title="Wallets & subscriptions"
+              note={
+                alerts.wallets > 0 ? (
+                  <span className={styles["pulse-warning"]}>
+                    {alerts.wallets}{" "}
+                    {alerts.wallets === 1 ? "balance needs attention" : "balances need attention"}
+                  </span>
+                ) : null
+              }
+            >
               <WalletReport
                 wallets={wallets}
                 subscriptions={subscriptions}

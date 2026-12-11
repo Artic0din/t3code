@@ -6,7 +6,8 @@ import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import {
   ActivityIcon,
   BookOpenIcon,
-  ChartNoAxesColumnIcon,
+  ChartColumnIcon,
+  CheckIcon,
   ChevronDownIcon,
   HouseIcon,
   KeyboardIcon,
@@ -337,12 +338,20 @@ function NeedsMe({
           params={space.ref}
           hash={decisionAnchor(card)}
         >
-          {card.status === "open" ? <i data-home-attention-dot="" aria-hidden="true" /> : null}
+          {card.status === "open" ? (
+            <i data-home-attention-dot="" aria-hidden="true" />
+          ) : (
+            <CheckIcon aria-hidden />
+          )}
           <span>
             <strong>{card.title}</strong>
             <small>
               {space.project.title}
-              {card.status === "sent" ? <> · Handed off</> : null}
+              {card.status === "sent"
+                ? " · Handed off"
+                : card.candidate.summary
+                  ? ` · ${card.candidate.summary}`
+                  : null}
             </small>
           </span>
         </Link>
@@ -361,7 +370,11 @@ function RequestLink({
   const { rowProps } = useThreadMenu(request.ref);
   const label = (
     <>
-      {request.handedOff ? null : <i data-home-attention-dot="" aria-hidden="true" />}
+      {request.handedOff ? (
+        <CheckIcon aria-hidden />
+      ) : (
+        <i data-home-attention-dot="" aria-hidden="true" />
+      )}
       <span>
         <strong>{request.thread.title}</strong>
         <small>
@@ -423,7 +436,7 @@ function RailFooter() {
           </SidebarMenuButton>
         </SidebarMenuItem>
         <FooterShortcut label="Usage" onClick={() => open("/usage")}>
-          <ChartNoAxesColumnIcon />
+          <ChartColumnIcon />
         </FooterShortcut>
         <FooterShortcut label="Keyboard shortcuts" onClick={() => open("/settings/keybindings")}>
           <KeyboardIcon />

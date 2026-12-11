@@ -65,7 +65,7 @@ export function QuestionFields({
         else if (answers !== null) onSend(answers);
       }}
     >
-      <fieldset className="min-w-0 space-y-3" aria-labelledby={promptId} disabled={disabled}>
+      <fieldset className="min-w-0 space-y-3.75" aria-labelledby={promptId} disabled={disabled}>
         <div className={requestBriefClass}>
           {question.header && question.header !== question.question ? (
             <p data-workspace-request-label="">{question.header}</p>

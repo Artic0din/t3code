@@ -309,7 +309,7 @@ export function RequestCard({
             }
           />
         ) : (
-          <div className={requestActionsClass}>
+          <div className={requestActionsClass} data-workspace-request-actions="">
             {!approval && !question && detailState === "error" ? (
               <RequestAction variant="outline" onClick={retryDetail}>
                 Retry

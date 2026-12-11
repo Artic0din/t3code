@@ -27,6 +27,7 @@ import {
   type SpaceFile,
   type SpaceResourceState,
 } from "./model";
+import { SectionHeading } from "../WorkspaceRows";
 import { SpaceCsvTable, SpaceFilePreview } from "./SpaceFilePreview";
 
 const filters = {
@@ -51,7 +52,7 @@ const icons = {
 } as const;
 
 const tileGrid =
-  "grid grid-cols-[repeat(auto-fit,minmax(min(100%,10.5rem),1fr))] gap-x-3 gap-y-5 sm:grid-cols-2 lg:grid-cols-3";
+  "grid grid-cols-[repeat(auto-fit,minmax(min(100%,10.5rem),1fr))] gap-x-3.5 gap-y-5 sm:grid-cols-2 lg:grid-cols-3";
 const galleryPageSize = 24;
 const changesPageSize = 12;
 const card = "rounded-xl border border-border bg-card";
@@ -88,40 +89,52 @@ function FileTile({
     !pinned && (file.preview || file.asset) && (kind === "image" || kind === "html");
   const extension = /\.([a-z0-9]{1,9})$/i.exec(file.name)?.[1]?.toUpperCase();
   const text = file.preview?.type === "text" ? file.preview.text : null;
+  const heading = text === null ? null : /^#+ +(.+)\n*/.exec(text);
   const size =
     file.sizeBytes === undefined ? null : formatAttachmentSize(file.sizeBytes, undefined, locale);
   const age = file.updatedAt ? formatRelativeTimeLabel(file.updatedAt) : null;
   const metadata = [size, age].filter(Boolean).join(" · ");
   return (
     <li
-      className={`relative min-w-0 rounded-xl focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring ${pinned ? `${card} p-4` : ""}`}
+      className={`relative min-w-0 rounded-xl focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring ${pinned ? `${card} p-4.5` : ""}`}
     >
       {pinned ? (
-        <Icon aria-hidden className="mb-5 size-5 text-muted-foreground" />
+        <Icon aria-hidden className="mb-7.25 size-5 text-muted-foreground" />
       ) : (
         <div
           ref={hasThumbnail ? observePreview : undefined}
           aria-hidden="true"
-          className={`${card} relative mb-2 aspect-[4/3] overflow-hidden text-muted-foreground`}
+          className={`${card} relative mb-2.5 aspect-[4/3] overflow-hidden text-muted-foreground`}
         >
           {kind === "table" && text !== null ? (
             <SpaceCsvTable file={file} text={text.slice(0, 4_096)} compact />
           ) : kind === "text" && text !== null ? (
-            <pre className="max-h-full overflow-hidden px-3 py-2 font-sans text-xs leading-relaxed whitespace-pre-wrap wrap-anywhere">
-              {text.slice(0, 320)}
-            </pre>
+            <div
+              data-file-text=""
+              className="h-full overflow-hidden p-3.5 whitespace-pre-wrap wrap-anywhere"
+            >
+              {heading ? (
+                <strong className="mb-0.5 block pe-12 text-foreground">{heading[1]}</strong>
+              ) : null}
+              {text.slice(heading?.[0].length ?? 0, 320)}
+            </div>
           ) : (
-            <div className="grid size-full place-items-center bg-muted/40">
+            <div className="grid size-full place-items-center bg-(--dashboard-band)">
               <Icon className="size-8 opacity-70" />
             </div>
           )}
           {hasThumbnail && inView ? (
-            <div inert className="pointer-events-none absolute inset-0 overflow-hidden">
+            <div
+              inert
+              className={`pointer-events-none absolute overflow-hidden inset-0 ${kind === "image" ? "bg-(--dashboard-band) p-2" : ""}`}
+            >
               <SpaceFilePreview file={file} thumbnail />
             </div>
           ) : null}
           {extension ? (
-            <span className="absolute end-2 top-2 rounded border border-border bg-card px-1 font-mono text-3xs">
+            <span
+              className={`absolute top-2 rounded-md border border-border bg-card px-1.5 py-0.5 font-mono text-3xs leading-none text-foreground ${category === "pictures" ? "start-2" : "end-2"}`}
+            >
               {extension}
             </span>
           ) : null}
@@ -131,16 +144,19 @@ function FileTile({
         type="button"
         aria-expanded={selected}
         aria-controls={selected ? previewId : undefined}
-        className="block max-w-full truncate text-start text-sm font-medium outline-none after:absolute after:inset-0 after:rounded-xl hover:underline"
+        data-file-name={pinned ? "pinned" : ""}
+        className="block max-w-full truncate text-start text-sm outline-none after:absolute after:inset-0 after:rounded-xl hover:underline"
         onClick={onSelect}
       >
         {file.name}
       </button>
       {pinned && file.description ? (
-        <p className="mt-1 text-xs text-muted-foreground wrap-anywhere">{file.description}</p>
+        <p className="text-xs text-muted-foreground wrap-anywhere">{file.description}</p>
       ) : null}
       {!pinned && metadata ? (
-        <p className="mt-0.5 text-xs text-muted-foreground">{metadata}</p>
+        <p data-mono="" className="mt-0.5 text-muted-foreground">
+          {metadata}
+        </p>
       ) : null}
     </li>
   );
@@ -222,35 +238,30 @@ function FilesGallery({
   ) : null;
 
   return (
-    <div className="space-y-7">
+    <div className="mt-1.5 space-y-7.25">
       {pinned.length > 0 ? (
         <section>
-          <h2 className="mb-2 text-sm font-semibold">Pinned docs</h2>
+          <SectionHeading>Pinned docs</SectionHeading>
           <ul className={tileGrid}>{pinned.map(tile)}</ul>
           {selected?.pinned ? preview : null}
         </section>
       ) : null}
       {gallery.length > 0 || recent.length > 0 ? (
         <section>
-          <h2 className="mb-2 flex items-baseline gap-2 text-sm font-semibold">
+          <SectionHeading count={counted ? gallery.length + recent.length : 0}>
             Media &amp; files{" "}
-            {counted ? (
-              <span className="text-xs font-normal tabular-nums text-muted-foreground">
-                {gallery.length + recent.length}
-              </span>
-            ) : null}
-          </h2>
+          </SectionHeading>
           <div
             role="group"
             aria-label="Filter files by type"
-            className="mb-3 flex w-fit flex-wrap items-center gap-0.5 rounded-lg border border-border bg-muted/50 p-0.5"
+            className="mb-3 flex w-fit flex-wrap items-center gap-0.5 rounded-lg bg-(--dashboard-track) p-0.5"
           >
             {available.map(({ value, count }) => (
               <button
                 key={value}
                 type="button"
                 aria-pressed={active === value}
-                className="flex min-h-8 items-center gap-1.5 rounded-md px-2.5 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-xs"
+                className="flex min-h-6.5 items-center gap-1 rounded-md px-2.5 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-xs"
                 onClick={() => {
                   setFilter(value);
                   setGalleryLimit(galleryPageSize);
@@ -286,7 +297,7 @@ function FilesGallery({
       ) : null}
       {visibleChanges.length > 0 ? (
         <section>
-          <h2 className="mb-2 text-sm font-semibold">Recent changes</h2>
+          <SectionHeading>Recent changes</SectionHeading>
           <ul className="divide-y divide-border">
             {visibleChanges.slice(0, changesLimit).map(
               ({ id, name, change, thread }) =>

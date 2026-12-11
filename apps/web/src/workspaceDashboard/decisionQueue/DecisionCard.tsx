@@ -1,5 +1,12 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Workspace dashboard copy is English-only. */
-import { BellIcon, CheckIcon, CircleSlashIcon, MessageSquareIcon, ReplyIcon } from "lucide-react";
+import {
+  BellIcon,
+  CheckIcon,
+  ChevronRightIcon,
+  CircleSlashIcon,
+  MessageSquareIcon,
+  ReplyIcon,
+} from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
@@ -307,7 +314,7 @@ function OpenControls({
           {projectLabel && (
             <>
               <strong>{projectLabel}</strong>
-              <span aria-hidden> › </span>
+              <ChevronRightIcon aria-hidden />{" "}
             </>
           )}
           {kindLabels[candidate.kind]}
