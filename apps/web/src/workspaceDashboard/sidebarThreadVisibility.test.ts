@@ -31,6 +31,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import { RpcClientError } from "effect/rpc";
 import { Atom, AtomRegistry } from "effect/reactivity";
 
 import { hidePendingSidebarRemovals } from "./sidebarThreadVisibility";
@@ -79,12 +80,17 @@ const SNAPSHOT: OrchestrationV2ShellSnapshot = {
   ],
 };
 
+const lostReply = () =>
+  new RpcClientError.RpcClientError({
+    reason: new RpcClientError.RpcClientDefect({ message: "Socket closed", cause: "closed" }),
+  });
+
 const makeHarness = Effect.fn("TestSidebarVisibility.makeHarness")(function* () {
   const requests = yield* Queue.unbounded<{
     command: OrchestrationV2Command;
     reply: Deferred.Deferred<{ sequence: number }, Error>;
   }>();
-  const session = yield* SubscriptionRef.make(
+  const newSession = () =>
     Option.some({
       client: {
         [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
@@ -94,8 +100,10 @@ const makeHarness = Effect.fn("TestSidebarVisibility.makeHarness")(function* () 
             return yield* Deferred.await(reply);
           }),
       },
-    } as unknown as RpcSession),
-  );
+    } as unknown as RpcSession);
+  const session = yield* SubscriptionRef.make(newSession());
+  const state = yield* SubscriptionRef.make({ phase: "connected" });
+  let seed = 0;
   const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
     target: new BearerConnectionTarget({
       environmentId: ENVIRONMENT_ID,
@@ -103,7 +111,8 @@ const makeHarness = Effect.fn("TestSidebarVisibility.makeHarness")(function* () 
       connectionId: "test",
     }),
     session,
-  } as EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+    state,
+  } as unknown as EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
   const runtime = Atom.runtime(
     Layer.mergeAll(
       Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, {
@@ -112,7 +121,7 @@ const makeHarness = Effect.fn("TestSidebarVisibility.makeHarness")(function* () 
       } as EnvironmentRegistry.EnvironmentRegistry["Service"]),
       Layer.succeed(
         SecureRandom.SecureRandom,
-        SecureRandom.make((size) => new Uint8Array(size)),
+        SecureRandom.make((size) => new Uint8Array(size).fill(++seed)),
       ),
     ),
   );
@@ -129,7 +138,16 @@ const makeHarness = Effect.fn("TestSidebarVisibility.makeHarness")(function* () 
   yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
   const visibleAtom = commands.snapshotAtom(ENVIRONMENT_ID);
   registry.mount(visibleAtom);
-  return { registry, commands, snapshotAtom, visibleAtom, requests };
+  return {
+    registry,
+    commands,
+    snapshotAtom,
+    visibleAtom,
+    requests,
+    reconnect: SubscriptionRef.set(session, newSession()),
+    stopTrying: SubscriptionRef.set(state, { phase: "available" }),
+    tryAgain: SubscriptionRef.set(state, { phase: "connected" }),
+  };
 });
 
 describe("thread visibility in the sidebar", () => {
@@ -382,6 +400,11 @@ describe("thread visibility in the sidebar", () => {
           archivedThreads: sourceKind === "archive snapshot" ? [archived] : [],
         };
         h.registry.set(source, oldSnapshot);
+        if (sourceKind === "scoped archive row") {
+          h.commands.readArchivedShellsFrom((environmentId, threadId) =>
+            environmentId === ENVIRONMENT_ID && threadId === THREAD_ID ? archived : undefined,
+          );
+        }
         expect(listedThreadIds(h)).toEqual([otherId]);
 
         const restoring = yield* Effect.forkChild(
@@ -389,9 +412,6 @@ describe("thread visibility in the sidebar", () => {
             ...target,
             input: {
               ...target.input,
-              ...(sourceKind === "scoped archive row"
-                ? { restoreFrom: { environmentId: ENVIRONMENT_ID, source: archived } }
-                : {}),
             },
           }),
         );
@@ -458,13 +478,11 @@ describe("thread visibility in the sidebar", () => {
       const h = yield* makeHarness();
       const archived = { ...SNAPSHOT.threads[0]!, archivedAt: NOW };
       h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), { ...SNAPSHOT, threads: [] });
+      h.commands.readArchivedShellsFrom(() => archived);
       const restoring = yield* Effect.forkChild(
         h.commands.unarchive.run(h.registry, {
           ...target,
-          input: {
-            ...target.input,
-            restoreFrom: { environmentId: ENVIRONMENT_ID, source: archived },
-          },
+          input: target.input,
         }),
       );
       const restore = yield* Queue.take(h.requests);
@@ -486,41 +504,137 @@ describe("thread visibility in the sidebar", () => {
     }),
   );
 
-  it.effect.each(["different environment", "different thread"] as const)(
-    "waits for the real row when the fallback identifies a %s",
-    (mismatch) =>
-      Effect.gen(function* () {
-        const h = yield* makeHarness();
-        const source = h.snapshotAtom(ENVIRONMENT_ID);
-        const empty = { ...SNAPSHOT, threads: [] };
-        h.registry.set(source, empty);
-        const restoring = yield* Effect.forkChild(
-          h.commands.unarchive.run(h.registry, {
-            ...target,
-            input: {
-              ...target.input,
-              restoreFrom: {
-                environmentId:
-                  mismatch === "different environment"
-                    ? EnvironmentId.make("elsewhere")
-                    : ENVIRONMENT_ID,
-                source: {
-                  ...SNAPSHOT.threads[0]!,
-                  id: mismatch === "different thread" ? ThreadId.make("elsewhere") : THREAD_ID,
-                  archivedAt: NOW,
-                },
-              },
-            },
-          }),
-        );
-        const restore = yield* Queue.take(h.requests);
-        expect(listedThreadIds(h)).toEqual([]);
-        yield* Deferred.succeed(restore.reply, { sequence: 2 });
-        yield* Fiber.join(restoring);
-        expect(listedThreadIds(h)).toEqual([]);
+  it.effect("waits for the real row when nothing knows the archived thread", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const source = h.snapshotAtom(ENVIRONMENT_ID);
+      h.registry.set(source, { ...SNAPSHOT, threads: [] });
+      const restoring = yield* Effect.forkChild(h.commands.unarchive.run(h.registry, target));
+      const restore = yield* Queue.take(h.requests);
+      expect(listedThreadIds(h)).toEqual([]);
+      yield* Deferred.succeed(restore.reply, { sequence: 2 });
+      yield* Fiber.join(restoring);
+      expect(listedThreadIds(h)).toEqual([]);
 
-        h.registry.set(source, { ...SNAPSHOT, snapshotSequence: 2 });
-        expect(listedThreadIds(h)).toEqual([THREAD_ID]);
-      }),
+      h.registry.set(source, { ...SNAPSHOT, snapshotSequence: 2 });
+      expect(listedThreadIds(h)).toEqual([THREAD_ID]);
+    }),
+  );
+
+  it.effect("puts an archived row back the moment Undo is pressed", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const source = h.snapshotAtom(ENVIRONMENT_ID);
+      const archiving = yield* Effect.forkChild(h.commands.archive.run(h.registry, target));
+      const archive = yield* Queue.take(h.requests);
+      yield* Deferred.succeed(archive.reply, { sequence: 2 });
+      yield* Fiber.join(archiving);
+      h.registry.set(source, { ...SNAPSHOT, snapshotSequence: 2, threads: [] });
+      expect(listedThreadIds(h)).toEqual([]);
+
+      const restoring = yield* Effect.forkChild(
+        Effect.exit(h.commands.unarchive.run(h.registry, target)),
+      );
+      const restore = yield* Queue.take(h.requests);
+      expect(listedThreadIds(h)).toEqual([THREAD_ID]);
+      yield* Deferred.fail(restore.reply, new Error("Refused"));
+      yield* Fiber.join(restoring);
+      expect(listedThreadIds(h)).toEqual([]);
+    }),
+  );
+
+  it.effect.each(actions)("%s finds out what happened when the reply is lost", (action) =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const result = yield* Effect.forkChild(h.commands[action].run(h.registry, target));
+      const first = yield* Queue.take(h.requests);
+      yield* Deferred.fail(first.reply, lostReply());
+      yield* Effect.yieldNow;
+      expect(listedThreadIds(h)).toEqual([]);
+
+      // The server ran it, so the list it sends on reconnecting no longer has the thread.
+      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), {
+        ...SNAPSHOT,
+        snapshotSequence: 2,
+        threads: [],
+      });
+      yield* h.reconnect;
+      const second = yield* Queue.take(h.requests);
+      expect(second.command).toEqual(first.command);
+      yield* Deferred.succeed(second.reply, { sequence: 2 });
+      expect(yield* Fiber.join(result)).toEqual({ sequence: 2 });
+      expect(listedThreadIds(h)).toEqual([]);
+      expect(removalKeys(h).size).toBe(0);
+    }),
+  );
+
+  it.effect.each(actions)("%s can be tried again under the same ID once it gives up", (action) =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const ids: string[] = [];
+      const attempt = Effect.fnUntraced(function* (outcome: Error | { sequence: number }) {
+        const result = yield* Effect.forkChild(
+          Effect.exit(h.commands[action].run(h.registry, target)),
+        );
+        const request = yield* Queue.take(h.requests);
+        ids.push(request.command.commandId);
+        expect(listedThreadIds(h)).toEqual([]);
+        yield* outcome instanceof Error
+          ? Deferred.fail(request.reply, outcome)
+          : Deferred.succeed(request.reply, outcome);
+        return (yield* Fiber.join(result))._tag;
+      });
+
+      yield* h.stopTrying;
+      expect(yield* attempt(lostReply())).toBe("Failure");
+      expect(listedThreadIds(h)).toEqual([THREAD_ID]);
+
+      yield* h.tryAgain;
+      expect(yield* attempt(new Error("The thread is busy"))).toBe("Failure");
+      expect(listedThreadIds(h)).toEqual([THREAD_ID]);
+
+      expect(yield* attempt({ sequence: 2 })).toBe("Success");
+      expect(listedThreadIds(h)).toEqual([]);
+      // The refusal settled the first ID; sending it again would only be refused again.
+      expect(ids[1]).toBe(ids[0]);
+      expect(ids[2]).not.toBe(ids[0]);
+    }),
+  );
+
+  it.effect.each(actions)("%s is sent once however often it is pressed", (action) =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const presses = yield* Effect.forkChild(
+        Effect.all(
+          [h.commands[action].run(h.registry, target), h.commands[action].run(h.registry, target)],
+          { concurrency: "unbounded" },
+        ),
+      );
+      const request = yield* Queue.take(h.requests);
+      yield* Deferred.succeed(request.reply, { sequence: 2 });
+      expect(yield* Fiber.join(presses)).toEqual([{ sequence: 2 }, { sequence: 2 }]);
+      expect(yield* Queue.size(h.requests)).toBe(0);
+    }),
+  );
+
+  it.effect("archives again under a new ID after the thread came back", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const source = h.snapshotAtom(ENVIRONMENT_ID);
+      yield* h.stopTrying;
+      const lost = yield* Effect.forkChild(Effect.exit(h.commands.archive.run(h.registry, target)));
+      const first = yield* Queue.take(h.requests);
+      yield* Deferred.fail(first.reply, lostReply());
+      yield* Fiber.join(lost);
+      // It landed after all, and then someone unarchived it.
+      h.registry.set(source, { ...SNAPSHOT, snapshotSequence: 2, threads: [] });
+      h.registry.set(source, { ...SNAPSHOT, snapshotSequence: 3 });
+
+      const again = yield* Effect.forkChild(h.commands.archive.run(h.registry, target));
+      const second = yield* Queue.take(h.requests);
+      expect(second.command.commandId).not.toBe(first.command.commandId);
+      yield* Deferred.succeed(second.reply, { sequence: 4 });
+      yield* Fiber.join(again);
+    }),
   );
 });

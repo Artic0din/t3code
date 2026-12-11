@@ -224,9 +224,7 @@ export function ArchivedThreadsPanel() {
     setPendingKeys(new Set(pending));
     const result = await settlePromise(async () => {
       const result = await (action === "unarchive"
-        ? unarchiveThread(target, {
-            restoreFrom: { environmentId: thread.environmentId, source: thread.source },
-          })
+        ? unarchiveThread(target)
         : confirmAndDeleteThread(target, thread.title));
       if (result._tag === "Success") refreshArchivedThreads();
       return result;
