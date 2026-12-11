@@ -125,6 +125,19 @@
   color: var(--muted-foreground);
   font-size: 14px;
 }
+[data-decision-feed-trouble] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding-bottom: 14px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+[data-decision-feed-trouble] button {
+  color: var(--foreground);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 [data-home-show-hidden] {
   justify-self: start;
   margin-top: 14px;
