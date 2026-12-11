@@ -12,7 +12,7 @@ export function SpaceMeetings({ resources }: { readonly resources: SpaceResource
         Loading meetings…
       </p>
     );
-  if (resources.status === "unavailable")
+  if (resources.status === "unavailable" || resources.data.notConnected?.includes("meetings"))
     return (
       <p role="status" className="text-sm text-muted-foreground">
         Meetings are unavailable.

@@ -262,7 +262,7 @@ export function SpaceFiles({ resources }: { readonly resources: SpaceResourceSta
         Loading files…
       </p>
     );
-  if (resources.status === "unavailable")
+  if (resources.status === "unavailable" || resources.data.notConnected?.includes("files"))
     return (
       <p role="status" className="text-sm text-muted-foreground">
         Files are unavailable.
