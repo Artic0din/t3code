@@ -6,7 +6,6 @@ import {
   useDismissals,
   useHiddenDecisions,
   useUnsentDecisionReplies,
-  useWorkspaceDecisions,
   WorkspaceDecisionTrouble,
 } from "./WorkspaceDecisions";
 
@@ -26,8 +25,9 @@ import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { requestCardId } from "./dismissals";
 import { RequestQueue, requestAnchor } from "./RequestQueue";
 
-import { inRequestOrder, useHandledRequests, type HandledRequest } from "./requestOutcomes";
+import { inRequestOrder, type HandledRequest } from "./requestOutcomes";
 import { useUndelivered } from "./RequestReceipt";
+import { useNeedsMe } from "./useNeedsMe";
 import { useWorkspace } from "./useWorkspace";
 import { SpaceMark, CompactSpaceLink, SectionHeading } from "./WorkspaceRows";
 
@@ -57,15 +57,9 @@ export function WorkspaceHome() {
           ? "Good evening,"
           : "Good evening";
   const activeSpaces = spaces.filter((space) => !space.quiet);
-  const decisions = useWorkspaceDecisions(spaces);
+  const { decisions, requests, count: ready } = useNeedsMe(workspace);
   const unsentReplies = useUnsentDecisionReplies(decisions);
-  const openDecisions = decisions.filter((row) => row.card.status === "open");
-  const requests = useHandledRequests(
-    waiting,
-    openDecisions.map((row) => row.card.key),
-  );
   const index = inRequestOrder([...requests.waiting, ...requests.handled]);
-  const ready = requests.waiting.length + openDecisions.length;
   const readyCount = smallNumbers[ready] ?? ready;
   const readyText =
     ready === 1

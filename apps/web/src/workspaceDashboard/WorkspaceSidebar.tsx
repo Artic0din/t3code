@@ -50,18 +50,18 @@ import { CompactTime } from "./CompactTime";
 import { decisionAnchor } from "./decisionQueue";
 import { everyChatListKnownAtom } from "./everyChatListKnown";
 import { groupSpaces } from "./groupSpaces";
-import type { Space, Workspace } from "./model";
+import type { Space } from "./model";
 import { requestAnchor } from "./RequestQueue";
 import { SidebarRecents } from "./SidebarRecents";
 import { GroupSync, SidebarSpaces, type Naming } from "./SidebarSpaces";
 import { ThreadMenuProvider, useThreadMenu } from "./ThreadMenu";
+import { useNeedsMe } from "./useNeedsMe";
 import { draftRowKey, useOpenThread } from "./useOpenThread";
 import { useRecents } from "./useRecents";
 import { useThreadSelection } from "./useThreadSelection";
 import { useThreadShortcuts, type SidebarRow } from "./useThreadShortcuts";
 import { useWorkspace } from "./useWorkspace";
 import { fridayComposerId, useWorkspaceDraft } from "./useWorkspaceDraft";
-import { useWorkspaceDecisions } from "./WorkspaceDecisions";
 import { useFriday, useSpaceGroups, useWorkspaceSync } from "./workspaceSync";
 
 /** The dashboard's own sidebar, in place of T3's thread list. */
@@ -188,8 +188,10 @@ function RailHeader() {
 
 function RailSections({ routeReveal }: { readonly routeReveal: SidebarRouteReveal }) {
   const { workspace } = useWorkspace();
+  const needsMe = useNeedsMe(workspace);
+  const { waiting } = needsMe.requests;
   const open = useOpenThread(useQuietThreadShells());
-  const recents = useRecents(workspace, open.rowKey);
+  const recents = useRecents(workspace.spaces, waiting, open.rowKey);
   const { draftIds } = useSidebarDrafts(null, open.draftId, useDraftTerminalLabels());
   const groups = groupSpaces(workspace.spaces, useSpaceGroups());
   const [naming, setNaming] = useState<Naming | null>(null);
@@ -203,7 +205,7 @@ function RailSections({ routeReveal }: { readonly routeReveal: SidebarRouteRevea
   ];
   const rows = new Map<string, SidebarRow>();
   for (const { ref } of [
-    ...workspace.waiting,
+    ...waiting,
     ...groups.flatMap(({ spaces }) => spaces.flatMap((space) => space.lead ?? [])),
   ])
     rows.set(threadKey(ref), { key: threadKey(ref), ref });
@@ -225,7 +227,7 @@ function RailSections({ routeReveal }: { readonly routeReveal: SidebarRouteRevea
   return (
     <SidebarContent data-home-rail-sections="">
       <ThreadMenuProvider selection={selection}>
-        <NeedsMe workspace={workspace} />
+        <NeedsMe spaces={workspace.spaces} needsMe={needsMe} />
         <RailSection
           title="Spaces"
           action={
@@ -302,22 +304,25 @@ function RailSection({
   );
 }
 
-function NeedsMe({ workspace }: { readonly workspace: Workspace }) {
+function NeedsMe({
+  spaces,
+  needsMe: { openDecisions, requests, count },
+}: {
+  readonly spaces: readonly Space[];
+  readonly needsMe: ReturnType<typeof useNeedsMe>;
+}) {
   const everyListKnown = useAtomValue(everyChatListKnownAtom);
-  const decisions = useWorkspaceDecisions(workspace.spaces);
-  const count =
-    workspace.waiting.length + decisions.filter((row) => row.card.status === "open").length;
   return (
     <RailSection title="Needs me" count={count}>
       {count === 0 && everyListKnown ? <p data-home-rail-caught-up="">All caught up</p> : null}
-      {workspace.waiting.map((request) => (
+      {requests.waiting.map((request) => (
         <RequestLink
           key={requestAnchor(request)}
           request={request}
-          space={workspace.spaces.find((space) => space.waiting.includes(request))}
+          space={spaces.find((space) => space.waiting.includes(request))}
         />
       ))}
-      {decisions.map(({ card, space }) => (
+      {openDecisions.map(({ card, space }) => (
         <Link
           key={card.key}
           data-home-rail-request=""
@@ -325,13 +330,10 @@ function NeedsMe({ workspace }: { readonly workspace: Workspace }) {
           params={space.ref}
           hash={decisionAnchor(card)}
         >
-          {card.status === "open" ? <i data-home-attention-dot="" aria-hidden="true" /> : null}
+          <i data-home-attention-dot="" aria-hidden="true" />
           <span>
             <strong>{card.title}</strong>
-            <small>
-              {space.project.title}
-              {card.status === "sent" ? <> · Sent</> : null}
-            </small>
+            <small>{space.project.title}</small>
           </span>
         </Link>
       ))}
@@ -343,7 +345,7 @@ function RequestLink({
   request,
   space,
 }: {
-  readonly request: Workspace["waiting"][number];
+  readonly request: Space["waiting"][number];
   readonly space: Space | undefined;
 }) {
   const { rowProps } = useThreadMenu(request.ref);
