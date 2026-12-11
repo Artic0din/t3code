@@ -662,7 +662,8 @@ export function WorkspaceHome() {
     : readyCount;
   const homeTitle = gt({ context: "the home screen" })`Home`;
 
-  if (spaces.length === 0 && waiting.length === 0) return bootstrapped ? <NoProjectsHero /> : null;
+  if (spaces.length === 0 && waiting.length === 0 && hiddenCount === 0)
+    return bootstrapped ? <NoProjectsHero /> : null;
 
   return (
     <SidebarInset
