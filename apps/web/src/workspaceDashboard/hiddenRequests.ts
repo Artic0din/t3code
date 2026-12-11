@@ -18,6 +18,7 @@ export function useHiddenRequests() {
   );
   return {
     isHidden: (key: string) => (stored[key] ?? 0) > now,
+    showAll: () => setStored(none),
     hide: (key: string, until?: number) =>
       setStored((current) => {
         const end = until ?? Date.now() + DISMISSED_MS;

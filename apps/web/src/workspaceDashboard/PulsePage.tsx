@@ -13,8 +13,12 @@ import {
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
+import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
+import { SidebarInset } from "../components/ui/sidebar";
+import { isElectron } from "../env";
 import { useFormattingLocale } from "../i18n/I18nProvider";
 import { useNowMinute } from "../hooks/useNowMinute";
+import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { deviceEnvironment, useDeviceState } from "../state/device";
 import { useEnvironments } from "../state/environments";
@@ -218,13 +222,12 @@ function UsagePanel({ report, loading }: { report: PulseReport | null; loading: 
           <RefreshCwIcon />
         </button>
       </div>
-      {failures.length > 0 ? (
-        failures.map((env) => (
-          <p role="status" key={env.environmentId} className={styles["pulse-empty"]}>
-            {env.label} · {env.error}
-          </p>
-        ))
-      ) : usage.isPartial || usage.isPending ? (
+      {failures.map((env) => (
+        <p role="status" key={env.environmentId} className={styles["pulse-empty"]}>
+          {env.label} · {env.error}
+        </p>
+      ))}
+      {usage.isPartial || usage.isPending ? (
         <p role="status" className={styles["pulse-empty"]}>
           <T>Loading usage…</T>
         </p>
@@ -265,11 +268,11 @@ function UsagePanel({ report, loading }: { report: PulseReport | null; loading: 
             </div>
           ))}
         </>
-      ) : (
+      ) : failures.length === 0 ? (
         <p className={styles["pulse-empty"]}>
           <T>No usage reported</T>
         </p>
-      )}
+      ) : null}
       {report?.gateway ? (
         <GatewayReport rows={report.gateway} />
       ) : (
@@ -369,140 +372,152 @@ export function PulsePage() {
       }
   }
   return (
-    <main className={styles["pulse-canvas"]} data-workspace-pulse="">
-      <div className={styles["pulse-content"]}>
-        <h1>
-          <T>Pulse</T>
-        </h1>
-        <div className={styles["pulse-intro"]}>
-          <p>
-            <T>Live across your machines, wallets, sites, and GitHub</T> ·{" "}
-            <time dateTime={now}>
-              {new Date(now).toLocaleTimeString(formattingLocale, {
-                hour: "2-digit",
-                minute: "2-digit",
-                hourCycle: "h23",
-                timeZoneName: "short",
-              })}
-            </time>
-          </p>
-          {(shows("devices") || import.meta.env.VITE_WORKSPACE_PULSE_PATH) && (
-            <button
-              type="button"
-              className={styles["pulse-refresh"]}
-              aria-label={gt`Refresh Pulse`}
-              onClick={refresh}
-            >
-              <RefreshCwIcon />
-              <T>Refresh</T>
-            </button>
-          )}
-        </div>
-        <nav className={styles["pulse-nav"]} aria-label={gt`Pulse sections`}>
-          {tabs.map(([key, title]) => (
-            <button key={key} type="button" aria-pressed={key === tab} onClick={() => setTab(key)}>
-              {counts[key]?.alert ? <i aria-hidden /> : null}
-              {title}
-              {counts[key]?.count ? <small>{counts[key].count}</small> : null}
-            </button>
-          ))}
-        </nav>
-        {shows("machines") && (
-          <Panel title={<T>Machines</T>}>
-            {environments.map((env) => (
-              <div key={env.environmentId} className={styles["pulse-row"]}>
-                <LaptopIcon />
-                <span>{env.label}</span>
-                <small>
-                  {env.connection.phase === "connected" ? <T>Connected</T> : <T>Offline</T>}
-                </small>
-              </div>
+    <SidebarInset
+      {...workspaceAreaProps("space", 1, gt`Pulse`)}
+      role="main"
+      className="relative h-dvh min-h-0 min-w-0 overflow-hidden overscroll-y-none"
+    >
+      {isElectron ? <WorkspacePageHeader electron /> : null}
+      <div className={styles["pulse-canvas"]} data-workspace-pulse="">
+        <div className={styles["pulse-content"]}>
+          <h1>
+            <T>Pulse</T>
+          </h1>
+          <div className={styles["pulse-intro"]}>
+            <p>
+              <T>Live across your machines, wallets, sites, and GitHub</T> ·{" "}
+              <time dateTime={now}>
+                {new Date(now).toLocaleTimeString(formattingLocale, {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                  hourCycle: "h23",
+                  timeZoneName: "short",
+                })}
+              </time>
+            </p>
+            {(shows("devices") || import.meta.env.VITE_WORKSPACE_PULSE_PATH) && (
+              <button
+                type="button"
+                className={styles["pulse-refresh"]}
+                aria-label={gt`Refresh Pulse`}
+                onClick={refresh}
+              >
+                <RefreshCwIcon />
+                <T>Refresh</T>
+              </button>
+            )}
+          </div>
+          <nav className={styles["pulse-nav"]} aria-label={gt`Pulse sections`}>
+            {tabs.map(([key, title]) => (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={key === tab}
+                onClick={() => setTab(key)}
+              >
+                {counts[key]?.alert ? <i aria-hidden /> : null}
+                {title}
+                {counts[key]?.count ? <small>{counts[key].count}</small> : null}
+              </button>
             ))}
-            {!environments.length && (
-              <p className={styles["pulse-empty"]}>
-                <T>No linked machines</T>
-              </p>
-            )}
-          </Panel>
-        )}
-        {shows("devices") && (
-          <section className={styles["pulse-panel"]}>
-            <h2>
-              <T>Devices &amp; test hub</T>
-            </h2>
-            <div className={styles["pulse-surface"]}>
-              {report?.phone ? (
-                <PhoneReport phone={report.phone} />
-              ) : (
-                <FeedStatus loading={loading} title={<T>Phone status</T>} />
-              )}
-            </div>
-            <div className={styles["pulse-surface"]}>
-              <h3>
-                <T>Simulators &amp; emulators</T>
-              </h3>
-              {connected.map((env) => (
-                <EnvironmentDevices
-                  key={env.environmentId}
-                  environmentId={env.environmentId}
-                  label={env.label}
-                />
-              ))}
-              {!connected.length && (
-                <p className={styles["pulse-empty"]}>
-                  <T>No connected machines</T>
-                </p>
-              )}
-            </div>
-            <div className={styles["pulse-surface"]}>
-              {report?.ledger ? (
-                <LedgerReport slots={report.ledger} />
-              ) : (
-                <FeedStatus loading={loading} title={<T>Device ledger</T>} />
-              )}
-            </div>
-          </section>
-        )}
-        {shows("usage") && <UsagePanel report={report} loading={loading} />}
-        {shows("wallets") && (
-          <Panel title={<T>Wallets &amp; subscriptions</T>}>
-            {loading ? (
-              <p className={styles["pulse-empty"]}>
-                <T>Loading…</T>
-              </p>
-            ) : (
-              <WalletReport wallets={report?.wallets} subscriptions={report?.subscriptions} />
-            )}
-          </Panel>
-        )}
-        {shows("analytics") && (
-          <Panel title={<T>Website analytics</T>}>
-            {report?.sites ? (
-              <AnalyticsReport sites={report.sites} />
-            ) : (
-              <FeedStatus loading={loading} title={<T>Website traffic</T>} />
-            )}
-          </Panel>
-        )}
-        {shows("shipping") && <Shipping />}
-        {tab === "all" && (
-          <Panel title={<T>Services</T>}>
-            {report?.services ? (
-              report.services.map((service) => (
-                <div key={service.name} className={styles["pulse-row"]}>
-                  <ActivityIcon />
-                  <span>{service.name}</span>
-                  <small className={service.healthy ? undefined : styles["pulse-warning"]}>
-                    {service.healthy ? <T>Running</T> : <T>Crashed</T>}
+          </nav>
+          {shows("machines") && (
+            <Panel title={<T>Machines</T>}>
+              {environments.map((env) => (
+                <div key={env.environmentId} className={styles["pulse-row"]}>
+                  <LaptopIcon />
+                  <span>{env.label}</span>
+                  <small>
+                    {env.connection.phase === "connected" ? <T>Connected</T> : <T>Offline</T>}
                   </small>
                 </div>
-              ))
-            ) : (
-              <FeedStatus loading={loading} title={<T>Service status</T>} />
-            )}
-          </Panel>
-        )}
+              ))}
+              {!environments.length && (
+                <p className={styles["pulse-empty"]}>
+                  <T>No linked machines</T>
+                </p>
+              )}
+            </Panel>
+          )}
+          {shows("devices") && (
+            <section className={styles["pulse-panel"]}>
+              <h2>
+                <T>Devices &amp; test hub</T>
+              </h2>
+              <div className={styles["pulse-surface"]}>
+                {report?.phone ? (
+                  <PhoneReport phone={report.phone} />
+                ) : (
+                  <FeedStatus loading={loading} title={<T>Phone status</T>} />
+                )}
+              </div>
+              <div className={styles["pulse-surface"]}>
+                <h3>
+                  <T>Simulators &amp; emulators</T>
+                </h3>
+                {connected.map((env) => (
+                  <EnvironmentDevices
+                    key={env.environmentId}
+                    environmentId={env.environmentId}
+                    label={env.label}
+                  />
+                ))}
+                {!connected.length && (
+                  <p className={styles["pulse-empty"]}>
+                    <T>No connected machines</T>
+                  </p>
+                )}
+              </div>
+              <div className={styles["pulse-surface"]}>
+                {report?.ledger ? (
+                  <LedgerReport slots={report.ledger} />
+                ) : (
+                  <FeedStatus loading={loading} title={<T>Device ledger</T>} />
+                )}
+              </div>
+            </section>
+          )}
+          {shows("usage") && <UsagePanel report={report} loading={loading} />}
+          {shows("wallets") && (
+            <Panel title={<T>Wallets &amp; subscriptions</T>}>
+              {loading ? (
+                <p className={styles["pulse-empty"]}>
+                  <T>Loading…</T>
+                </p>
+              ) : (
+                <WalletReport wallets={report?.wallets} subscriptions={report?.subscriptions} />
+              )}
+            </Panel>
+          )}
+          {shows("analytics") && (
+            <Panel title={<T>Website analytics</T>}>
+              {report?.sites ? (
+                <AnalyticsReport sites={report.sites} />
+              ) : (
+                <FeedStatus loading={loading} title={<T>Website traffic</T>} />
+              )}
+            </Panel>
+          )}
+          {shows("shipping") && <Shipping />}
+          {tab === "all" && (
+            <Panel title={<T>Services</T>}>
+              {report?.services ? (
+                report.services.map((service) => (
+                  <div key={service.name} className={styles["pulse-row"]}>
+                    <ActivityIcon />
+                    <span>{service.name}</span>
+                    <small className={service.healthy ? undefined : styles["pulse-warning"]}>
+                      {service.healthy ? <T>Running</T> : <T>Crashed</T>}
+                    </small>
+                  </div>
+                ))
+              ) : (
+                <FeedStatus loading={loading} title={<T>Service status</T>} />
+              )}
+            </Panel>
+          )}
+        </div>
       </div>
-    </main>
+    </SidebarInset>
   );
 }

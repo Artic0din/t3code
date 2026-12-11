@@ -17,7 +17,11 @@ import { SpaceAutomations } from "./SpaceAutomations";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
-import { resolveEnvironmentMachineKind, type ScopedProjectRef } from "@t3tools/contracts";
+import {
+  resolveEnvironmentMachineKind,
+  type ScopedProjectRef,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { T, part, plural, useGT, useLocale } from "gt-react";
@@ -60,12 +64,15 @@ import {
   useAllEnvironmentShellsBootstrapped,
   useProject,
   useProjects,
+  useQuietThreadShell,
   useQuietThreadShells,
 } from "../state/entities";
 import { useEnvironment, useEnvironments } from "../state/environments";
+import { environmentThreadShells } from "../state/threads";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { deriveWorkspace, isWorkspaceProject, type Space, type WorkspaceThread } from "./model";
 import { RequestQueue, requestAnchor } from "./RequestQueue";
+import { useRailShortcuts } from "./useRailShortcuts";
 import { useHiddenRequests } from "./hiddenRequests";
 import "@fontsource-variable/newsreader/opsz.css";
 import "@fontsource-variable/commissioner";
@@ -79,9 +86,24 @@ function useWorkspace() {
   const threads = useQuietThreadShells();
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
   const now = useSnoozeWakeClock(threads);
-  const { isHidden } = useHiddenRequests();
+  const { isHidden, showAll } = useHiddenRequests();
   const workspace = deriveWorkspace(projects, threads, now, isHidden);
-  return { workspace, projects, threads, bootstrapped };
+  return { workspace, bootstrapped, showHidden: showAll };
+}
+
+/** Whether this thread leads its Space. Lead chats open inside the workspace. */
+export function useIsLeadChat(ref: ScopedThreadRef | null) {
+  const thread = useQuietThreadShell(ref);
+  const project = useProject(
+    thread?.pinnedAt == null ? null : scopeProjectRef(thread.environmentId, thread.projectId),
+  );
+  return useAtomValue(
+    environmentThreadShells.quietThreadShellsAtom,
+    (threads) =>
+      thread !== null &&
+      project !== null &&
+      deriveWorkspace([project], threads, 0).spaces[0]?.lead?.ref.threadId === thread.id,
+  );
 }
 
 const fridayComposerId = "workspace-friday-prompt";
@@ -215,10 +237,9 @@ export function WorkspaceHomeRail() {
     void navigate({ to: "/", hash: fridayComposerId });
   }
 
-  const decisions = useWorkspaceDecisions(workspace.spaces).filter(
-    (row) => row.card.status === "open",
-  );
-  const needsMe = workspace.waiting.length + decisions.length;
+  const decisions = useWorkspaceDecisions(workspace.spaces);
+  const needsMe =
+    workspace.waiting.length + decisions.filter((row) => row.card.status === "open").length;
   const recent =
     pathname === "/" || pathname.startsWith("/spaces") || pathname === "/pulse"
       ? []
@@ -250,6 +271,11 @@ export function WorkspaceHomeRail() {
             },
           ]
         : [{ id: "all", label: "", spaces: workspace.spaces }];
+
+  useRailShortcuts([
+    ...groups.flatMap((group) => group.spaces).flatMap((space) => space.lead?.ref ?? []),
+    ...recent.map((row) => row.ref),
+  ]);
 
   return (
     <div data-workspace-home-rail="">
@@ -373,10 +399,18 @@ export function WorkspaceHomeRail() {
               params={space.ref}
               hash={decisionAnchor(card)}
             >
-              <i data-home-attention-dot="" aria-hidden="true" />
+              {card.status === "open" ? <i data-home-attention-dot="" aria-hidden="true" /> : null}
               <span>
                 <strong>{card.title}</strong>
-                <small>{space.project.title}</small>
+                <small>
+                  {space.project.title}
+                  {card.status === "sent" ? (
+                    <>
+                      {" "}
+                      · <T>Sent</T>
+                    </>
+                  ) : null}
+                </small>
               </span>
             </Link>
           ))}
@@ -629,8 +663,8 @@ export function WorkspaceHome() {
   const gt = useGT();
   const locale = useLocale();
   const name = useContext(AccountGivenNameContext) || import.meta.env.VITE_WORKSPACE_OWNER;
-  const { workspace, bootstrapped } = useWorkspace();
-  const { spaces, waiting, running } = workspace;
+  const { workspace, bootstrapped, showHidden } = useWorkspace();
+  const { spaces, waiting, running, hiddenCount } = workspace;
   const hour = new Date(useNowMinute() + "Z").getHours();
   const greeting =
     hour < 12
@@ -748,6 +782,11 @@ export function WorkspaceHome() {
                   <T>No pending requests</T>
                 </p>
               )}
+              {hiddenCount > 0 ? (
+                <button type="button" data-home-show-hidden="" onClick={showHidden}>
+                  {gt`Show hidden (${{ count: hiddenCount }})`}
+                </button>
+              ) : null}
             </section>
             {running.length > 0 ? (
               <section className="col-span-full">
@@ -1091,9 +1130,10 @@ function MachineMark({ machine }: { readonly machine: ReturnType<typeof useEnvir
 function latestMessage({ thread }: WorkspaceThread) {
   const message = thread.source.latestVisibleMessage;
   const text = message?.text
-    .replace(/[*_`#>]+/g, "")
     .trim()
-    .split("\n", 1)[0];
+    .split("\n", 1)[0]
+    ?.replace(/^(?:#{1,6}|>|[-*])\s+/, "")
+    .replace(/\*\*|`/g, "");
   return message && text
     ? { text, role: message.role, updatedAt: DateTime.formatIso(message.updatedAt) }
     : undefined;

@@ -40,12 +40,12 @@ describe("decision feed", () => {
       "/\\private.test/feed",
       "/feed#section",
     ]) {
-      expect(await loadDecisionFeed(path, origin, signal, request)).toEqual([]);
+      expect(await loadDecisionFeed(path, origin, signal, request)).toBeNull();
     }
     expect(request).not.toHaveBeenCalled();
   });
 
-  it("requests an explicitly configured same-origin feed and treats unavailable data as empty", async () => {
+  it("requests an explicitly configured same-origin feed and reports unavailable data", async () => {
     const request = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(Response.json(fixture))
@@ -63,7 +63,7 @@ describe("decision feed", () => {
       cache: "no-store",
     });
     for (let read = 0; read < 4; read++) {
-      expect(await loadDecisionFeed("/decisions.json", origin, signal, request)).toEqual([]);
+      expect(await loadDecisionFeed("/decisions.json", origin, signal, request)).toBeNull();
     }
   });
 });

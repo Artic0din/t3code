@@ -49,7 +49,7 @@ vi.mock("../state/usage", () => ({
   }),
 }));
 
-it("distinguishes an in-flight feed and refuses to report incomplete fleet totals", async () => {
+it("waits for every machine, then reports totals beside a machine that failed", async () => {
   scenario.loadingReport = true;
   scenario.partial = true;
   await using screen = await render(<PulsePage />);
@@ -63,7 +63,7 @@ it("distinguishes an in-flight feed and refuses to report incomplete fleet total
   await screen.getByRole("button", { name: "Devices", exact: true }).click();
   await screen.getByRole("button", { name: "Usage", exact: true }).click();
   await expect.element(screen.getByText("Second · Usage request failed")).toBeVisible();
-  await expect.element(screen.getByText("Spend", { exact: true })).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Spend", { exact: true })).toBeVisible();
   scenario.error = "";
   await screen.getByRole("button", { name: "Devices", exact: true }).click();
   await screen.getByRole("button", { name: "Usage", exact: true }).click();

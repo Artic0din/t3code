@@ -87,7 +87,7 @@ const pulseReportAtom = Atom.family((path: string) =>
       Effect.timeout("10 seconds"),
       Effect.orElseSucceed(() => null),
     ),
-  ),
+  ).pipe(Atom.withRefresh("60 seconds")),
 );
 
 export function usePulseReport(path: string | undefined) {

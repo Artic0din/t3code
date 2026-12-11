@@ -23270,5 +23270,7 @@
   "8c832a04815bdfdd": "Chattar",
   "178e0f62e7514791": "Visa alla",
   "6167ee3bd0116d2b": "Öppna PR:er",
-  "5d78c3e157b6b342": ["Sammanfattning från ", ["lead"]]
+  "5d78c3e157b6b342": ["Sammanfattning från ", ["lead"]],
+  "f133885c7e789a61": "Pulse",
+  "7dcb19e73a81d474": ["Visa dolda (", ["count"], ")"]
 }

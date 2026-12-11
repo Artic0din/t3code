@@ -107,7 +107,8 @@ export function useDecisionQueue({
       const controller = new AbortController();
       active = controller;
       void loadDecisionFeed(path, window.location.origin, controller.signal).then((entries) => {
-        if (controller.signal.aborted) return;
+        // A failed poll keeps the open cards, and any reply being typed in them.
+        if (controller.signal.aborted || entries === null) return;
         setFeed({ path, candidates: entries });
         setNow(Date.now());
       });

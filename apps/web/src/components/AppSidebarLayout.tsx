@@ -1,4 +1,3 @@
-import { useQuietThreadShell } from "../state/entities";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
 import * as Schema from "effect/Schema";
@@ -43,7 +42,7 @@ import {
 import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import { WorkspaceDecisionsProvider } from "../workspaceDashboard/WorkspaceDecisions";
-import { WorkspaceHomeRail } from "../workspaceDashboard/WorkspaceDashboard";
+import { useIsLeadChat, WorkspaceHomeRail } from "../workspaceDashboard/WorkspaceDashboard";
 import ThreadSidebar from "./Sidebar";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
 import { isAppModalPage } from "./sidebar/mainAppLocation";
@@ -447,8 +446,7 @@ export function AppSidebarLayout({
   // its route renders, and suppressing from there rendered the outgoing thread once more.
   const renderedMatch = useMatches({ select: (matches) => matches.at(-1) });
   const renderedPathname = renderedMatch?.pathname ?? "";
-  const activeThread = useQuietThreadShell(resolveThreadRouteRef(renderedMatch?.params ?? {}));
-  const leadChat = activeThread?.pinnedAt != null;
+  const leadChat = useIsLeadChat(resolveThreadRouteRef(renderedMatch?.params ?? {}));
   const workspaceRail =
     leadChat ||
     renderedMatch?.routeId === "/_chat/" ||

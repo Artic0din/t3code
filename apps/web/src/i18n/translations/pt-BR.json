@@ -23438,5 +23438,7 @@
   "8c832a04815bdfdd": "Conversas",
   "178e0f62e7514791": "Ver tudo",
   "6167ee3bd0116d2b": "PRs abertos",
-  "5d78c3e157b6b342": ["Resumo de ", ["lead"]]
+  "5d78c3e157b6b342": ["Resumo de ", ["lead"]],
+  "f133885c7e789a61": "Pulse",
+  "7dcb19e73a81d474": ["Mostrar ocultas (", ["count"], ")"]
 }

@@ -93,14 +93,15 @@ function sameOriginUrl(path: string, origin: string): URL | null {
 
 const maxFeedBytes = 1024 * 1024;
 
+/** The feed's open decisions, or null when it could not be read. */
 export async function loadDecisionFeed(
   path: string | undefined,
   origin: string,
   signal: AbortSignal,
   request = fetch,
-): Promise<readonly DecisionCandidate[]> {
+): Promise<readonly DecisionCandidate[] | null> {
   const url = path && sameOriginUrl(path, origin);
-  if (!url) return [];
+  if (!url) return null;
 
   try {
     const response = await request(url, {
@@ -118,11 +119,11 @@ export async function loadDecisionFeed(
       Number(response.headers.get("content-length")) > maxFeedBytes
     ) {
       await response.body?.cancel();
-      return [];
+      return null;
     }
 
     const reader = response.body?.getReader();
-    if (!reader) return [];
+    if (!reader) return null;
     const decoder = new TextDecoder("utf-8", { fatal: true });
     let length = 0;
     let json = "";
@@ -131,7 +132,7 @@ export async function loadDecisionFeed(
         const { done, value } = await reader.read();
         if (done) break;
         length += value.length;
-        if (length > maxFeedBytes) return [];
+        if (length > maxFeedBytes) return null;
         json += decoder.decode(value, { stream: true });
       }
       return parseDecisionFeed(JSON.parse(json + decoder.decode()));
@@ -140,7 +141,7 @@ export async function loadDecisionFeed(
       reader.releaseLock();
     }
   } catch {
-    return [];
+    return null;
   }
 }
 

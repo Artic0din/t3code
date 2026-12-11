@@ -23429,5 +23429,7 @@
   "8c832a04815bdfdd": "Chats",
   "178e0f62e7514791": "Ver todo",
   "6167ee3bd0116d2b": "PR abiertos",
-  "5d78c3e157b6b342": ["Resumen de ", ["lead"]]
+  "5d78c3e157b6b342": ["Resumen de ", ["lead"]],
+  "f133885c7e789a61": "Pulse",
+  "7dcb19e73a81d474": ["Mostrar ocultas (", ["count"], ")"]
 }
