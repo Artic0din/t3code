@@ -1,5 +1,5 @@
+/* oxlint-disable t3code/no-untranslated-copy -- Workspace dashboard copy is English-only. */
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
-import { msg, T, useGT, useMessages } from "gt-react";
 import {
   ClapperboardIcon,
   CodeXmlIcon,
@@ -26,14 +26,14 @@ import {
 import { SpaceCsvTable, SpaceFilePreview } from "./SpaceFilePreview";
 
 const filters = {
-  all: msg("All"),
-  pictures: msg("Pictures"),
-  video: msg("Video"),
-  audio: msg("Audio"),
-  docs: msg("Docs"),
-  html: msg("HTML"),
-  tables: msg("Tables"),
-  other: msg("Other"),
+  all: "All",
+  pictures: "Pictures",
+  video: "Video",
+  audio: "Audio",
+  docs: "Docs",
+  html: "HTML",
+  tables: "Tables",
+  other: "Other",
 } as const;
 
 const icons = {
@@ -63,7 +63,6 @@ function FileTile({
   readonly previewId: string;
   readonly onSelect: MouseEventHandler<HTMLButtonElement>;
 }) {
-  const messages = useMessages();
   const locale = useFormattingLocale();
   const { category, kind } = describeFile(file);
   const Icon = icons[category];
@@ -83,8 +82,8 @@ function FileTile({
   const extension = /\.([a-z0-9]{1,9})$/i.exec(file.name)?.[1]?.toUpperCase();
   const text = file.preview?.type === "text" ? file.preview.text : null;
   const size =
-    file.sizeBytes === undefined ? null : formatAttachmentSize(file.sizeBytes, messages, locale);
-  const age = file.updatedAt ? formatRelativeTimeLabel(file.updatedAt, undefined, messages) : null;
+    file.sizeBytes === undefined ? null : formatAttachmentSize(file.sizeBytes, undefined, locale);
+  const age = file.updatedAt ? formatRelativeTimeLabel(file.updatedAt) : null;
   const metadata = [size, age].filter(Boolean).join(" · ");
   return (
     <li
@@ -141,8 +140,6 @@ function FileTile({
 }
 
 function FilesGallery({ files }: { readonly files: readonly SpaceFile[] }) {
-  const gt = useGT();
-  const messages = useMessages();
   const [filter, setFilter] = useState<FileFilter>("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const previewId = useId();
@@ -183,7 +180,7 @@ function FilesGallery({ files }: { readonly files: readonly SpaceFile[] }) {
           element.focus();
         }
       }}
-      aria-label={gt`File preview`}
+      aria-label="File preview"
       className={`${card} my-3 overflow-hidden`}
     >
       <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-2">
@@ -192,7 +189,7 @@ function FilesGallery({ files }: { readonly files: readonly SpaceFile[] }) {
           type="button"
           size="icon-sm"
           variant="ghost"
-          aria-label={gt`Close preview`}
+          aria-label="Close preview"
           onClick={() => {
             trigger.current?.focus();
             trigger.current = null;
@@ -210,9 +207,7 @@ function FilesGallery({ files }: { readonly files: readonly SpaceFile[] }) {
     <div className="space-y-7">
       {pinned.length > 0 ? (
         <section>
-          <h2 className="mb-2 text-sm font-semibold">
-            <T>Pinned docs</T>
-          </h2>
+          <h2 className="mb-2 text-sm font-semibold">Pinned docs</h2>
           <ul className={tileGrid}>{pinned.map(tile)}</ul>
           {selected?.pinned ? preview : null}
         </section>
@@ -220,14 +215,14 @@ function FilesGallery({ files }: { readonly files: readonly SpaceFile[] }) {
       {gallery.length > 0 ? (
         <section>
           <h2 className="mb-2 flex items-baseline gap-2 text-sm font-semibold">
-            <T>Media &amp; files</T>{" "}
+            Media &amp; files{" "}
             <span className="text-xs font-normal tabular-nums text-muted-foreground">
               {gallery.length}
             </span>
           </h2>
           <div
             role="group"
-            aria-label={gt`Filter files by type`}
+            aria-label="Filter files by type"
             className="mb-3 flex w-fit flex-wrap items-center gap-0.5 rounded-lg border border-border bg-muted/50 p-0.5"
           >
             {available.map(({ value, count }) => (
@@ -248,7 +243,7 @@ function FilesGallery({ files }: { readonly files: readonly SpaceFile[] }) {
                   }
                 }}
               >
-                {messages(filters[value])} <span className="tabular-nums">{count}</span>
+                {filters[value]} <span className="tabular-nums">{count}</span>
               </button>
             ))}
           </div>
@@ -264,13 +259,13 @@ export function SpaceFiles({ resources }: { readonly resources: SpaceResourceSta
   if (resources.status === "loading")
     return (
       <p role="status" className="text-sm text-muted-foreground">
-        <T>Loading files…</T>
+        Loading files…
       </p>
     );
   if (resources.status === "unavailable")
     return (
       <p role="status" className="text-sm text-muted-foreground">
-        <T>Files are unavailable.</T>
+        Files are unavailable.
       </p>
     );
   if (resources.data.files.length > 0) {
@@ -279,9 +274,5 @@ export function SpaceFiles({ resources }: { readonly resources: SpaceResourceSta
       <FilesGallery key={JSON.stringify([environmentId, projectId])} files={resources.data.files} />
     );
   }
-  return (
-    <p className="text-sm text-muted-foreground">
-      <T>No files yet.</T>
-    </p>
-  );
+  return <p className="text-sm text-muted-foreground">No files yet.</p>;
 }

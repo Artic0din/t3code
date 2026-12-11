@@ -1,7 +1,5 @@
-import { msg } from "gt-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
-import { m } from "../../i18n/messages";
 import { randomUUID } from "../../lib/utils";
 
 import { loadDecisionFeed, postDecisionFeedback } from "./feed";
@@ -25,7 +23,7 @@ import {
 
 const noCandidates: readonly DecisionCandidate[] = [];
 const noHistory: readonly DecisionDisposition[] = [];
-const unavailable = msg("This decision has changed or is no longer open.");
+const unavailable = "This decision has changed or is no longer open.";
 
 export interface UseDecisionQueueOptions {
   readonly candidates?: readonly DecisionCandidate[];
@@ -137,8 +135,7 @@ export function useDecisionQueue({
   }, [wake, now]);
 
   function checkAvailable(card: OpenDecisionCard) {
-    if (inFlight.current.has(card.key))
-      throw new Error(m(msg("This reply is already being sent.")));
+    if (inFlight.current.has(card.key)) throw new Error("This reply is already being sent.");
     const active = buildDecisionQueue(
       candidates,
       [...volatile, ...loadHistory(storage)],
@@ -149,7 +146,7 @@ export function useDecisionQueue({
       decisionKey(active.candidate) !== decisionKey(card.candidate) ||
       active.candidate.updatedAt !== card.candidate.updatedAt
     ) {
-      throw new Error(m(unavailable));
+      throw new Error(unavailable);
     }
     return active;
   }
@@ -168,8 +165,7 @@ export function useDecisionQueue({
       const target = storage ?? window.localStorage;
       persistDecisionDisposition(target, item);
     } catch {
-      if (item.type !== "sent")
-        throw new Error(m(msg("Couldn’t save the decision on this device.")));
+      if (item.type !== "sent") throw new Error("Couldn’t save the decision on this device.");
       setVolatile((previous) => [item, ...previous]);
       setNow(item.at);
       return;
@@ -190,7 +186,7 @@ export function useDecisionQueue({
     },
     snooze(card, until) {
       if (!Number.isSafeInteger(until) || until <= Date.now()) {
-        throw new Error(m(msg("Choose a snooze time in the future.")));
+        throw new Error("Choose a snooze time in the future.");
       }
       record(checkAvailable(card), { type: "snoozed", until }, randomUUID());
     },
@@ -207,17 +203,16 @@ export function useDecisionQueue({
         request.scope.projectId !== confirmed.scope.projectId ||
         request.scope.threadId !== confirmed.scope.threadId
       ) {
-        throw new Error(m(unavailable));
+        throw new Error(unavailable);
       }
       const text = request.text.trim();
-      if (!text || text.length > 8_192)
-        throw new Error(m(msg("Enter a reply of 1 to 8,192 characters.")));
+      if (!text || text.length > 8_192) throw new Error("Enter a reply of 1 to 8,192 characters.");
       const deliver = async () => {
         const current = checkAvailable(card);
         await whileSending(inFlight.current, card.key, async () => {
           const result = await sendHandoff({ ...request, text });
           if (!result.messageId?.trim() || result.messageId.length > 256) {
-            throw new Error(m(msg("T3 did not return a message receipt.")));
+            throw new Error("T3 did not return a message receipt.");
           }
           record(
             current,

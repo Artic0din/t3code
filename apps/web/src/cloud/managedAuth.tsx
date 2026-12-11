@@ -1,4 +1,4 @@
-import { useClerk, useUser } from "@clerk/react";
+import { useClerk } from "@clerk/react";
 import {
   createCloudAccountService,
   ManagedRelay,
@@ -16,7 +16,7 @@ import { useEffect, type ReactNode } from "react";
 import { environmentCatalog } from "../connection/catalog";
 import { runtime } from "../lib/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { AccountGivenNameContext } from "./accountGivenName";
+import { WorkspaceAccount } from "../workspaceDashboard/WorkspaceAccount";
 import { resolveRelayClerkTokenOptions } from "./publicConfig";
 
 export function deactivateManagedRelayAuthentication(): void {
@@ -69,12 +69,7 @@ export function ManagedRelayAuthProvider({ children }: { readonly children: Reac
   // ClerkProvider creates the Clerk instance and owns its lifetime, so the
   // account service observes it for as long as this provider is mounted.
   const clerk = useClerk();
-  const { user } = useUser();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches the Clerk instance to the managed relay account service for the provider's lifetime
   useEffect(() => managedRelayAccountService.attach(clerk), [clerk]);
-  return (
-    <AccountGivenNameContext value={user?.firstName?.trim() || null}>
-      {children}
-    </AccountGivenNameContext>
-  );
+  return <WorkspaceAccount>{children}</WorkspaceAccount>;
 }

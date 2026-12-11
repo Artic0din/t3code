@@ -1,5 +1,5 @@
+/* oxlint-disable t3code/no-untranslated-copy -- Workspace dashboard copy is English-only. */
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
-import { T } from "gt-react";
 import { lazy, Suspense, useEffect, useState } from "react";
 
 import { AudioPreview } from "~/components/files/AudioPreview";
@@ -20,7 +20,7 @@ type DisplayPreview =
 function PreviewLoading() {
   return (
     <p role="status" className="p-4 text-sm text-muted-foreground">
-      <T>Loading preview…</T>
+      Loading preview…
     </p>
   );
 }
@@ -41,12 +41,7 @@ export function SpaceCsvTable({
     maxCellLength: compact ? 26 : 512,
   });
   const [head, ...body] = rows;
-  if (!head)
-    return compact ? null : (
-      <p className="p-4 text-sm">
-        <T>This table is empty.</T>
-      </p>
-    );
+  if (!head) return compact ? null : <p className="p-4 text-sm">This table is empty.</p>;
   return (
     <>
       <div className="max-h-72 overflow-auto px-1">
@@ -77,9 +72,7 @@ export function SpaceCsvTable({
         </table>
       </div>
       {truncated && !compact ? (
-        <p className="p-2 text-xs text-muted-foreground">
-          <T>Table preview is limited.</T>
-        </p>
+        <p className="p-2 text-xs text-muted-foreground">Table preview is limited.</p>
       ) : null}
     </>
   );
@@ -131,7 +124,7 @@ export function SpaceFilePreview({
   if (result === null) {
     return (
       <p role="status" className="p-4 text-sm text-muted-foreground">
-        <T>Preview unavailable.</T>
+        Preview unavailable.
       </p>
     );
   }

@@ -4,7 +4,7 @@ import {
   type EnvironmentCatalogState,
   enabledEnvironmentIds,
 } from "@t3tools/client-runtime/state/connections";
-import { arrayElementsEqual, threadKey } from "@t3tools/client-runtime/state/entities";
+import { arrayElementsEqual } from "@t3tools/client-runtime/state/entities";
 import {
   createEnvironmentThreadDetailAtoms,
   createEnvironmentThreadShellAtoms,
@@ -40,15 +40,6 @@ export const threadEnvironment = createThreadEnvironmentAtoms(
   environmentShell.statusAtom,
   environmentShell.commandHistoryAtom,
 );
-export const pendingSidebarRemovalKeysAtom = Atom.make((get): ReadonlySet<string> => {
-  const keys = new Set<string>();
-  for (const environmentId of enabledEnvironmentIds(get(environmentCatalog.catalogValueAtom))) {
-    for (const threadId of get(threadEnvironment.pendingRemovalIdsAtom(environmentId))) {
-      keys.add(threadKey({ environmentId, threadId }));
-    }
-  }
-  return keys;
-});
 const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
 export const environmentThreadStateAtom = environmentThreads.stateAtom;
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
@@ -66,9 +57,9 @@ export const childThreadApprovalsAtom = createChildThreadApprovalsAtom({
   pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,
 });
 
-export const EMPTY_THREAD_STATE_ATOM = Atom.make(
-  AsyncResult.success(EMPTY_ENVIRONMENT_THREAD_STATE),
-).pipe(Atom.withLabel("web-environment-thread:empty"));
+const EMPTY_THREAD_STATE_ATOM = Atom.make(AsyncResult.success(EMPTY_ENVIRONMENT_THREAD_STATE)).pipe(
+  Atom.withLabel("web-environment-thread:empty"),
+);
 
 export function useEnvironmentThread(
   environmentId: EnvironmentId | null,

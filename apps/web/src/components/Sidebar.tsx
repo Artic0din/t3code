@@ -166,7 +166,8 @@ import { environmentPresentations } from "../state/presentation";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { environmentProjects } from "../state/projects";
 import { threadKey as threadEntityKey } from "@t3tools/client-runtime/state/entities";
-import { pendingSidebarRemovalKeysAtom, threadEnvironment } from "../state/threads";
+import { threadEnvironment } from "../state/threads";
+import { pendingSidebarRemovalKeysAtom } from "../workspaceDashboard/pendingSidebarRemovals";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
 import { useThreadSearch } from "../state/queries";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
@@ -970,21 +971,6 @@ const SIDEBAR_AUTO_SCROLL: AutoScrollOptions = { threshold: { x: 0, y: 0.05 }, a
 
 const SIDEBAR_DRAG_LABEL_HEIGHT = 24;
 
-// The rail lists chats as one-line titles.
-const RAIL_ROW_LAYOUT = resolveSidebarRowLayout({
-  top: ["title:truncate", "time"],
-  hidden: [
-    "projectIcon",
-    "projectName",
-    "environment",
-    "branch",
-    "terminals",
-    "pullRequest",
-    "issues",
-    "agents",
-    "subagents",
-  ],
-});
 const EMPTY_LEAD_KEYS: ReadonlySet<string> = new Set();
 const threadSearchResultId = (index: number) => `sidebar-thread-search-result-${index}`;
 
@@ -1007,6 +993,8 @@ export default function Sidebar({
   rail?: {
     readonly header: ReactNode;
     readonly sections: ReactNode;
+    readonly footer: ReactNode;
+    readonly rowLayout: ReturnType<typeof resolveSidebarRowLayout>;
     readonly leadKeys: ReadonlySet<string>;
   };
 }) {
@@ -1288,7 +1276,7 @@ export default function Sidebar({
   const stayOnRouteThread = (threadKey: string) =>
     setDepartingThreadKey((current) => (current === threadKey ? null : current));
   const showProjectEnvironments = projectGroupsSpanEnvironments(projectGroups);
-  const rowLayout = rail ? RAIL_ROW_LAYOUT : resolveSidebarRowLayout(storedRowLayout);
+  const rowLayout = rail?.rowLayout ?? resolveSidebarRowLayout(storedRowLayout);
   const scopedProjectGroups = revealWidensScope ? [] : chosenProjectGroups;
   const scopedProjectRefs = scopedProjectGroups.flatMap((project) => project.memberProjectRefs);
   const scopedProjectKeys = revealWidensScope ? null : chosenScopeProjectKeys;
@@ -4203,7 +4191,7 @@ export default function Sidebar({
           ) : null}
         </SidebarGroup>
       </SidebarContent>
-      <SidebarChromeFooter labelled={rail !== undefined} />
+      {rail?.footer ?? <SidebarChromeFooter />}
     </SidebarFolderDrop>
   );
 }

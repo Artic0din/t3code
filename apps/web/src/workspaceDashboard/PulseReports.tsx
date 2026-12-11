@@ -1,9 +1,10 @@
+/* oxlint-disable t3code/no-untranslated-copy -- Workspace dashboard copy is English-only. */
 import styles from "./pulse.module.css";
 import { Link } from "@tanstack/react-router";
-import { T, useGT, useLocale } from "gt-react";
 import { ArrowUpRightIcon, SmartphoneIcon } from "lucide-react";
 import { useState } from "react";
 
+import { useFormattingLocale } from "../i18n/I18nProvider";
 import { buildThreadRouteParams } from "../threadRoutes";
 import type { PulseReport } from "./pulseFeed";
 
@@ -15,14 +16,10 @@ export function PhoneReport({ phone }: { phone: NonNullable<PulseReport["phone"]
         <div className={styles["pulse-phone-heading"]}>
           <strong>{phone.name}</strong>
           <small>{phone.system}</small>
-          <small>{phone.locked ? <T>Locked</T> : <T>Unlocked</T>}</small>
+          <small>{phone.locked ? "Locked" : "Unlocked"}</small>
         </div>
         <div className={styles["pulse-phone-meta"]}>
-          {phone.currentApp && (
-            <span>
-              <T>On screen</T> · {phone.currentApp}
-            </span>
-          )}
+          {phone.currentApp && <span>On screen · {phone.currentApp}</span>}
           <span>{phone.batteryPercent}%</span>
           {phone.lastRun && <span>{phone.lastRun}</span>}
         </div>
@@ -43,13 +40,7 @@ export function LedgerReport({ slots }: { slots: NonNullable<PulseReport["ledger
             <small>{slot.device}</small>
           </div>
           <small className={styles["pulse-state"]} data-state={slot.state}>
-            {slot.state === "active" ? (
-              <T>Active</T>
-            ) : slot.state === "queued" ? (
-              <T>Queued</T>
-            ) : (
-              <T>Recent</T>
-            )}
+            {slot.state === "active" ? "Active" : slot.state === "queued" ? "Queued" : "Recent"}
           </small>
           {slot.owner && (
             <Link
@@ -57,7 +48,7 @@ export function LedgerReport({ slots }: { slots: NonNullable<PulseReport["ledger
               to="/$environmentId/$threadId"
               params={buildThreadRouteParams(slot.owner)}
             >
-              <T>Open</T>
+              Open
             </Link>
           )}
         </div>
@@ -65,29 +56,21 @@ export function LedgerReport({ slots }: { slots: NonNullable<PulseReport["ledger
   const recent = rows(true);
   return (
     <>
-      <h3>
-        <T>Device ledger</T>
-      </h3>
+      <h3>Device ledger</h3>
       {rows(false)}
       {recent.length > 0 && (
         <details>
-          <summary>
-            <T>Recent</T> · {recent.length}
-          </summary>
+          <summary>Recent · {recent.length}</summary>
           {recent}
         </details>
       )}
-      {slots.length === 0 && (
-        <p className={styles["pulse-empty"]}>
-          <T>No test slots</T>
-        </p>
-      )}
+      {slots.length === 0 && <p className={styles["pulse-empty"]}>No test slots</p>}
     </>
   );
 }
 
 export function AnalyticsReport({ sites }: { sites: NonNullable<PulseReport["sites"]> }) {
-  const locale = useLocale();
+  const locale = useFormattingLocale();
   const totals = sites.reduce(
     (sum, site) => ({
       visitors: sum.visitors + site.visitors,
@@ -102,27 +85,19 @@ export function AnalyticsReport({ sites }: { sites: NonNullable<PulseReport["sit
     <>
       <div className={styles["pulse-figures"]}>
         <div>
-          <small>
-            <T>Visitors (7d)</T>
-          </small>
+          <small>Visitors (7d)</small>
           <strong>{totals.visitors.toLocaleString(locale)}</strong>
         </div>
         <div>
-          <small>
-            <T>Pageviews (7d)</T>
-          </small>
+          <small>Pageviews (7d)</small>
           <strong>{totals.pageviews.toLocaleString(locale)}</strong>
         </div>
         <div>
-          <small>
-            <T>Today (24h)</T>
-          </small>
+          <small>Today (24h)</small>
           <strong>{totals.today.toLocaleString(locale)}</strong>
         </div>
         <div>
-          <small>
-            <T>Active sites</T>
-          </small>
+          <small>Active sites</small>
           <strong>
             {active.length} / {sites.length}
           </strong>
@@ -144,17 +119,13 @@ export function AnalyticsReport({ sites }: { sites: NonNullable<PulseReport["sit
               <polygon points={`0,24 ${points} 72,24`} fill="currentColor" opacity=".10" />
               <polyline points={points} fill="none" stroke="currentColor" strokeWidth="1.5" />
             </svg>
-            <span>
-              {site.visitors.toLocaleString(locale)} <T>visitors</T>
-            </span>
+            <span>{site.visitors.toLocaleString(locale)} visitors</span>
           </div>
         );
       })}
       {quiet.length > 0 && (
         <details>
-          <summary>
-            <T>Zero visits in 7 days</T> · {quiet.length}
-          </summary>
+          <summary>Zero visits in 7 days · {quiet.length}</summary>
           {quiet.map((site) => (
             <div key={site.domain} className={styles["pulse-row"]}>
               {site.domain}
@@ -179,7 +150,7 @@ export function WalletReport({
             <small>{wallet.description}</small>
           </div>
           <small className={wallet.low ? styles["pulse-warning"] : undefined}>
-            {wallet.low ? <T>Low</T> : <T>Active</T>}
+            {wallet.low ? "Low" : "Active"}
           </small>
           {wallet.billingUrl && (
             <a
@@ -188,25 +159,17 @@ export function WalletReport({
               target="_blank"
               rel="noreferrer"
             >
-              <T>Open billing</T>
+              Open billing
               <ArrowUpRightIcon />
             </a>
           )}
         </div>
       ))}
-      {wallets === undefined && (
-        <p className={styles["pulse-empty"]}>
-          <T>Credit balances offline</T>
-        </p>
-      )}
-      {wallets?.length === 0 && (
-        <p className={styles["pulse-empty"]}>
-          <T>No credit balances</T>
-        </p>
-      )}
+      {wallets === undefined && <p className={styles["pulse-empty"]}>Credit balances offline</p>}
+      {wallets?.length === 0 && <p className={styles["pulse-empty"]}>No credit balances</p>}
       <details>
         <summary>
-          <T>Subscriptions &amp; billing pages</T>
+          Subscriptions &amp; billing pages
           {subscriptions && ` · ${subscriptions.length}`}
         </summary>
         {subscriptions?.map((sub) => (
@@ -217,23 +180,18 @@ export function WalletReport({
             </div>
             {sub.billingUrl && (
               <a href={sub.billingUrl} target="_blank" rel="noreferrer">
-                <T>Plan</T>
+                Plan
               </a>
             )}
           </div>
         ))}
-        {subscriptions === undefined && (
-          <p className={styles["pulse-empty"]}>
-            <T>Offline</T>
-          </p>
-        )}
+        {subscriptions === undefined && <p className={styles["pulse-empty"]}>Offline</p>}
       </details>
     </>
   );
 }
 
 export function GatewayReport({ rows }: { rows: NonNullable<PulseReport["gateway"]> }) {
-  const gt = useGT();
   const [selected, setSelected] = useState("");
   const items = [
     ...new Set(
@@ -257,15 +215,13 @@ export function GatewayReport({ rows }: { rows: NonNullable<PulseReport["gateway
   return (
     <>
       <div className={styles["pulse-row"]}>
-        <strong>
-          <T>Daily gateway limits</T>
-        </strong>
+        <strong>Daily gateway limits</strong>
         <select
-          aria-label={gt`Filter gateway`}
+          aria-label="Filter gateway"
           value={selected}
           onChange={(event) => setSelected(event.target.value)}
         >
-          <option value="">{gt`All keys, machines and routes`}</option>
+          <option value="">All keys, machines and routes</option>
           {items.map((id) => (
             <option value={id} key={id}>
               {JSON.parse(id)[1]}
@@ -287,9 +243,7 @@ export function GatewayReport({ rows }: { rows: NonNullable<PulseReport["gateway
                 <span>
                   {row.requests} / {row.cap}
                 </span>
-                <small>
-                  {row.errors} <T>errors</T>
-                </small>
+                <small>{row.errors} errors</small>
               </div>
             ))}
         </details>

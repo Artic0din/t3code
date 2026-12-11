@@ -1,4 +1,4 @@
-import { msg, T, useGT, useMessages } from "gt-react";
+/* oxlint-disable t3code/no-untranslated-copy -- Workspace dashboard copy is English-only. */
 import { BellIcon, CheckIcon, CircleSlashIcon, MessageSquareIcon, ReplyIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
@@ -19,22 +19,22 @@ import type { DecisionQueueActions } from "./useDecisionQueue";
 import "./decisionCard.css";
 
 const reasonLabels = {
-  "already-handled": msg("Already handled"),
-  "stale-suggestion": msg("Stale suggestion"),
-  "not-relevant": msg("Not relevant"),
-  "wrong-context": msg("Wrong context"),
+  "already-handled": "Already handled",
+  "stale-suggestion": "Stale suggestion",
+  "not-relevant": "Not relevant",
+  "wrong-context": "Wrong context",
 } satisfies Record<DismissReason, string>;
 const kindLabels = {
-  decision: msg("Decision"),
-  review: msg("Ready to review"),
-  "follow-up": msg("Follow-up"),
-  draft: msg("Draft"),
-  "personal-action": msg("Personal action"),
+  decision: "Decision",
+  review: "Ready to review",
+  "follow-up": "Follow-up",
+  draft: "Draft",
+  "personal-action": "Personal action",
 };
 const snoozeOptions = [
-  { label: msg("1 hour"), delay: 3_600_000 },
-  { label: msg("4 hours"), delay: 14_400_000 },
-  { label: msg("1 day"), delay: 86_400_000 },
+  { label: "1 hour", delay: 3_600_000 },
+  { label: "4 hours", delay: 14_400_000 },
+  { label: "1 day", delay: 86_400_000 },
 ];
 
 function keyOptions(options: NonNullable<OpenDecisionCard["candidate"]["options"]>) {
@@ -79,7 +79,6 @@ export function DecisionCard({
   threadLink,
   canSend = true,
 }: DecisionCardProps) {
-  const gt = useGT();
   const node = useRef<HTMLElement>(null);
   const titleId = useId();
   const anchor = decisionAnchor(card);
@@ -118,11 +117,11 @@ export function DecisionCard({
         <div data-decision-receipt="" role="status">
           <CheckIcon aria-hidden />
           <span>
-            {threadLabel ? gt`Sent to ${{ threadLabel }}` : <T>Sent to thread</T>}
+            {threadLabel ? `Sent to ${threadLabel}` : "Sent to thread"}
             {actions.unsavedReceipts.has(card.receipt.eventId) && (
               <>
                 {" · "}
-                <T>Receipt couldn’t be saved.</T>
+                Receipt couldn’t be saved.
               </>
             )}
           </span>
@@ -150,8 +149,6 @@ function OpenControls({
   readonly threadLink?: ReactNode;
   readonly canSend: boolean;
 }) {
-  const gt = useGT();
-  const m = useMessages();
   const [panel, setPanel] = useState<Panel | null>(null);
   const [text, setText] = useState("");
   const [note, setNote] = useState("");
@@ -165,9 +162,9 @@ function OpenControls({
   const { candidate } = card;
   const isPersonal = candidate.owner === "personal";
   const options = keyOptions(candidate.options ?? []);
-  const snoozeLabel = gt`Snooze`;
-  const dismissLabel = gt`Dismiss`;
-  const handledLabel = gt`Mark handled`;
+  const snoozeLabel = "Snooze";
+  const dismissLabel = "Dismiss";
+  const handledLabel = "Mark handled";
 
   const panelType = panel?.type;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves DOM focus to the visible panel after it commits
@@ -209,14 +206,14 @@ function OpenControls({
     try {
       action();
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : gt`Couldn’t update this decision.`);
+      setError(failure instanceof Error ? failure.message : "Couldn’t update this decision.");
     }
   }
 
   async function confirm(confirmation: Extract<Panel, { type: "confirm" }>) {
     if (sendingRef.current || !canSend) return;
     if (confirmation.revision !== revision(card)) {
-      setError(gt`This decision changed. Review the latest details before sending a reply.`);
+      setError("This decision changed. Review the latest details before sending a reply.");
       return;
     }
     sendingRef.current = true;
@@ -225,7 +222,7 @@ function OpenControls({
     try {
       await actions.send(card, confirmation.request);
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : gt`Couldn’t send the reply.`);
+      setError(failure instanceof Error ? failure.message : "Couldn’t send the reply.");
     }
     sendingRef.current = false;
     setSending(false);
@@ -291,7 +288,7 @@ function OpenControls({
               <span aria-hidden> › </span>
             </>
           )}
-          {m(kindLabels[candidate.kind])}
+          {kindLabels[candidate.kind]}
         </p>
         {candidate.summary && <p>{candidate.summary}</p>}
         {candidate.draftText && <p data-decision-draft="">{candidate.draftText}</p>}
@@ -318,7 +315,7 @@ function OpenControls({
                   onClick={() => switchPanel({ type: "reply" })}
                 >
                   <ReplyIcon aria-hidden />
-                  {options.length ? gt`Other…` : gt`Reply`}
+                  {options.length ? "Other…" : "Reply"}
                 </button>
               </>
             )}
@@ -341,7 +338,7 @@ function OpenControls({
           {panel?.type === "reply" && (
             <>
               <label>
-                <T>Reply</T>
+                Reply
                 <textarea
                   value={text}
                   maxLength={8_192}
@@ -356,14 +353,14 @@ function OpenControls({
                   disabled={!text.trim()}
                   onClick={() => prepare(text)}
                 >
-                  <T>Review reply</T>
+                  Review reply
                 </button>
               </div>
             </>
           )}
           {panel?.type === "confirm" && (
             <>
-              <p>{threadLabel ? gt`Send to ${{ threadLabel }}?` : <T>Send to owning thread?</T>}</p>
+              <p>{threadLabel ? `Send to ${threadLabel}?` : "Send to owning thread?"}</p>
               <p data-decision-draft="">{panel.request.text}</p>
               <div data-decision-actions="">
                 <button
@@ -372,7 +369,7 @@ function OpenControls({
                   disabled={sending || !canSend}
                   onClick={() => void confirm(panel)}
                 >
-                  {sending ? gt`Sending…` : gt`Confirm and send`}
+                  {sending ? "Sending…" : "Confirm and send"}
                 </button>
               </div>
             </>
@@ -380,9 +377,7 @@ function OpenControls({
           {panel?.type === "dismiss" && (
             <>
               <fieldset>
-                <legend>
-                  <T>Dismiss reason</T>
-                </legend>
+                <legend>Dismiss reason</legend>
                 {dismissReasons.map((value) => (
                   <label key={value} data-decision-reason="">
                     <input
@@ -391,12 +386,12 @@ function OpenControls({
                       checked={reason === value}
                       onChange={() => setReason(value)}
                     />
-                    {m(reasonLabels[value])}
+                    {reasonLabels[value]}
                   </label>
                 ))}
               </fieldset>
               <label>
-                <T>Note (optional)</T>
+                Note (optional)
                 <textarea
                   value={note}
                   maxLength={1_024}
@@ -411,20 +406,20 @@ function OpenControls({
                   disabled={!reason}
                   onClick={() => reason && apply(() => actions.dismiss(card, reason, note))}
                 >
-                  <T>Dismiss decision</T>
+                  Dismiss decision
                 </button>
               </div>
             </>
           )}
           {panel?.type === "snooze" && (
-            <div data-decision-actions="" role="group" aria-label={gt`Snooze for`}>
+            <div data-decision-actions="" role="group" aria-label="Snooze for">
               {snoozeOptions.map(({ label, delay }) => (
                 <button
                   type="button"
                   key={delay}
                   onClick={() => apply(() => actions.snooze(card, Date.now() + delay))}
                 >
-                  {m(label)}
+                  {label}
                 </button>
               ))}
             </div>
@@ -436,13 +431,13 @@ function OpenControls({
                 data-primary=""
                 onClick={() => apply(() => actions.markHandled(card))}
               >
-                <T>Confirm handled</T>
+                Confirm handled
               </button>
             </div>
           )}
           {panel && (
             <button type="button" disabled={sending} onClick={() => switchPanel(null)}>
-              <T>Cancel</T>
+              Cancel
             </button>
           )}
           {error && <p role="alert">{error}</p>}

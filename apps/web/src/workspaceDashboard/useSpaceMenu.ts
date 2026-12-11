@@ -1,7 +1,7 @@
+/* oxlint-disable t3code/no-untranslated-copy -- Workspace dashboard copy is English-only. */
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { useNavigate, useParams } from "@tanstack/react-router";
-import { useGT } from "gt-react";
 import type { MouseEvent } from "react";
 
 import { useSidebar } from "../components/ui/sidebar";
@@ -14,7 +14,6 @@ import type { Space } from "./model";
 
 /** T3's project menu for a Space, and its actions for the Space's own page. */
 export function useSpaceMenu(space: Space) {
-  const gt = useGT();
   const navigate = useNavigate();
   const newThread = useNewThreadHandler();
   const { setOpenMobile } = useSidebar();
@@ -54,15 +53,15 @@ export function useSpaceMenu(space: Space) {
     const clicked = await settlePromise(() =>
       api.contextMenu.show(
         [
-          { id: "new-thread", label: gt`New thread` },
+          { id: "new-thread", label: "New thread" },
           ...(canPin
             ? [
                 space.pinned
-                  ? { id: "pin", label: gt`Unpin project`, icon: "pin-off" }
-                  : { id: "pin", label: gt`Pin project`, icon: "pin" },
+                  ? { id: "pin", label: "Unpin project", icon: "pin-off" }
+                  : { id: "pin", label: "Pin project", icon: "pin" },
               ]
             : []),
-          { id: "settings", label: gt`Project settings`, icon: "settings" },
+          { id: "settings", label: "Project settings", icon: "settings" },
         ],
         { x: event.clientX, y: event.clientY },
         contextMenuSourceOf(event),

@@ -1,10 +1,10 @@
+/* oxlint-disable t3code/no-untranslated-copy -- Workspace dashboard copy is English-only. */
 import styles from "./pulse.module.css";
 import type { DeviceSession, EnvironmentId } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { formatPercent, formatTokens, formatUsd, makeWindow } from "@t3tools/shared/usageFormat";
 import { useAtomMount } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
-import { T, Var, useGT, useLocale } from "gt-react";
 import {
   ActivityIcon,
   ArrowUpRightIcon,
@@ -52,7 +52,7 @@ function FeedStatus({ title, loading }: { title: ReactNode; loading: boolean }) 
   return (
     <div className={styles["pulse-row"]}>
       <span>{title}</span>
-      <small>{loading ? <T>Loading…</T> : <T>Offline</T>}</small>
+      <small>{loading ? "Loading…" : "Offline"}</small>
     </div>
   );
 }
@@ -72,7 +72,7 @@ function SessionLink({
       to="/$environmentId/$threadId"
       params={buildThreadRouteParams(ref)}
     >
-      {shell?.title || <T>Open thread</T>}
+      {shell?.title || "Open thread"}
       <ArrowUpRightIcon />
     </Link>
   );
@@ -103,9 +103,7 @@ function EnvironmentDevices({
     return (
       <div className={styles["pulse-row"]}>
         <span>{label}</span>
-        <small>
-          <T>Loading devices…</T>
-        </small>
+        <small>Loading devices…</small>
       </div>
     );
   const hosts = pulseDeviceHosts(state);
@@ -113,9 +111,7 @@ function EnvironmentDevices({
     return (
       <div className={styles["pulse-row"]}>
         <span>{label}</span>
-        <small>
-          <T>No device hosts</T>
-        </small>
+        <small>No device hosts</small>
       </div>
     );
   return hosts.map(({ host, devices, missing }) => (
@@ -143,7 +139,7 @@ function EnvironmentDevices({
                 />
               ))
             ) : (
-              <small>{device.booted ? <T>Free</T> : <T>Shut down</T>}</small>
+              <small>{device.booted ? "Free" : "Shut down"}</small>
             )}
           </div>
         </div>
@@ -154,15 +150,13 @@ function EnvironmentDevices({
           key={JSON.stringify([session.deviceId, session.threadId])}
         >
           <span>{session.deviceId}</span>
-          <small>
-            <T>Outside current inventory</T>
-          </small>
+          <small>Outside current inventory</small>
           <SessionLink environmentId={environmentId} session={session} />
         </div>
       ))}
       {!devices.length && !missing.length && (
         <p className={styles["pulse-empty"]}>
-          {state.hostStatuses[host.id]?.detail || <T>No devices reported</T>}
+          {state.hostStatuses[host.id]?.detail || "No devices reported"}
         </p>
       )}
     </div>
@@ -170,8 +164,7 @@ function EnvironmentDevices({
 }
 
 function UsagePanel({ report, loading }: { report: PulseReport | null; loading: boolean }) {
-  const locale = useLocale();
-  const gt = useGT();
+  const locale = useFormattingLocale();
   const [range, setRange] = useState(() => ({ days: 7, window: makeWindow(7) }));
   const [machineId, setMachineId] = useState<EnvironmentId | null>(null);
   const { environments } = useEnvironments();
@@ -183,13 +176,11 @@ function UsagePanel({ report, loading }: { report: PulseReport | null; loading: 
   const allUnpriced =
     usage.merged.models.length > 0 && usage.merged.models.every(isModelCostUnknown);
   return (
-    <Panel title={<T>Model gateway</T>}>
+    <Panel title="Model gateway">
       <div className={styles["pulse-row"]}>
-        <strong>
-          <T>Model usage</T>
-        </strong>
+        <strong>Model usage</strong>
         <select
-          aria-label={gt`Machine`}
+          aria-label="Machine"
           value={machineId ?? ""}
           onChange={(event) =>
             setMachineId(
@@ -198,7 +189,7 @@ function UsagePanel({ report, loading }: { report: PulseReport | null; loading: 
             )
           }
         >
-          <option value="">{gt`All machines`}</option>
+          <option value="">All machines</option>
           {environments.map((env) => (
             <option key={env.environmentId} value={env.environmentId}>
               {env.label}
@@ -206,20 +197,20 @@ function UsagePanel({ report, loading }: { report: PulseReport | null; loading: 
           ))}
         </select>
         <select
-          aria-label={gt`Date range`}
+          aria-label="Date range"
           value={range.days}
           onChange={(event) => {
             const days = Number(event.target.value);
             setRange({ days, window: makeWindow(days, undefined, days === 1 ? "hour" : "day") });
           }}
         >
-          <option value={1}>{gt`24 hours`}</option>
-          <option value={7}>{gt`7 days`}</option>
-          <option value={30}>{gt`30 days`}</option>
+          <option value={1}>24 hours</option>
+          <option value={7}>7 days</option>
+          <option value={30}>30 days</option>
         </select>
         <button
           type="button"
-          aria-label={gt`Refresh usage`}
+          aria-label="Refresh usage"
           className={styles["pulse-refresh"]}
           onClick={() => {
             const nextWindow = makeWindow(range.days, undefined, range.days === 1 ? "hour" : "day");
@@ -237,31 +228,23 @@ function UsagePanel({ report, loading }: { report: PulseReport | null; loading: 
       ))}
       {usage.isPartial || usage.isPending ? (
         <p role="status" className={styles["pulse-empty"]}>
-          <T>Loading usage…</T>
+          Loading usage…
         </p>
       ) : answered ? (
         <>
           <div className={styles["pulse-figures"]}>
             <div>
-              <small>
-                <T>Spend</T>
-              </small>
-              <strong>
-                {allUnpriced ? <T>Unpriced</T> : formatUsd(usage.merged.costUsd, locale)}
-              </strong>
+              <small>Spend</small>
+              <strong>{allUnpriced ? "Unpriced" : formatUsd(usage.merged.costUsd, locale)}</strong>
             </div>
             <div>
-              <small>
-                <T>Tokens</T>
-              </small>
+              <small>Tokens</small>
               <strong>{formatTokens(usage.merged.totalTokens, locale)}</strong>
             </div>
           </div>
           {!allUnpriced && usage.merged.costQuality.unpricedShare > 0 ? (
             <p className={styles["pulse-empty"]}>
-              <T>
-                API estimate excludes <Var>{unpricedShare}</Var> unpriced records.
-              </T>
+              API estimate excludes {unpricedShare} unpriced records.
             </p>
           ) : null}
           {usage.merged.models.map((model) => (
@@ -275,7 +258,7 @@ function UsagePanel({ report, loading }: { report: PulseReport | null; loading: 
               </div>
               <span>{formatTokens(model.totalTokens, locale)}</span>
               <span>
-                {isModelCostUnknown(model) ? <T>Unpriced</T> : formatUsd(model.costUsd, locale)}
+                {isModelCostUnknown(model) ? "Unpriced" : formatUsd(model.costUsd, locale)}
               </span>
               <small>
                 {isModelCostUnknown(model) ? null : formatPercent(model.costShare, 1, locale)}
@@ -284,17 +267,15 @@ function UsagePanel({ report, loading }: { report: PulseReport | null; loading: 
           ))}
         </>
       ) : failures.length === 0 ? (
-        <p className={styles["pulse-empty"]}>
-          <T>No usage reported</T>
-        </p>
+        <p className={styles["pulse-empty"]}>No usage reported</p>
       ) : null}
       {report?.gateway ? (
         <GatewayReport rows={report.gateway} />
       ) : (
-        <FeedStatus loading={loading} title={<T>Gateway caps and errors</T>} />
+        <FeedStatus loading={loading} title="Gateway caps and errors" />
       )}
       <Link to="/usage" className={[styles["pulse-row"], styles["pulse-link"]].join(" ")}>
-        <T>Open usage</T>
+        Open usage
         <ArrowUpRightIcon />
       </Link>
     </Panel>
@@ -319,7 +300,7 @@ function Shipping() {
       }),
     );
   return (
-    <Panel title={<T>Open pull requests</T>}>
+    <Panel title="Open pull requests">
       {rows.map(({ pull, title, thread }) => (
         <Link
           className={styles["pulse-row"]}
@@ -342,17 +323,12 @@ function Shipping() {
           <ArrowUpRightIcon />
         </Link>
       ))}
-      {rows.length === 0 && (
-        <p className={styles["pulse-empty"]}>
-          <T>No open pull requests</T>
-        </p>
-      )}
+      {rows.length === 0 && <p className={styles["pulse-empty"]}>No open pull requests</p>}
     </Panel>
   );
 }
 
 export function PulsePage() {
-  const gt = useGT();
   const formattingLocale = useFormattingLocale();
   const now = useNowMinute() + ":00.000Z";
   const { environments } = useEnvironments();
@@ -362,13 +338,13 @@ export function PulsePage() {
   const [tab, setTab] = useState<PulseTab>("devices");
   const connected = environments.filter((env) => env.connection.phase === "connected");
   const tabs: ReadonlyArray<readonly [PulseTab, string]> = [
-    ["all", gt`All`],
-    ["machines", gt`Machines`],
-    ["devices", gt`Devices`],
-    ["usage", gt`Usage`],
-    ["wallets", gt`Wallets`],
-    ["analytics", gt`Analytics`],
-    ["shipping", gt`Shipping`],
+    ["all", "All"],
+    ["machines", "Machines"],
+    ["devices", "Devices"],
+    ["usage", "Usage"],
+    ["wallets", "Wallets"],
+    ["analytics", "Analytics"],
+    ["shipping", "Shipping"],
   ];
   const lowWallets = report?.wallets?.filter((wallet) => wallet.low).length ?? 0;
   const counts: Partial<Record<PulseTab, { count: number; alert?: boolean }>> = {
@@ -386,19 +362,17 @@ export function PulsePage() {
   }
   return (
     <SidebarInset
-      {...workspaceAreaProps("space", 1, gt`Pulse`)}
+      {...workspaceAreaProps("space", 1, "Pulse")}
       role="main"
       className="relative h-dvh min-h-0 min-w-0 overflow-hidden overscroll-y-none"
     >
       {isElectron ? <WorkspacePageHeader electron /> : null}
       <div className={styles["pulse-canvas"]} data-workspace-pulse="">
         <div className={styles["pulse-content"]}>
-          <h1>
-            <T>Pulse</T>
-          </h1>
+          <h1>Pulse</h1>
           <div className={styles["pulse-intro"]}>
             <p>
-              <T>Live across your machines, wallets, sites, and GitHub</T> ·{" "}
+              Live across your machines, wallets, sites, and GitHub ·{" "}
               <time dateTime={now}>
                 {new Date(now).toLocaleTimeString(formattingLocale, {
                   hour: "2-digit",
@@ -412,15 +386,15 @@ export function PulsePage() {
               <button
                 type="button"
                 className={styles["pulse-refresh"]}
-                aria-label={gt`Refresh Pulse`}
+                aria-label="Refresh Pulse"
                 onClick={refresh}
               >
                 <RefreshCwIcon />
-                <T>Refresh</T>
+                Refresh
               </button>
             )}
           </div>
-          <nav className={styles["pulse-nav"]} aria-label={gt`Pulse sections`}>
+          <nav className={styles["pulse-nav"]} aria-label="Pulse sections">
             {tabs.map(([key, title]) => (
               <button
                 key={key}
@@ -435,39 +409,29 @@ export function PulsePage() {
             ))}
           </nav>
           {shows("machines") && (
-            <Panel title={<T>Machines</T>}>
+            <Panel title="Machines">
               {environments.map((env) => (
                 <div key={env.environmentId} className={styles["pulse-row"]}>
                   <LaptopIcon />
                   <span>{env.label}</span>
-                  <small>
-                    {env.connection.phase === "connected" ? <T>Connected</T> : <T>Offline</T>}
-                  </small>
+                  <small>{env.connection.phase === "connected" ? "Connected" : "Offline"}</small>
                 </div>
               ))}
-              {!environments.length && (
-                <p className={styles["pulse-empty"]}>
-                  <T>No linked machines</T>
-                </p>
-              )}
+              {!environments.length && <p className={styles["pulse-empty"]}>No linked machines</p>}
             </Panel>
           )}
           {shows("devices") && (
             <section className={styles["pulse-panel"]}>
-              <h2>
-                <T>Devices &amp; test hub</T>
-              </h2>
+              <h2>Devices &amp; test hub</h2>
               <div className={styles["pulse-surface"]}>
                 {report?.phone ? (
                   <PhoneReport phone={report.phone} />
                 ) : (
-                  <FeedStatus loading={loading} title={<T>Phone status</T>} />
+                  <FeedStatus loading={loading} title="Phone status" />
                 )}
               </div>
               <div className={styles["pulse-surface"]}>
-                <h3>
-                  <T>Simulators &amp; emulators</T>
-                </h3>
+                <h3>Simulators &amp; emulators</h3>
                 {connected.map((env) => (
                   <EnvironmentDevices
                     key={env.environmentId}
@@ -476,56 +440,52 @@ export function PulsePage() {
                   />
                 ))}
                 {!connected.length && (
-                  <p className={styles["pulse-empty"]}>
-                    <T>No connected machines</T>
-                  </p>
+                  <p className={styles["pulse-empty"]}>No connected machines</p>
                 )}
               </div>
               <div className={styles["pulse-surface"]}>
                 {report?.ledger ? (
                   <LedgerReport slots={report.ledger} />
                 ) : (
-                  <FeedStatus loading={loading} title={<T>Device ledger</T>} />
+                  <FeedStatus loading={loading} title="Device ledger" />
                 )}
               </div>
             </section>
           )}
           {shows("usage") && <UsagePanel report={report} loading={loading} />}
           {shows("wallets") && (
-            <Panel title={<T>Wallets &amp; subscriptions</T>}>
+            <Panel title="Wallets & subscriptions">
               {loading ? (
-                <p className={styles["pulse-empty"]}>
-                  <T>Loading…</T>
-                </p>
+                <p className={styles["pulse-empty"]}>Loading…</p>
               ) : (
                 <WalletReport wallets={report?.wallets} subscriptions={report?.subscriptions} />
               )}
             </Panel>
           )}
           {shows("analytics") && (
-            <Panel title={<T>Website analytics</T>}>
+            <Panel title="Website analytics">
               {report?.sites ? (
                 <AnalyticsReport sites={report.sites} />
               ) : (
-                <FeedStatus loading={loading} title={<T>Website traffic</T>} />
+                <FeedStatus loading={loading} title="Website traffic" />
               )}
             </Panel>
           )}
           {shows("shipping") && <Shipping />}
           {tab === "all" && (
-            <Panel title={<T>Services</T>}>
+            <Panel title="Services">
               {report?.services ? (
                 report.services.map((service) => (
                   <div key={service.name} className={styles["pulse-row"]}>
                     <ActivityIcon />
                     <span>{service.name}</span>
                     <small className={service.healthy ? undefined : styles["pulse-warning"]}>
-                      {service.healthy ? <T>Running</T> : <T>Crashed</T>}
+                      {service.healthy ? "Running" : "Crashed"}
                     </small>
                   </div>
                 ))
               ) : (
-                <FeedStatus loading={loading} title={<T>Service status</T>} />
+                <FeedStatus loading={loading} title="Service status" />
               )}
             </Panel>
           )}

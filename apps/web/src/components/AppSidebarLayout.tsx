@@ -5,6 +5,7 @@ import {
   useEffect,
   useState,
   useSyncExternalStore,
+  type ComponentType,
   type CSSProperties,
   type ReactNode,
 } from "react";
@@ -41,8 +42,6 @@ import {
 } from "../panelAnimations";
 import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
-import { WorkspaceDecisionsProvider } from "../workspaceDashboard/WorkspaceDecisions";
-import { useWorkspaceRail } from "../workspaceDashboard/WorkspaceDashboard";
 import ThreadSidebar from "./Sidebar";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
 import { isAppModalPage } from "./sidebar/mainAppLocation";
@@ -67,7 +66,6 @@ import {
 } from "./ui/sidebar";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { registerCommands, registerMenuAction } from "../shortcuts/dispatcher";
-import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
 import { resolveThreadRouteRef } from "../threadRoutes";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
@@ -320,7 +318,13 @@ function registerAppShellCommands(router: AnyRouter, shellElement: Element): () 
   };
 }
 
-function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
+function SidebarControl({
+  showSidebar,
+  hasInlineTrigger,
+}: {
+  readonly showSidebar: boolean;
+  readonly hasInlineTrigger: boolean;
+}) {
   const gt = useGT();
   const router = useRouter();
   const usagePageOpen = useLocation({ select: (location) => location.pathname === "/usage" });
@@ -328,8 +332,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   const { toggleSidebar, isMobile } = useSidebar();
   const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
   const isSidebarVisible = useSidebarVisibility();
-  // The open rail shows its own toggle. This one stays mounted to take focus as the rail collapses.
-  const railHasTrigger = isSidebarVisible && !isMobile;
+  const hideTrigger = hasInlineTrigger && isSidebarVisible && !isMobile;
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
   const stageBackdropVariant = useSidebarStageBackdropVariant(environmentIdentificationMode);
   const shortcutLabel = shortcutLabelForCommand(keybindings, "sidebar.toggle", {
@@ -397,7 +400,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
       className={cn(
         "pointer-events-none fixed left-[var(--workspace-controls-left)] top-[var(--workspace-controls-top)] z-50 flex h-[var(--workspace-topbar-height)] items-center",
         mobileSidebarSheetMounted && "hidden",
-        railHasTrigger && "opacity-0",
+        hideTrigger && "opacity-0",
       )}
       data-sidebar-control=""
     >
@@ -407,13 +410,12 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
             <SidebarTrigger
               variant={isSidebarVisible && stageBackdropVariant ? "media-navigation" : "ghost"}
               className={cn(
-                "pointer-events-auto",
-                railHasTrigger && "pointer-events-none",
+                hideTrigger ? "pointer-events-none" : "pointer-events-auto",
                 isSidebarVisible && stageBackdropVariant && "relative top-auto translate-y-0",
               )}
               aria-label={gt`Toggle main sidebar`}
-              aria-hidden={railHasTrigger || undefined}
-              tabIndex={railHasTrigger ? -1 : undefined}
+              aria-hidden={hideTrigger || undefined}
+              tabIndex={hideTrigger ? -1 : undefined}
             />
           }
           label={
@@ -431,9 +433,15 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
 export function AppSidebarLayout({
   children,
   showSidebar = true,
+  sidebar: SidebarContent = ThreadSidebar,
+  sidebarAttributes,
+  hasInlineTrigger = false,
 }: {
   children: ReactNode;
   showSidebar?: boolean;
+  sidebar?: ComponentType<{ routeReveal: SidebarRouteReveal }>;
+  sidebarAttributes?: Record<`data-${string}`, string | undefined>;
+  hasInlineTrigger?: boolean;
 }) {
   const gt = useGT();
   const sidebarArea = workspaceAreaProps("sidebar", 0, gt`Threads`);
@@ -446,7 +454,6 @@ export function AppSidebarLayout({
   // The rendered route, not the location: a navigation moves the location one commit before
   // its route renders, and suppressing from there rendered the outgoing thread once more.
   const renderedPathname = useMatches({ select: (matches) => matches.at(-1)?.pathname ?? "" });
-  const { shownTarget } = useShownThreadRouteTarget();
   const panelAnimationsSuppressed = usePanelNavigationSuppression(
     renderedPathname,
     panelAnimationsActive,
@@ -485,71 +492,46 @@ export function AppSidebarLayout({
 
   return (
     <PanelAnimationSuppressionProvider value={panelAnimationsSuppressed}>
-      <WorkspaceDecisionsProvider>
-        <SidebarProvider
-          className="h-dvh! min-h-0!"
-          data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
-          data-workspace-home={showSidebar ? "" : undefined}
-          data-workspace-chat={shownTarget ? "" : undefined}
-          data-home-window-controls={isMacosDesktop && !isWindowFullscreen ? "" : undefined}
-          storageKey="chat_thread_sidebar_open"
-          style={sidebarProviderStyle}
-        >
-          {showSidebar ? (
-            <>
-              <SidebarBrandWidthProbe isElectron={isElectron} onWidthChange={setBrandWidth} />
-              <Sidebar
-                side="left"
-                collapsible="offcanvas"
-                data-app-sidebar=""
-                {...sidebarArea}
-                role="navigation"
-                aria-label={gt`Threads`}
-                resizable={{
-                  collapseOnResize: true,
-                  maxWidth: sidebarMaximumWidth,
-                  minWidth: sidebarMinimumWidth,
-                  shouldAcceptWidth: ({ currentWidth, nextWidth, wrapper }) =>
-                    nextWidth <= currentWidth ||
-                    wrapper.clientWidth - nextWidth >= THREAD_MAIN_CONTENT_MIN_WIDTH,
-                  storageKey: THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
-                  onResize: setSidebarWidth,
-                }}
-                style={windowControlsInsetStyle}
-              >
-                <WorkspaceSidebar routeReveal={sidebarRouteReveal} />
-                <SidebarRail onDoubleClick={resetSidebarWidth} />
-              </Sidebar>
-            </>
-          ) : null}
-          {children}
-          <BackgroundThreadAnnouncer />
-          <SidebarControl showSidebar={showSidebar} />
-          {isElectron ? <HistorySwipeNavigation /> : null}
-        </SidebarProvider>
-      </WorkspaceDecisionsProvider>
+      <SidebarProvider
+        className="h-dvh! min-h-0!"
+        data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
+        {...sidebarAttributes}
+        data-window-controls-inset={isMacosDesktop && !isWindowFullscreen ? "" : undefined}
+        storageKey="chat_thread_sidebar_open"
+        style={sidebarProviderStyle}
+      >
+        {showSidebar ? (
+          <>
+            <SidebarBrandWidthProbe isElectron={isElectron} onWidthChange={setBrandWidth} />
+            <Sidebar
+              side="left"
+              collapsible="offcanvas"
+              data-app-sidebar=""
+              {...sidebarArea}
+              role="navigation"
+              aria-label={gt`Threads`}
+              resizable={{
+                collapseOnResize: true,
+                maxWidth: sidebarMaximumWidth,
+                minWidth: sidebarMinimumWidth,
+                shouldAcceptWidth: ({ currentWidth, nextWidth, wrapper }) =>
+                  nextWidth <= currentWidth ||
+                  wrapper.clientWidth - nextWidth >= THREAD_MAIN_CONTENT_MIN_WIDTH,
+                storageKey: THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
+                onResize: setSidebarWidth,
+              }}
+              style={windowControlsInsetStyle}
+            >
+              <SidebarContent routeReveal={sidebarRouteReveal} />
+              <SidebarRail onDoubleClick={resetSidebarWidth} />
+            </Sidebar>
+          </>
+        ) : null}
+        {children}
+        <BackgroundThreadAnnouncer />
+        <SidebarControl showSidebar={showSidebar} hasInlineTrigger={hasInlineTrigger} />
+        {isElectron ? <HistorySwipeNavigation /> : null}
+      </SidebarProvider>
     </PanelAnimationSuppressionProvider>
-  );
-}
-
-function WorkspaceSidebar({ routeReveal }: { readonly routeReveal: SidebarRouteReveal }) {
-  const rail = useWorkspaceRail();
-  const { isMobile, setOpenMobile } = useSidebar();
-  return (
-    <div
-      data-workspace-home-rail=""
-      onClick={(event) => {
-        const { currentTarget, target } = event;
-        if (!isMobile || !(target instanceof Element) || !currentTarget.contains(target)) return;
-        if (
-          target.closest(
-            "a, :is([data-home-rail-brand], [data-home-rail-quick], [data-home-rail-nav]) button",
-          )
-        )
-          setOpenMobile(false);
-      }}
-    >
-      <ThreadSidebar routeReveal={routeReveal} rail={rail} />
-    </div>
   );
 }
