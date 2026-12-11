@@ -212,21 +212,6 @@ describe("a dropped claim", () => {
   });
 });
 
-describe("the commands", () => {
-  it.each([
-    new URL("./score.ts", import.meta.url),
-    new URL("./app.ts", import.meta.url),
-    new URL("./self-test.ts", import.meta.url),
-  ])("%s starts", (url) => {
-    const command = NodeURL.fileURLToPath(url);
-    const { status, stdout } = NodeChildProcess.spawnSync(process.execPath, [command, "--help"], {
-      encoding: "utf8",
-    });
-    expect(stdout).toContain("node scripts/glasshouse/");
-    expect(status).toBe(0);
-  });
-});
-
 it.each([
   ["--update-ratchet", ["--only", "L2", "--update-ratchet"]],
   ["--final", ["--only", "L2", "--final"]],

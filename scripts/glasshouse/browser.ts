@@ -19,7 +19,12 @@ export const launchBrowser = (options: LaunchOptions = {}): Promise<Browser> =>
     handleSIGTERM: false,
     handleSIGHUP: false,
     // Below every way a page has to send something.
-    args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"],
+    args: [
+      "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+      // The headless shell knows only the first name of this switch, and Chromium only the second.
+      "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+      "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+    ],
   });
 
 /** Opens a signed-in browser whose feeds are the fixtures. */

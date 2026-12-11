@@ -95,8 +95,8 @@ export const FILES = {
   video: "walkthrough.mp4",
 };
 
-/** Two seconds of silence: 8-bit samples, 8,000 a second. */
-const SAMPLES = Buffer.alloc(16_000, 128);
+/** Two seconds of a 1 kHz tone: 8-bit samples, 8,000 a second. */
+const SAMPLES = Buffer.alloc(16_000, Uint8Array.of(96, 96, 96, 96, 160, 160, 160, 160));
 const WAV_HEAD = Buffer.from(
   "UklGRgAAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=",
   "base64",

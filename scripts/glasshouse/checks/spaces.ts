@@ -268,6 +268,7 @@ appCheck("spaces/survives-rollover", async (t) => {
     Chats: () => chatOrder(t, [child.title]),
   };
   const tabs = Object.entries(contents);
+  const badge = (thread: Thread) => row(t, thread.title).getByText("Lead", { exact: true });
   const read = async (list: () => Promise<ReadonlyArray<string>>) =>
     [...new Set(await list())].toSorted().join(", ");
   await openSpace(t, dune);
@@ -279,11 +280,11 @@ appCheck("spaces/survives-rollover", async (t) => {
       return before.get(tab);
     }, `the Space has no ${tab} of its first lead`);
   }
+  await t.see(badge(first), "the first lead as the lead");
 
   const next = await t.thread(dune, "Dune lead", "Take over");
   await backend.dispatch({ type: "thread.unpin", threadId: first.threadId });
   await pin(next);
-  const badge = (thread: Thread) => row(t, thread.title).getByText("Lead", { exact: true });
   await t.see(badge(next), "the new lead");
   await t.gone(badge(first), "the first lead as the lead");
   for (const [tab, list] of tabs) {
@@ -380,13 +381,22 @@ feedCheck("spaces/inline-previews", async (t) => {
   await open(FILES.html);
   await t.see(preview.frameLocator("iframe").getByText("Preview heading"), "the HTML page");
   await open(FILES.audio);
-  await t.see(preview.locator("audio, [aria-label*=lay]"), "the audio player");
+  const play = preview
+    .locator("audio[controls]")
+    .or(preview.getByRole("button", { name: /^play\b/i }))
+    .filter({ visible: true });
+  await t.see(play, "the audio's playback controls");
+  await play.first().press("Space");
   const audio = preview.locator("audio").first();
-  await audio.evaluate((node) => (node as HTMLAudioElement).play().catch(() => undefined));
   await t.eventually(
     () => audio.evaluate((node) => (node as HTMLAudioElement).currentTime > 0),
     "the audio does not play",
   );
+  const audible = await audio.evaluate((node) => {
+    const { muted, volume } = node as HTMLAudioElement;
+    return !muted && volume > 0;
+  });
+  assert(audible, "the audio is muted");
   await open(FILES.pdf);
   await t.see(preview.getByText(PDF_WORDS), "the PDF's words", 8_000);
 });
