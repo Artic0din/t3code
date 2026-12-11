@@ -42,7 +42,7 @@ import {
 import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import { WorkspaceDecisionsProvider } from "../workspaceDashboard/WorkspaceDecisions";
-import { useIsLeadChat, WorkspaceHomeRail } from "../workspaceDashboard/WorkspaceDashboard";
+import { useWorkspaceRail } from "../workspaceDashboard/WorkspaceDashboard";
 import ThreadSidebar from "./Sidebar";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
 import { isAppModalPage } from "./sidebar/mainAppLocation";
@@ -67,6 +67,7 @@ import {
 } from "./ui/sidebar";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { registerCommands, registerMenuAction } from "../shortcuts/dispatcher";
+import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
 import { resolveThreadRouteRef } from "../threadRoutes";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
@@ -319,13 +320,7 @@ function registerAppShellCommands(router: AnyRouter, shellElement: Element): () 
   };
 }
 
-function SidebarControl({
-  showSidebar,
-  home,
-}: {
-  readonly showSidebar: boolean;
-  readonly home: boolean;
-}) {
+function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   const gt = useGT();
   const router = useRouter();
   const usagePageOpen = useLocation({ select: (location) => location.pathname === "/usage" });
@@ -333,6 +328,8 @@ function SidebarControl({
   const { toggleSidebar, isMobile } = useSidebar();
   const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
   const isSidebarVisible = useSidebarVisibility();
+  // The open rail shows its own toggle. This one stays mounted to take focus as the rail collapses.
+  const railHasTrigger = isSidebarVisible && !isMobile;
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
   const stageBackdropVariant = useSidebarStageBackdropVariant(environmentIdentificationMode);
   const shortcutLabel = shortcutLabelForCommand(keybindings, "sidebar.toggle", {
@@ -400,19 +397,23 @@ function SidebarControl({
       className={cn(
         "pointer-events-none fixed left-[var(--workspace-controls-left)] top-[var(--workspace-controls-top)] z-50 flex h-[var(--workspace-topbar-height)] items-center",
         mobileSidebarSheetMounted && "hidden",
+        railHasTrigger && "opacity-0",
       )}
       data-sidebar-control=""
     >
-      {showSidebar && !(home && isSidebarVisible && !isMobile) ? (
+      {showSidebar ? (
         <SharedTooltipTrigger
           render={
             <SidebarTrigger
               variant={isSidebarVisible && stageBackdropVariant ? "media-navigation" : "ghost"}
               className={cn(
                 "pointer-events-auto",
+                railHasTrigger && "pointer-events-none",
                 isSidebarVisible && stageBackdropVariant && "relative top-auto translate-y-0",
               )}
               aria-label={gt`Toggle main sidebar`}
+              aria-hidden={railHasTrigger || undefined}
+              tabIndex={railHasTrigger ? -1 : undefined}
             />
           }
           label={
@@ -444,14 +445,8 @@ export function AppSidebarLayout({
     usePanelAnimationSettings();
   // The rendered route, not the location: a navigation moves the location one commit before
   // its route renders, and suppressing from there rendered the outgoing thread once more.
-  const renderedMatch = useMatches({ select: (matches) => matches.at(-1) });
-  const renderedPathname = renderedMatch?.pathname ?? "";
-  const leadChat = useIsLeadChat(resolveThreadRouteRef(renderedMatch?.params ?? {}));
-  const workspaceRail =
-    leadChat ||
-    renderedMatch?.routeId === "/_chat/" ||
-    renderedPathname.startsWith("/spaces") ||
-    renderedPathname === "/pulse";
+  const renderedPathname = useMatches({ select: (matches) => matches.at(-1)?.pathname ?? "" });
+  const { shownTarget } = useShownThreadRouteTarget();
   const panelAnimationsSuppressed = usePanelNavigationSuppression(
     renderedPathname,
     panelAnimationsActive,
@@ -483,9 +478,7 @@ export function AppSidebarLayout({
       : {}
   ) as CSSProperties;
   const sidebarProviderStyle = {
-    "--sidebar-width": workspaceRail
-      ? "256px"
-      : `${clampThreadSidebarWidth(sidebarWidth, sidebarMinimumWidth, sidebarMaximumWidth)}px`,
+    "--sidebar-width": `${clampThreadSidebarWidth(sidebarWidth, sidebarMinimumWidth, sidebarMaximumWidth)}px`,
     "--panel-animation-duration": `${panelAnimationDurationMs}ms`,
     ...windowControlsInsetStyle,
   } as CSSProperties;
@@ -496,11 +489,9 @@ export function AppSidebarLayout({
         <SidebarProvider
           className="h-dvh! min-h-0!"
           data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
-          data-workspace-lead-chat={leadChat ? "" : undefined}
-          data-workspace-home={workspaceRail ? "" : undefined}
-          data-home-window-controls={
-            workspaceRail && isMacosDesktop && !isWindowFullscreen ? "" : undefined
-          }
+          data-workspace-home={showSidebar ? "" : undefined}
+          data-workspace-chat={shownTarget ? "" : undefined}
+          data-home-window-controls={isMacosDesktop && !isWindowFullscreen ? "" : undefined}
           storageKey="chat_thread_sidebar_open"
           style={sidebarProviderStyle}
         >
@@ -514,30 +505,26 @@ export function AppSidebarLayout({
                 {...sidebarArea}
                 role="navigation"
                 aria-label={gt`Threads`}
-                resizable={
-                  workspaceRail
-                    ? false
-                    : {
-                        collapseOnResize: true,
-                        maxWidth: sidebarMaximumWidth,
-                        minWidth: sidebarMinimumWidth,
-                        shouldAcceptWidth: ({ currentWidth, nextWidth, wrapper }) =>
-                          nextWidth <= currentWidth ||
-                          wrapper.clientWidth - nextWidth >= THREAD_MAIN_CONTENT_MIN_WIDTH,
-                        storageKey: THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
-                        onResize: setSidebarWidth,
-                      }
-                }
+                resizable={{
+                  collapseOnResize: true,
+                  maxWidth: sidebarMaximumWidth,
+                  minWidth: sidebarMinimumWidth,
+                  shouldAcceptWidth: ({ currentWidth, nextWidth, wrapper }) =>
+                    nextWidth <= currentWidth ||
+                    wrapper.clientWidth - nextWidth >= THREAD_MAIN_CONTENT_MIN_WIDTH,
+                  storageKey: THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
+                  onResize: setSidebarWidth,
+                }}
                 style={windowControlsInsetStyle}
               >
-                <WorkspaceSidebarContents home={workspaceRail} routeReveal={sidebarRouteReveal} />
-                {!workspaceRail ? <SidebarRail onDoubleClick={resetSidebarWidth} /> : null}
+                <WorkspaceSidebar routeReveal={sidebarRouteReveal} />
+                <SidebarRail onDoubleClick={resetSidebarWidth} />
               </Sidebar>
             </>
           ) : null}
           {children}
           <BackgroundThreadAnnouncer />
-          <SidebarControl showSidebar={showSidebar} home={workspaceRail} />
+          <SidebarControl showSidebar={showSidebar} />
           {isElectron ? <HistorySwipeNavigation /> : null}
         </SidebarProvider>
       </WorkspaceDecisionsProvider>
@@ -545,13 +532,24 @@ export function AppSidebarLayout({
   );
 }
 
-function WorkspaceSidebarContents({
-  home,
-  routeReveal,
-}: {
-  readonly home: boolean;
-  readonly routeReveal: SidebarRouteReveal;
-}) {
-  const { isMobile } = useSidebar();
-  return home && !isMobile ? <WorkspaceHomeRail /> : <ThreadSidebar routeReveal={routeReveal} />;
+function WorkspaceSidebar({ routeReveal }: { readonly routeReveal: SidebarRouteReveal }) {
+  const rail = useWorkspaceRail();
+  const { isMobile, setOpenMobile } = useSidebar();
+  return (
+    <div
+      data-workspace-home-rail=""
+      onClick={(event) => {
+        const { currentTarget, target } = event;
+        if (!isMobile || !(target instanceof Element) || !currentTarget.contains(target)) return;
+        if (
+          target.closest(
+            "a, :is([data-home-rail-brand], [data-home-rail-quick], [data-home-rail-nav]) button",
+          )
+        )
+          setOpenMobile(false);
+      }}
+    >
+      <ThreadSidebar routeReveal={routeReveal} rail={rail} />
+    </div>
+  );
 }

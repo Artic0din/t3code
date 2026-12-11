@@ -961,6 +961,21 @@ const SIDEBAR_AUTO_SCROLL: AutoScrollOptions = { threshold: { x: 0, y: 0.05 }, a
 
 const SIDEBAR_DRAG_LABEL_HEIGHT = 24;
 
+// The rail lists chats as one-line titles.
+const RAIL_ROW_LAYOUT = resolveSidebarRowLayout({
+  top: ["title:truncate", "time"],
+  hidden: [
+    "projectIcon",
+    "projectName",
+    "environment",
+    "branch",
+    "terminals",
+    "pullRequest",
+    "issues",
+    "agents",
+    "subagents",
+  ],
+});
 const threadSearchResultId = (index: number) => `sidebar-thread-search-result-${index}`;
 
 // Continuations that outlive a render read the open thread from the router.
@@ -974,7 +989,13 @@ function readRouteThreadKey(router: AnyRouter): string | null {
   return ref === null ? null : scopedThreadKey(ref);
 }
 
-export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReveal }) {
+export default function Sidebar({
+  routeReveal,
+  rail,
+}: {
+  routeReveal: SidebarRouteReveal;
+  rail?: { readonly header: ReactNode; readonly sections: ReactNode };
+}) {
   const gt = useGT();
   const messages = useMessages();
   const {
@@ -1250,7 +1271,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const stayOnRouteThread = (threadKey: string) =>
     setDepartingThreadKey((current) => (current === threadKey ? null : current));
   const showProjectEnvironments = projectGroupsSpanEnvironments(projectGroups);
-  const rowLayout = resolveSidebarRowLayout(storedRowLayout);
+  const rowLayout = rail ? RAIL_ROW_LAYOUT : resolveSidebarRowLayout(storedRowLayout);
   const scopedProjectGroups = revealWidensScope ? [] : chosenProjectGroups;
   const scopedProjectRefs = scopedProjectGroups.flatMap((project) => project.memberProjectRefs);
   const scopedProjectKeys = revealWidensScope ? null : chosenScopeProjectKeys;
@@ -3499,56 +3520,58 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ? shortcutLabelForCommand(keybindings, "chat.newLocal")
       : undefined);
   const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
+  const threadHeader = (
+    <SidebarGroup className="z-[1]">
+      <SidebarThreadHeader
+        hasProjects={projectGroups.length > 0}
+        projectScope={
+          <SidebarProjectScopeMenu
+            scopeGroups={scopeGroups}
+            scopedProjectGroups={scopedProjectGroups}
+            projectScopeKeys={projectScopeKeys}
+            showProjectEnvironments={showProjectEnvironments}
+            primaryEnvironmentId={primaryEnvironmentId}
+            environmentMachineById={environmentMachineById}
+            keybindings={keybindings}
+            onSetProjectScopeKeys={setProjectScopeKeys}
+            onToggleProjectScopeKey={toggleProjectScopeKey}
+            onOpenProjectSettings={openProjectSettings}
+            onOpenAddProject={openAddProjectCommandPalette}
+          />
+        }
+        onNewThread={handleNewThreadClick}
+        newThreadDisabled={projects.length === 0}
+        newThreadShortcutLabel={newThreadShortcutLabel}
+        newThreadInProjectShortcutLabel={newThreadInProjectShortcutLabel}
+        showNewThreadInProjectHint={
+          !shouldCreateNewThreadInCurrentProject(false, scopeGroups.length, projectGroups.length)
+        }
+        searchInputRef={threadSearchInputRef}
+        searchQuery={threadSearchQuery}
+        onSearchQueryChange={(value) => {
+          setThreadSearchQuery(value);
+          setScrollActiveSearchResult(true);
+          setSearchHighlightKey(null);
+        }}
+        onSearchKeyDown={handleThreadSearchKeyDown}
+        isSearching={isSearchingThreads}
+        searchResultCount={threadSearchResults.length}
+        activeSearchResultIndex={activeSearchResultIndex}
+        onClearSearch={clearThreadSearch}
+      />
+    </SidebarGroup>
+  );
   return (
     <SidebarFolderDrop>
-      <SidebarChromeHeader isElectron={isElectron} />
+      {rail?.header ?? <SidebarChromeHeader isElectron={isElectron} />}
       <SidebarContent
         ref={sidebarContentRef}
         className="min-h-full"
         fixedHeader={
-          <SidebarGroup className="z-[1]">
-            <SidebarThreadHeader
-              hasProjects={projectGroups.length > 0}
-              projectScope={
-                <SidebarProjectScopeMenu
-                  scopeGroups={scopeGroups}
-                  scopedProjectGroups={scopedProjectGroups}
-                  projectScopeKeys={projectScopeKeys}
-                  showProjectEnvironments={showProjectEnvironments}
-                  primaryEnvironmentId={primaryEnvironmentId}
-                  environmentMachineById={environmentMachineById}
-                  keybindings={keybindings}
-                  onSetProjectScopeKeys={setProjectScopeKeys}
-                  onToggleProjectScopeKey={toggleProjectScopeKey}
-                  onOpenProjectSettings={openProjectSettings}
-                  onOpenAddProject={openAddProjectCommandPalette}
-                />
-              }
-              onNewThread={handleNewThreadClick}
-              newThreadDisabled={projects.length === 0}
-              newThreadShortcutLabel={newThreadShortcutLabel}
-              newThreadInProjectShortcutLabel={newThreadInProjectShortcutLabel}
-              showNewThreadInProjectHint={
-                !shouldCreateNewThreadInCurrentProject(
-                  false,
-                  scopeGroups.length,
-                  projectGroups.length,
-                )
-              }
-              searchInputRef={threadSearchInputRef}
-              searchQuery={threadSearchQuery}
-              onSearchQueryChange={(value) => {
-                setThreadSearchQuery(value);
-                setScrollActiveSearchResult(true);
-                setSearchHighlightKey(null);
-              }}
-              onSearchKeyDown={handleThreadSearchKeyDown}
-              isSearching={isSearchingThreads}
-              searchResultCount={threadSearchResults.length}
-              activeSearchResultIndex={activeSearchResultIndex}
-              onClearSearch={clearThreadSearch}
-            />
-          </SidebarGroup>
+          <>
+            {isSearchingThreads ? null : rail?.sections}
+            {threadHeader}
+          </>
         }
       >
         <SidebarGroup className="flex-1" role="presentation">
@@ -4165,7 +4188,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ) : null}
         </SidebarGroup>
       </SidebarContent>
-      <SidebarChromeFooter />
+      <SidebarChromeFooter labelled={rail !== undefined} />
     </SidebarFolderDrop>
   );
 }

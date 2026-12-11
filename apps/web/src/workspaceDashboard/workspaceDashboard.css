@@ -2,6 +2,14 @@
 [data-workspace-home-rail],
 [data-workspace-area="home"],
 [data-workspace-area="space"] {
+  --sidebar: var(--home-rail);
+  --sidebar-foreground: var(--contrast-foreground);
+  --sidebar-muted-foreground: var(--contrast-muted-foreground);
+  --sidebar-border: var(--contrast-border);
+  --sidebar-control-surface: var(--home-rail-button);
+  --sidebar-row-hover: var(--contrast-accent);
+  --sidebar-row-active: var(--home-rail-active);
+  --sidebar-row-selected: var(--home-rail-active);
   --home-rail: light-dark(#f4f2f0, #1b1a1d);
   --home-rail-button: light-dark(#fff, #202022);
   --home-rail-active: light-dark(#e3e1dd, #2c2c2e);
@@ -408,15 +416,13 @@
   min-height: 0;
   flex: 1;
   flex-direction: column;
-  padding: 8px 8px 0;
   background: var(--home-rail);
   color: var(--foreground);
   font-size: 13px;
   line-height: 18px;
 }
 [data-home-rail-brand],
-[data-home-rail-quick],
-[data-home-rail-footer] {
+[data-home-rail-quick] {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -445,8 +451,7 @@
   font-size: 13px;
   line-height: 1;
 }
-[data-home-rail-icon],
-[data-home-rail-footer] > a:not(:first-child) {
+[data-home-rail-icon] {
   display: grid;
   width: 26px;
   min-height: 28px;
@@ -454,12 +459,15 @@
   border-radius: 7px;
   color: var(--muted-foreground);
 }
-[data-workspace-home-rail] svg {
+:is([data-home-rail-brand], [data-home-rail-quick], [data-home-rail-nav], [data-home-rail-sections])
+  svg {
   width: 15px;
   height: 15px;
   flex-shrink: 0;
 }
-[data-workspace-home-rail] :not([data-home-space-row] *) > svg {
+:is([data-home-rail-brand], [data-home-rail-quick], [data-home-rail-nav], [data-home-rail-sections])
+  :not([data-home-space-row] *)
+  > svg {
   color: var(--muted-foreground);
 }
 [data-home-rail-quick] {
@@ -488,8 +496,7 @@
   gap: 1px;
   margin-top: 12px;
 }
-[data-home-rail-nav] > *,
-[data-home-rail-footer] > a:first-child {
+[data-home-rail-nav] > * {
   display: flex;
   min-height: 30px;
   align-items: center;
@@ -504,23 +511,38 @@
 }
 [data-home-rail-nav] > :hover,
 [data-home-rail-icon]:hover,
-[data-home-rail-footer] a:hover,
 [data-home-rail-quick] button:hover {
   background: var(--accent);
 }
-[data-home-rail-scroll] {
-  min-height: 0;
-  flex: 1;
-  margin-top: 15px;
-  overflow: auto;
-  scrollbar-width: thin;
+:is([data-home-rail-brand], [data-home-rail-quick], [data-home-rail-nav]) {
+  margin-inline: 8px;
 }
-[data-home-rail-scroll] details + details {
+[data-home-rail-brand] {
+  margin-top: 8px;
+}
+[data-home-rail-sections] {
+  margin-top: 15px;
+  padding-inline: 8px;
+}
+/* The chats scroll on their own, so opening one never hides what needs an answer. */
+[data-home-rail-scroll] {
+  /* Half of what the rail's fixed rows leave, so Recents always keeps the other half. */
+  max-height: max(120px, calc((100dvh - 390px) / 2));
+  overflow: auto;
+  scrollbar-width: none;
+}
+:has(> [data-home-rail-sections] > [data-home-rail-recents]:not([open])) + div {
+  visibility: hidden;
+}
+[data-workspace-home-rail] [data-sidebar="footer"] [data-sidebar="menu"] {
+  gap: 0;
+}
+[data-home-rail-sections] :is(details, [data-home-rail-scroll]) + details {
   margin-top: 13px;
   padding-top: 10px;
   border-top: 1px solid var(--border);
 }
-[data-home-rail-scroll] summary {
+[data-home-rail-sections] summary {
   display: flex;
   height: 31px;
   align-items: center;
@@ -530,17 +552,17 @@
   font-size: 12px;
   cursor: pointer;
 }
-[data-home-rail-scroll] summary::-webkit-details-marker {
+[data-home-rail-sections] summary::-webkit-details-marker {
   display: none;
 }
-[data-home-rail-scroll] summary svg {
+[data-home-rail-sections] summary svg {
   width: 12px;
   height: 12px;
 }
-[data-home-rail-scroll] details:not([open]) summary svg {
+[data-home-rail-sections] details:not([open]) summary svg {
   rotate: -90deg;
 }
-[data-home-rail-scroll] summary b {
+[data-home-rail-sections] summary b {
   color: var(--warning);
   font-size: 11px;
   font-weight: 550;
@@ -593,15 +615,6 @@
 }
 [data-home-space-row] [data-home-attention-dot] {
   margin-inline-start: auto;
-}
-[data-home-rail-footer] {
-  min-height: 45px;
-  border-top: 1px solid var(--border);
-  color: var(--muted-foreground);
-  font-size: 12px;
-}
-[data-home-rail-footer] > a:first-child {
-  flex: 1;
 }
 
 @container (max-width: 735px) {
@@ -942,20 +955,11 @@
 [data-home-rail-space]:has([data-status="active"]) > [data-home-attention-dot] {
   opacity: 0;
 }
-[data-home-recent] {
-  display: block;
-  padding: 6px 14px 6px 24px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 13px;
-}
 @media (min-width: 768px) {
-  [data-workspace-lead-chat] {
-    --background: light-dark(#fdfbf9, #141316);
+  [data-workspace-chat] {
     --chat-canvas: var(--background);
   }
-  [data-workspace-lead-chat] > [data-slot="sidebar-inset"],
+  [data-workspace-home] > [data-slot="sidebar-inset"]:where(:not([data-workspace-home-shell])),
   [data-workspace-area="space"] {
     margin: 8px 8px 8px 0;
     height: calc(100dvh - 16px);
@@ -963,13 +967,13 @@
     border-radius: 12px;
     background: var(--background);
   }
-  [data-workspace-lead-chat] [data-user-message-bubble] {
+  [data-workspace-chat] [data-user-message-bubble] {
     border-radius: 17px;
     background: #087ffc;
     color: white;
     border-color: transparent;
   }
-  [data-workspace-lead-chat] [data-message-role="assistant"] [data-thread-find-text="true"] {
+  [data-workspace-chat] [data-message-role="assistant"] [data-thread-find-text="true"] {
     width: fit-content;
     max-width: min(100%, 68ch);
     position: relative;
@@ -977,9 +981,7 @@
     padding: 10px 14px;
     border-radius: 17px;
   }
-  [data-workspace-lead-chat]
-    [data-message-role="assistant"]
-    [data-thread-find-text="true"]::before {
+  [data-workspace-chat] [data-message-role="assistant"] [data-thread-find-text="true"]::before {
     content: "";
     position: absolute;
     bottom: 0;
@@ -995,19 +997,19 @@
 }
 
 @media (min-width: 768px) {
-  [data-workspace-lead-chat] {
+  [data-workspace-home] {
     --workspace-controls-top: calc(env(titlebar-area-y, 0px) + 9px);
   }
-  [data-workspace-lead-chat] [data-workspace-titlebar-controls] {
+  [data-workspace-home] [data-workspace-titlebar-controls] {
     margin-inline-end: 9px;
   }
-  [data-workspace-lead-chat] [data-user-message-bubble] {
+  [data-workspace-chat] [data-user-message-bubble] {
     position: relative;
     margin-inline-end: 6px;
     --muted-foreground: #f0f6ff;
     --contrast-muted-foreground: #f0f6ff;
   }
-  [data-workspace-lead-chat] [data-user-message-bubble]::after {
+  [data-workspace-chat] [data-user-message-bubble]::after {
     content: "";
     pointer-events: none;
     position: absolute;
