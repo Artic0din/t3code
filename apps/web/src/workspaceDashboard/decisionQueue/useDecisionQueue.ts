@@ -12,6 +12,7 @@ import {
   type DecisionFeedback,
 } from "./feed";
 import {
+  discardFeedback,
   flushDecisionFeedback,
   mergeDecisionHistory,
   persistDecisionDisposition,
@@ -20,6 +21,7 @@ import {
   restoreHiddenDecisions,
   subscribeToDecisionHistory,
   waitingAnswers,
+  type UnsentFeedback,
 } from "./history";
 import {
   buildDecisionQueue,
@@ -35,6 +37,7 @@ import {
 
 const noCandidates: readonly DecisionCandidate[] = [];
 const noAnswers: DecisionFeed["answers"] = [];
+const nothingUnsent: UnsentFeedback = { unsaved: 0, refused: [] };
 const noHistory: readonly DecisionDisposition[] = [];
 const unavailable = "This decision has changed or is no longer open.";
 
@@ -80,15 +83,17 @@ function loadWaiting(storage: Storage | undefined) {
 async function sendWaiting(
   storage: Storage | undefined,
   path: string | undefined,
-  origin: string,
   signal: AbortSignal,
-) {
-  if (!path) return 0;
+): Promise<UnsentFeedback> {
+  if (!path) return nothingUnsent;
   try {
-    return await flushDecisionFeedback(storage ?? window.localStorage, path, origin, signal);
+    const target = storage ?? window.localStorage;
+    const origin = await feedOrigin();
+    if (origin === null) return { unsaved: waitingAnswers(target).length, refused: [] };
+    return await flushDecisionFeedback(target, path, origin, signal);
   } catch {
     // Stopped, or this device can't keep answers, so none are waiting.
-    return 0;
+    return nothingUnsent;
   }
 }
 
@@ -103,9 +108,29 @@ async function keepFeedback(
     // This device can't keep the answers, so this is their only chance to be sent.
     console.error("Couldn’t keep answers for the decision feed", error);
     const origin = await feedOrigin();
+    if (origin === null) return;
     const { signal } = new AbortController();
     for (const item of items) await postDecisionFeedback(path, origin, item, signal);
   }
+}
+
+/** Runs `task` one at a time. Asking again while it runs makes it run once more afterwards. */
+function oneAtATime(task: () => Promise<void>) {
+  let running = false;
+  let again = false;
+  return async () => {
+    again = true;
+    if (running) return;
+    running = true;
+    try {
+      while (again) {
+        again = false;
+        await task();
+      }
+    } finally {
+      running = false;
+    }
+  };
 }
 
 async function whileSending(pending: Set<string>, key: string, send: () => Promise<void>) {
@@ -128,8 +153,11 @@ export function useDecisionQueue({
     readonly path: string;
     readonly candidates: DecisionFeed["candidates"];
     readonly answers: DecisionFeed["answers"];
+    /** This device's answers when the feed was read. Any since then are newer. */
+    readonly known: ReadonlySet<string>;
   }>();
-  const [trouble, setTrouble] = useState({ outOfDate: false, unsaved: 0 });
+  const [outOfDate, setOutOfDate] = useState(false);
+  const [unsent, setUnsent] = useState(nothingUnsent);
   const refreshNow = useRef<(() => void) | undefined>(undefined);
   const [now, setNow] = useState(Date.now);
   const stored = useSyncExternalStore(
@@ -147,8 +175,12 @@ export function useDecisionQueue({
     feed && feed.path === feedPath
       ? [...providedCandidates, ...feed.candidates]
       : providedCandidates;
-  const answers = feed && feed.path === feedPath ? feed.answers : noAnswers;
-  const history = mergeDecisionHistory([...volatile, ...stored], answers);
+  function newestAnswers(local: readonly DecisionDisposition[]) {
+    if (!feed || feed.path !== feedPath) return noAnswers;
+    const since = local.filter((item) => !feed.known.has(item.eventId));
+    return [...feed.answers, ...since.toReversed()]; // history is newest first
+  }
+  const history = mergeDecisionHistory([...volatile, ...stored], newestAnswers(stored));
   const cards = buildDecisionQueue(candidates, history, now);
   const everyCard = buildDecisionQueue(
     candidates,
@@ -159,32 +191,42 @@ export function useDecisionQueue({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the configured HTTP feed while mounted and after each answer, and aborts on path changes or unmount
   useEffect(() => {
     if (!feedPath && !feedbackPath) return;
-    let active: AbortController | undefined;
-    async function refresh() {
-      active?.abort();
-      active = new AbortController();
-      const { signal } = active;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const send = oneAtATime(async () => {
+      const left = await sendWaiting(storage, feedbackPath, signal);
+      if (!signal.aborted) setUnsent(left);
+    });
+    const read = oneAtATime(async () => {
+      if (!feedPath) return;
+      // The feed may not show these yet, and they are newer than what it does show.
+      const waiting = loadWaiting(storage);
+      const known = new Set(loadHistory(storage).map((item) => item.eventId));
       const origin = await feedOrigin();
-      // Send first, so the poll can't undo what this device just did.
-      const unsaved = await sendWaiting(storage, feedbackPath, origin, signal);
-      const entries = feedPath ? await loadDecisionFeed(feedPath, origin, signal) : null;
+      const entries = origin === null ? null : await loadDecisionFeed(feedPath, origin, signal);
       if (signal.aborted) return;
-      setTrouble({ outOfDate: Boolean(feedPath) && entries === null, unsaved });
+      setOutOfDate(entries === null);
       // A failed poll keeps the open cards, and any reply being typed in them.
-      if (!feedPath || entries === null) return;
+      if (entries === null) return;
+      const shown = new Set(entries.answers.map((item) => item.eventId));
+      const newer = [...waiting, ...loadWaiting(storage)];
       setFeed({
         path: feedPath,
         ...entries,
-        answers: [...entries.answers, ...loadWaiting(storage)],
+        known,
+        answers: [...entries.answers, ...newer.filter((item) => !shown.has(item.eventId))],
       });
       setNow(Date.now());
-    }
-    refreshNow.current = () => void refresh();
+    });
+    refreshNow.current = () => {
+      void send();
+      void read();
+    };
     refreshNow.current();
     const timer = window.setInterval(refreshNow.current, 60_000);
     return () => {
       refreshNow.current = undefined;
-      active?.abort();
+      controller.abort();
       window.clearInterval(timer);
     };
   }, [feedPath, feedbackPath, storage]);
@@ -200,9 +242,10 @@ export function useDecisionQueue({
 
   function checkAvailable(card: OpenDecisionCard) {
     if (inFlight.current.has(card.key)) throw new Error("This reply is already being sent.");
+    const local = loadHistory(storage);
     const active = buildDecisionQueue(
       candidates,
-      mergeDecisionHistory([...volatile, ...loadHistory(storage)], answers),
+      mergeDecisionHistory([...volatile, ...local], newestAnswers(local)),
       Date.now(),
     ).find((entry) => entry.status === "open" && entry.key === card.key);
     if (
@@ -217,6 +260,12 @@ export function useDecisionQueue({
 
   function retry() {
     refreshNow.current?.();
+  }
+
+  function discard() {
+    discardFeedback(storage ?? window.localStorage, unsent.refused);
+    setUnsent({ ...unsent, refused: [] });
+    retry();
   }
 
   function tellFeed(given: DecisionFeed["answers"], items: readonly DecisionFeedback[]) {
@@ -317,6 +366,6 @@ export function useDecisionQueue({
     actions,
     hiddenCount: everyCard.length - cards.length,
     showHidden,
-    trouble: { ...trouble, retry },
+    trouble: { outOfDate, ...unsent, retry, discard },
   };
 }

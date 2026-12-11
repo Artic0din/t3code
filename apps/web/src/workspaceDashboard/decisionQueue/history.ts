@@ -144,30 +144,53 @@ export function waitingAnswers(storage: Storage): readonly DecisionAnswer[] {
   });
 }
 
-/** Sends every kept answer, oldest first, and counts the ones that still aren't saved. */
+export interface UnsentFeedback {
+  /** How many answers may still be saved later. */
+  readonly unsaved: number;
+  /** The answers the feed will never accept. */
+  readonly refused: readonly string[];
+}
+
+/** Sends every kept answer, oldest first, and says which still aren't saved. */
 export async function flushDecisionFeedback(
   storage: Storage,
   path: string,
   origin: string,
   signal: AbortSignal,
   request = fetch,
-): Promise<number> {
+): Promise<UnsentFeedback> {
   async function send() {
     const held = new Set<string>();
+    const refused = new Map<string, string>();
     for (const item of waitingFeedback(storage)) {
       // A card's answers stay in order, because the feed's last one wins.
       if (held.has(item.cardId)) continue;
       const result = await postDecisionFeedback(path, origin, item, signal, request);
       if (result === "offline") break;
-      if (result === "saved") storage.removeItem(feedbackPrefix + item.eventId);
-      if (result === "failed") held.add(item.cardId);
+      if (result === "failed") {
+        held.add(item.cardId);
+        continue;
+      }
+      // A newer answer to the card replaces one the feed won't take.
+      const replaced = refused.get(item.cardId);
+      if (replaced) storage.removeItem(feedbackPrefix + replaced);
+      refused.delete(item.cardId);
+      if (result === "refused") refused.set(item.cardId, item.eventId);
+      else storage.removeItem(feedbackPrefix + item.eventId);
     }
-    return waitingFeedback(storage).length;
+    return {
+      unsaved: waitingFeedback(storage).length - refused.size,
+      refused: [...refused.values()],
+    };
   }
   // One window sends at a time, so no answer goes out twice.
   return globalThis.navigator?.locks
     ? navigator.locks.request("t3.workspace.decision-feedback", { signal }, send)
     : send();
+}
+
+export function discardFeedback(storage: Storage, eventIds: readonly string[]): void {
+  for (const eventId of eventIds) storage.removeItem(feedbackPrefix + eventId);
 }
 
 /** Brings back every dismissed, snoozed and handled decision. Sent receipts stay. */

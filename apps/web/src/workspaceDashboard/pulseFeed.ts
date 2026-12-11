@@ -102,9 +102,10 @@ export async function loadPulseReport(path: string, origin: string, signal: Abor
 
 const pulseReportAtom = Atom.family((path: string) =>
   Atom.make(
-    Effect.promise(async (signal) =>
-      path ? loadPulseReport(path, await feedOrigin(), signal).catch(() => null) : null,
-    ).pipe(
+    Effect.promise(async (signal) => {
+      const origin = path ? await feedOrigin() : null;
+      return origin === null ? null : loadPulseReport(path, origin, signal).catch(() => null);
+    }).pipe(
       Effect.timeout("10 seconds"),
       Effect.orElseSucceed(() => null),
     ),
