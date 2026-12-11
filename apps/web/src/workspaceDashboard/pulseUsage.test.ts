@@ -121,3 +121,47 @@ it.each([
     ).map(({ title }) => title),
   ).toEqual(["Codex · Unknown account"]);
 });
+
+it.each([
+  { accounts: ["Team"], expected: [["Team", 6]] },
+  {
+    accounts: ["Team", "Personal"],
+    expected: [
+      ["Claude Code · Unknown account", 4],
+      ["Claude Code · Unknown account 2", 2],
+    ],
+  },
+])(
+  "attributes path-aware usage when the accounts have no runtime paths ($accounts)",
+  ({ accounts, expected }) => {
+    const paths = [
+      { path: "/fixture/claude", costUsd: 4 },
+      { path: "/fixture/other-claude", costUsd: 2 },
+    ];
+    const env = machine("First", {
+      ...summary,
+      sources: paths.flatMap(({ path: resolvedHomePath }) =>
+        summary.sources.map((source) => ({
+          ...source,
+          fingerprint: { ...source.fingerprint, provider: "claude", resolvedHomePath },
+        })),
+      ),
+      buckets: paths.flatMap(({ path: sourcePath, costUsd }) =>
+        summary.buckets.map((bucket) => ({
+          ...bucket,
+          provider: "claude",
+          sourcePath,
+          costUsd,
+        })),
+      ),
+    });
+    const providers = accounts.map((displayName) => ({
+      instanceId: ProviderInstanceId.make(displayName),
+      driver: ProviderDriverKind.make("claudeAgent"),
+      displayName,
+      enabled: true,
+    }));
+    const groups = pulseUsageGroups([env], new Map([[env.environmentId, providers]]));
+    expect(groups.map(({ title, models }) => [title, models[0]?.costUsd])).toEqual(expected);
+  },
+);

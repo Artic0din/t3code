@@ -101,6 +101,7 @@ const unreachableMachines = Atom.family((key: string) =>
       )?.lastFailure;
       if (
         failure?.failureCause === "origin_unreachable" ||
+        failure?.reason === "endpoint-unavailable" ||
         failure?.reason === "network" ||
         failure?.reason === "timeout" ||
         failure?.reason === "transport"
@@ -511,7 +512,11 @@ export function PulsePage() {
     phase: unreachable.has(env.environmentId) ? ("offline" as const) : env.connection.phase,
   }));
   const offlineMachines = machinePhases.filter((env) => env.phase === "offline");
-  const shipping = usePulseShipping(environments, shows("shipping"), offlineMachines);
+  const shipping = usePulseShipping(
+    environments,
+    shows("shipping"),
+    machinePhases.filter(({ phase }) => phase !== "connected" && phase !== "connecting"),
+  );
 
   const machineSnapshot = JSON.stringify(
     machinePhases.map((env) => [env.environmentId, env.phase]),

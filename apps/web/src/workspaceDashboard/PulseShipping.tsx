@@ -49,10 +49,14 @@ function pullKey(pull: Pick<ShippingPull, "host" | "repository" | "number">) {
 function shippingEntries(
   listed: ReadonlyArray<ShippingPull>,
   threads: ReturnType<typeof useThreadShells>,
+  completeRepositories: ReadonlySet<string>,
 ) {
   const linked = new Map<string, { pull: ShippingPull; at: string }>();
   for (const thread of threads) {
+    if (completeRepositories.has(JSON.stringify([thread.environmentId, thread.projectId])))
+      continue;
     for (const link of visibleThreadPullRequests(thread.pullRequests)) {
+      if (completeRepositories.has(`${link.host}/${link.repository}`.toLowerCase())) continue;
       const at = link.snapshot?.syncedAt ?? link.linkedAt;
       const key = pullKey(link);
       const previous = linked.get(key);
@@ -69,25 +73,12 @@ function shippingEntries(
         },
       });
     }
-    for (const link of [thread.linkedPullRequest, thread.branchPullRequest]) {
-      if (!link) continue;
-      const url = URL.parse(link.url);
-      if (!url || (url.protocol !== "https:" && url.protocol !== "http:")) continue;
-      const pull = {
-        ...link,
-        environmentId: thread.environmentId,
-        host: url.host,
-        title: `${link.repository} #${link.number}`,
-      };
-      const key = pullKey(pull);
-      if (!linked.has(key)) linked.set(key, { pull, at: "" });
-    }
   }
   const byKey = new Map(listed.map((pull) => [pullKey(pull), pull]));
   for (const [key, { pull }] of linked) {
     if (!byKey.has(key)) byKey.set(key, pull);
   }
-  return [...byKey.values()].filter((pull) => pull.state === undefined || pull.state === "open");
+  return [...byKey.values()].filter((pull) => pull.state === "open");
 }
 
 function includesProject(target: Target, environmentId: EnvironmentId, projectId: ProjectId) {
@@ -99,7 +90,7 @@ function includesProject(target: Target, environmentId: EnvironmentId, projectId
 export function usePulseShipping(
   environments: ReadonlyArray<EnvironmentPresentation>,
   visible: boolean,
-  offlineMachines: ReadonlyArray<Pick<EnvironmentPresentation, "environmentId">>,
+  unavailableMachines: ReadonlyArray<Pick<EnvironmentPresentation, "environmentId">>,
 ) {
   const projects = useProjects();
   const threads = useThreadShells(visible);
@@ -130,6 +121,7 @@ export function usePulseShipping(
 
   const issues = new Set<string>();
   const readable = new Set<string>();
+  const completeRepositories = new Set<string>();
   const repositoryKey = (project: (typeof projects)[number]) =>
     project.repositoryIdentity?.canonicalKey?.toLowerCase() ??
     JSON.stringify([project.environmentId, project.id]);
@@ -140,6 +132,8 @@ export function usePulseShipping(
     byEnvironment.set(project.environmentId, group);
   }
   for (const [environmentId, answer] of query.observations) {
+    const singleTarget =
+      targets.filter((target) => target.environmentId === environmentId).length === 1;
     const errors = new Set(answer.errors.map(({ projectId }) => projectId));
     const configured = answer.providers.filter((provider) => provider.configured);
     const unavailable = answer.providers.filter((provider) => !provider.configured);
@@ -152,7 +146,22 @@ export function usePulseShipping(
         !unavailable.some((provider) => provider.projectIds?.includes(project.id)) &&
         configured.some((provider) => provider.projectIds?.includes(project.id) ?? true)
       ) {
-        readable.add(repositoryKey(project));
+        const key = repositoryKey(project);
+        readable.add(key);
+        const repositoryHost = project.repositoryIdentity?.canonicalKey
+          ?.split("/", 1)[0]
+          ?.toLowerCase();
+        if (
+          !answer.truncated &&
+          configured.some(
+            ({ host, projectIds }) =>
+              projectIds?.includes(project.id) ??
+              (singleTarget &&
+                (repositoryHost === undefined || host.toLowerCase() === repositoryHost)),
+          )
+        ) {
+          completeRepositories.add(key);
+        }
       }
     }
   }
@@ -195,7 +204,7 @@ export function usePulseShipping(
       }
     }
   }
-  if (offlineMachines.some((env) => missing(env.environmentId))) {
+  if (unavailableMachines.some((env) => missing(env.environmentId))) {
     issues.add("Some pull request repositories are on offline machines");
   }
 
@@ -208,7 +217,7 @@ export function usePulseShipping(
   );
   const [lastSuccess, setLastSuccess] = useState(0);
   if (successfulAt > lastSuccess) setLastSuccess(successfulAt);
-  const entries = shippingEntries(query.data?.entries ?? [], threads);
+  const entries = shippingEntries(query.data?.entries ?? [], threads, completeRepositories);
   const configured = query.data?.providers.some((provider) => provider.configured) ?? false;
   const truncated =
     query.data?.truncated === true || query.observations.some(([, answer]) => answer.truncated);

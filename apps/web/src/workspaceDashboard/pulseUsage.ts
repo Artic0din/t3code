@@ -140,7 +140,8 @@ export function pulseUsageGroups(
       const sourcePath =
         bucket.sourcePath === undefined ? undefined : normalizedPath(bucket.sourcePath);
       const matching =
-        sourcePath === undefined
+        sourcePath === undefined ||
+        !candidates.some((provider) => provider.runtimePaths !== undefined)
           ? candidates
           : candidates.filter((provider) => providerOwnsPath(provider, sourcePath));
       const instance = matching.length === 1 && matching[0]?.enabled ? matching[0] : undefined;

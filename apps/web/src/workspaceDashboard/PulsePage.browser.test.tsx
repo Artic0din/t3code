@@ -16,6 +16,7 @@ import {
   ThreadId,
   type DeviceServiceState,
   type ServerProvider,
+  type ThreadLinkedPullRequest,
   type UsageSummary,
 } from "@t3tools/contracts";
 import type { EnvironmentPresentation } from "../state/environments";
@@ -59,6 +60,7 @@ const scenario = vi.hoisted(() => ({
     environmentId: EnvironmentId;
     projectId: ProjectId;
     pullRequests: unknown[];
+    branchPullRequest?: ThreadLinkedPullRequest;
   }>,
   list: vi.fn(),
 }));
@@ -295,9 +297,12 @@ it("distinguishes a loading feed, an offline feed, and omitted sections", async 
   );
 });
 
-it("U22: shows unlinked open pull requests from the host list", async () => {
+it("U22: shows live open pull requests and drops stale chat links after a complete refresh", async () => {
   setup();
-  const refresh = vi.fn();
+  let truncated = true;
+  const refresh = vi.fn(() => {
+    truncated = false;
+  });
   const environmentId = EnvironmentId.make("fixture-environment");
   scenario.environments = [
     {
@@ -309,6 +314,7 @@ it("U22: shows unlinked open pull requests from the host list", async () => {
   ];
   const projectId = ProjectId.make("fixture-project");
   const offlineId = EnvironmentId.make("fixture-offline");
+  const otherProjectId = ProjectId.make("other-project");
   scenario.environments = [
     ...scenario.environments,
     {
@@ -329,6 +335,11 @@ it("U22: shows unlinked open pull requests from the host list", async () => {
       environmentId: offlineId,
       repositoryIdentity: { canonicalKey: "example.test/example/demo" },
     },
+    {
+      id: otherProjectId,
+      environmentId,
+      repositoryIdentity: { canonicalKey: "gitlab.test/example/demo" },
+    },
   ];
   const pull = {
     environmentId,
@@ -344,6 +355,12 @@ it("U22: shows unlinked open pull requests from the host list", async () => {
     {
       environmentId: offlineId,
       projectId,
+      branchPullRequest: {
+        projectId,
+        repository: pull.repository,
+        number: 25,
+        url: "https://example.test/example/demo/pull/25",
+      },
       pullRequests: [
         { ...pull, source: "agent", snapshot: { title: "Duplicate linked change", state: "open" } },
         {
@@ -355,6 +372,19 @@ it("U22: shows unlinked open pull requests from the host list", async () => {
         },
       ],
     },
+    {
+      environmentId,
+      projectId: otherProjectId,
+      pullRequests: [
+        {
+          ...pull,
+          host: "gitlab.test",
+          url: "https://gitlab.test/example/demo/-/merge_requests/23",
+          source: "agent",
+          snapshot: { title: "Unread forge change", state: "open" },
+        },
+      ],
+    },
   ];
   const readAt = "2026-12-10T22:00:00.000Z";
   scenario.list.mockImplementation(([target]) => {
@@ -362,9 +392,9 @@ it("U22: shows unlinked open pull requests from the host list", async () => {
     const answer = {
       entries: [pull],
       errors: [],
-      providers: [{ host: "example.test", configured: true, projectIds: [projectId] }],
+      providers: [{ host: "example.test", configured: true }],
       nextCursors: {},
-      truncated: false,
+      truncated,
     };
     return {
       data: answer,
@@ -379,6 +409,7 @@ it("U22: shows unlinked open pull requests from the host list", async () => {
   await screen.getByRole("button", { name: /^Shipping/ }).click();
   expect(scenario.list.mock.calls[0]?.[0]).toEqual([]);
   await expect.element(screen.getByRole("link", { name: /Beta landing page/ })).toBeVisible();
+  expect.soft(screen.getByRole("link", { name: /example\/demo #25/ }).query()).toBeNull();
   await expect.element(screen.getByText("Duplicate linked change")).not.toBeInTheDocument();
   const link = screen.getByRole("link", { name: /Unlinked change/ });
   await expect.element(link).toBeVisible();
@@ -389,7 +420,9 @@ it("U22: shows unlinked open pull requests from the host list", async () => {
   await screen.getByRole("button", { name: "Refresh Pulse" }).click();
   expect(scenario.invalidate).toHaveBeenCalledWith({ environmentId, input: {} });
   expect(refresh).toHaveBeenCalledWith(requests);
-  scenario.list.mockReset();
+  await screen.rerender(<PulsePage />);
+  expect(screen.getByText("Beta landing page").query()).toBeNull();
+  expect(screen.getByText("Unread forge change").query()).not.toBeNull();
 });
 
 it("U5: links to the simulator holder on its owning machine", async () => {
@@ -492,9 +525,10 @@ it("U21: displays connected and offline machines", async () => {
   await screen.rerender(<PulsePage />);
   const retrying = EnvironmentId.make("fixture-retrying");
   const unreachable = EnvironmentId.make("fixture-unreachable");
+  const tunnel = EnvironmentId.make("fixture-tunnel-down");
   scenario.environments = [
     ...scenario.environments,
-    ...[retrying, unreachable].map((environmentId) => ({
+    ...[retrying, unreachable, tunnel].map((environmentId) => ({
       environmentId,
       label: environmentId,
       connection: { phase: "reconnecting" as const },
@@ -511,16 +545,29 @@ it("U21: displays connected and offline machines", async () => {
       }),
     }),
   );
+  const tunnelState = Atom.make(
+    AsyncResult.success({
+      ...AVAILABLE_CONNECTION_STATE,
+      phase: "backoff" as const,
+      lastFailure: new ConnectionTransientError({
+        reason: "endpoint-unavailable",
+        failureCause: "tunnel_down",
+        detail: "The test machine's tunnel is down",
+      }),
+    }),
+  );
   const stateAtom = environmentCatalog.stateAtom;
-  using _state = vi
-    .spyOn(environmentCatalog, "stateAtom")
-    .mockImplementation((id) => (id === unreachable ? unreachableState : stateAtom(id)));
+  using _state = vi.spyOn(environmentCatalog, "stateAtom").mockImplementation((id) => {
+    if (id === unreachable) return unreachableState;
+    if (id === tunnel) return tunnelState;
+    return stateAtom(id);
+  });
   await screen.rerender(<PulsePage />);
   const tab = screen.getByRole("button", { name: "Machines", exact: true });
-  await expect.element(tab).toHaveAttribute("aria-description", "5, 2 alerts");
+  expect(tab.element().getAttribute("aria-description")).toBe("6, 3 alerts");
   await tab.click();
   expect(screen.getByText("Connecting", { exact: true }).elements()).toHaveLength(2);
-  expect(screen.getByText("Offline", { exact: true }).elements()).toHaveLength(2);
+  expect(screen.getByText("Offline", { exact: true }).elements()).toHaveLength(3);
   await expect.element(screen.getByText("Online machine")).toBeVisible();
   await expect.element(screen.getByText("Offline machine")).toBeVisible();
 });
@@ -660,16 +707,16 @@ it("reports a usage source failure and incompatible versions without displaying 
   await expect.element(screen.getByText("Spend", { exact: true })).not.toBeInTheDocument();
 });
 
-it("explains missing forge access and clears the alert when another checkout covers the repository", async () => {
+it("warns about unread repositories after connection fails and clears the warning after a successful read", async () => {
   setup();
-  const machine = (label: string, phase: "connected" | "offline" = "connected") => ({
+  const machine = (label: string, phase: FixtureEnvironment["connection"]["phase"]) => ({
     environmentId: EnvironmentId.make(label),
     label,
     connection: { phase },
     serverConfig: {} as NonNullable<FixtureEnvironment["serverConfig"]>,
   });
-  const first = machine("First machine");
-  const second = machine("Second machine", "offline");
+  const first = machine("First machine", "connected");
+  const second = machine("Second machine", "connecting");
   const projectId = ProjectId.make("shared-project");
   scenario.projects = [first, second].map(({ environmentId }) => ({
     id: projectId,
@@ -708,6 +755,11 @@ it("explains missing forge access and clears the alert when another checkout cov
   await tab.click();
   await expect.element(screen.getByText("GitHub CLI is not signed in")).toBeVisible();
   await expect.element(tab).toHaveAttribute("aria-description", "unavailable, 1 alert");
+  const warning = screen.getByText("Some pull request repositories are on offline machines");
+  expect(warning.query()).toBeNull();
+  scenario.environments = [first, { ...second, connection: { phase: "error" } }];
+  await screen.rerender(<PulsePage />);
+  expect(warning.query()).not.toBeNull();
   scenario.environments = [first, { ...second, connection: { phase: "connected" } }];
   await screen.rerender(<PulsePage />);
   await expect.element(screen.getByText("No open pull requests")).toBeVisible();
