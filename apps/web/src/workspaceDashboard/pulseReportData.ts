@@ -1,23 +1,7 @@
 import type { PulseReport } from "./pulseFeed";
 
-export type PulseSection = Exclude<keyof PulseReport, "version" | "updatedAt" | "notConnected">;
-export type PulseSlot = NonNullable<PulseReport["ledger"]>[number] & {
-  readonly updatedAt?: string | undefined;
-};
-export type PulseGatewayRow = NonNullable<PulseReport["gateway"]>[number] & {
-  readonly models?:
-    | ReadonlyArray<{ readonly model: string; readonly requests: number }>
-    | undefined;
-};
-export type PulseReportData = Omit<
-  PulseReport,
-  "ledger" | "gateway" | "updatedAt" | "notConnected"
-> & {
-  readonly updatedAt?: string | undefined;
-  readonly notConnected?: ReadonlyArray<PulseSection> | undefined;
-  readonly ledger?: ReadonlyArray<PulseSlot> | undefined;
-  readonly gateway?: ReadonlyArray<PulseGatewayRow> | undefined;
-};
+export type PulseSlot = NonNullable<PulseReport["ledger"]>[number];
+export type PulseGatewayRow = NonNullable<PulseReport["gateway"]>[number];
 
 export function pulseAge(timestamp: string, now: string) {
   const elapsedMinutes = Math.floor((Date.parse(now) - Date.parse(timestamp)) / 60_000);

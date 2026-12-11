@@ -2,7 +2,7 @@
 import styles from "./pulse.module.css";
 import { Link } from "@tanstack/react-router";
 import { ArrowUpRightIcon, SmartphoneIcon } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 
 import { useNowMinute } from "../hooks/useNowMinute";
 import { useFormattingLocale } from "../i18n/I18nProvider";
@@ -228,6 +228,7 @@ function gatewayFilterOptions(
 }
 
 export function GatewayReport({ rows }: { rows: ReadonlyArray<PulseGatewayRow> }) {
+  const modelsHeadingId = useId();
   const [selection, setSelection] = useState("");
   const filters = new Map(
     rows
@@ -248,9 +249,8 @@ export function GatewayReport({ rows }: { rows: ReadonlyArray<PulseGatewayRow> }
     const group = groups.get(row.fingerprint) ?? [];
     group.push(row);
     groups.set(row.fingerprint, group);
-    if (row.models === undefined) continue;
     const models = routes.get(row.route) ?? new Map<string, number>();
-    for (const { model, requests } of row.models)
+    for (const { model, requests } of row.models ?? [])
       models.set(model, (models.get(model) ?? 0) + requests);
     routes.set(row.route, models);
   }
@@ -316,9 +316,8 @@ export function GatewayReport({ rows }: { rows: ReadonlyArray<PulseGatewayRow> }
         );
       })}
       {rows.length > 0 && (
-        <>
-          <h3>Top models by route</h3>
-          {routes.size === 0 && <p className={styles["pulse-empty"]}>Not connected</p>}
+        <section aria-labelledby={modelsHeadingId}>
+          <h3 id={modelsHeadingId}>Top models by route</h3>
           {[...routes].map(([route, models]) => (
             <PulseDisclosure key={route} title={route} detail={models.size}>
               {models.size === 0 ? (
@@ -339,7 +338,7 @@ export function GatewayReport({ rows }: { rows: ReadonlyArray<PulseGatewayRow> }
               )}
             </PulseDisclosure>
           ))}
-        </>
+        </section>
       )}
     </>
   );

@@ -161,7 +161,10 @@ function claimSources(
   environments: readonly EnvironmentUsage[],
   sourceKey: (fingerprint: UsageSourceFingerprint) => string,
 ): {
-  readonly ownerScanByFingerprint: ReadonlyMap<string, { readonly source: UsageSource }>;
+  readonly ownerScanByFingerprint: ReadonlyMap<
+    string,
+    { readonly environment: EnvironmentUsage; readonly source: UsageSource }
+  >;
   readonly supplementalBucketsByEnvironment: ReadonlyMap<EnvironmentId, ReadonlySet<UsageBucket>>;
   readonly sessionsByFingerprint: ReadonlyMap<string, number>;
   readonly duplicates: readonly string[];
@@ -245,7 +248,10 @@ function claimSources(
 
 function ownedContribution(
   environment: EnvironmentUsage,
-  ownerScanByFingerprint: ReadonlyMap<string, { readonly source: UsageSource }>,
+  ownerScanByFingerprint: ReadonlyMap<
+    string,
+    { readonly environment: EnvironmentUsage; readonly source: UsageSource }
+  >,
   supplementalBuckets: ReadonlySet<UsageBucket>,
   sessionsByFingerprint: ReadonlyMap<string, number>,
   sourceKey: (fingerprint: UsageSourceFingerprint) => string,
@@ -261,7 +267,8 @@ function ownedContribution(
     const key = sourceKey(source.fingerprint);
     // By source, not environment: one server can reach a directory through two
     // mounts, and only the winning reading may count.
-    if (ownerScanByFingerprint.get(key)?.source === source) {
+    const owner = ownerScanByFingerprint.get(key);
+    if (owner?.environment === environment && owner.source === source) {
       const provider = source.fingerprint.provider;
       ownedProviders.add(provider);
       ownedSources.add(`${provider}\u0000${source.fingerprint.resolvedHomePath}`);
@@ -326,12 +333,10 @@ const EMPTY_MERGED: MergedUsage = {
   contractMismatches: [],
 };
 
-export function mergeUsage(
+export function usageContributions(
   environments: readonly EnvironmentUsage[],
   expectedContractVersion: number,
-): MergedUsage {
-  if (environments.length === 0) return EMPTY_MERGED;
-
+) {
   const current: EnvironmentUsage[] = [];
   const contractMismatches: UsageContractMismatch[] = [];
   for (const environment of environments) {
@@ -362,6 +367,30 @@ export function mergeUsage(
     sessionsByFingerprint,
     duplicates,
   } = claimSources(current, sourceKey);
+
+  const contributions = current.map((environment) => ({
+    environment,
+    ...ownedContribution(
+      environment,
+      ownerScanByFingerprint,
+      supplementalBucketsByEnvironment.get(environment.environmentId) ?? new Set(),
+      sessionsByFingerprint,
+      sourceKey,
+    ),
+  }));
+  return { contributions, contractMismatches, duplicates };
+}
+
+export function mergeUsage(
+  environments: readonly EnvironmentUsage[],
+  expectedContractVersion: number,
+): MergedUsage {
+  if (environments.length === 0) return EMPTY_MERGED;
+
+  const { contributions, contractMismatches, duplicates } = usageContributions(
+    environments,
+    expectedContractVersion,
+  );
 
   let costUsd = 0;
   let uncachedInputTokens = 0;
@@ -413,14 +442,7 @@ export function mergeUsage(
   >();
   const contributingEnvironments: EnvironmentId[] = [];
 
-  for (const environment of current) {
-    const { buckets, sessionsByProvider } = ownedContribution(
-      environment,
-      ownerScanByFingerprint,
-      supplementalBucketsByEnvironment.get(environment.environmentId) ?? new Set(),
-      sessionsByFingerprint,
-      sourceKey,
-    );
+  for (const { environment, buckets, sessionsByProvider } of contributions) {
     if (buckets.length > 0) contributingEnvironments.push(environment.environmentId);
 
     for (const [providerKind, providerSessions] of sessionsByProvider) {

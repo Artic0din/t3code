@@ -1,5 +1,5 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../test/render";
 import {
@@ -10,6 +10,9 @@ import {
   WalletReport,
 } from "./PulseReports";
 import { readPulseReport } from "./pulseFeed";
+import * as clock from "../hooks/useNowMinute";
+
+vi.mock("../hooks/useNowMinute", { spy: true });
 
 it("U13: renders each site's seven-day sparkline", async () => {
   await using screen = await render(<AnalyticsReport sites={sites} />, { router: false }); // No navigation.
@@ -116,7 +119,9 @@ it("U6: shows a ledger slot's age and links its title to the owner", async () =>
     },
     updatedAt: "2026-12-10T22:00:00.000Z",
   } as const;
+  using _now = vi.spyOn(clock, "useNowMinute").mockReturnValue("2026-12-10T22:05");
   await using screen = await render(<LedgerReport slots={[slot]} />);
+  await expect.element(screen.getByRole("time")).toHaveTextContent("5 minutes ago");
   await expect
     .element(screen.getByRole("link", { name: "Waiting for a test" }))
     .toHaveAttribute("href", "/fixture-environment/fixture-thread");
@@ -158,6 +163,27 @@ it("U9: ranks models within routes and respects the gateway filter", async () =>
     .getByRole("combobox", { name: "Filter gateway" })
     .selectOptions(JSON.stringify(["route", "beta"]));
   await expect.element(route).not.toBeInTheDocument();
+});
+
+it("shows gateway routes even when a feed omits their model counts", async () => {
+  await using screen = await render(
+    <GatewayReport
+      rows={[
+        {
+          fingerprint: "12ab34cd",
+          machine: "Fixture",
+          route: "Fast route",
+          requests: 2,
+          cap: 20,
+          errors: 0,
+        },
+      ]}
+    />,
+    { router: false }, // No navigation.
+  );
+  const models = screen.getByRole("region", { name: "Top models by route" });
+  await models.getByRole("button", { name: /Fast route/ }).click();
+  await expect.element(models.getByText("No models reported")).toBeVisible();
 });
 
 const sites = [
@@ -212,13 +238,24 @@ it("U17: flags low credit and links to the billing page", async () => {
 
 it("U18: folds subscriptions behind a counted row", async () => {
   await using screen = await render(
-    <WalletReport subscriptions={[{ name: "Fixture plan", description: "Test subscription" }]} />,
+    <WalletReport
+      subscriptions={[
+        {
+          name: "Fixture plan",
+          description: "Test subscription",
+          billingUrl: "https://example.test/plan",
+        },
+      ]}
+    />,
     { router: false },
   ); // No navigation.
   const fold = screen.getByRole("button", { name: /Subscriptions.*1/ });
   await expect.element(fold).toHaveAttribute("aria-expanded", "false");
   await fold.click();
   await expect.element(screen.getByText("Fixture plan")).toBeVisible();
+  const plan = screen.getByRole("link", { name: "Plan" });
+  await expect.element(plan).toHaveAttribute("href", "https://example.test/plan");
+  await expect.element(plan).toHaveAttribute("target", "_blank");
 });
 
 it("U8: shows requests against a daily cap", async () => {

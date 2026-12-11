@@ -1,8 +1,15 @@
 import { expect, it, vi } from "vite-plus/test";
 import { fakeTimers, render } from "../../test/render";
 import { PulsePage } from "./PulsePage";
+import { environmentCatalog } from "../connection/catalog";
+import {
+  AVAILABLE_CONNECTION_STATE,
+  ConnectionTransientError,
+} from "@t3tools/client-runtime/connection";
+import { AsyncResult, Atom } from "effect/reactivity";
 import {
   EnvironmentId,
+  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   UsageDay,
@@ -12,7 +19,8 @@ import {
   type UsageSummary,
 } from "@t3tools/contracts";
 import type { EnvironmentPresentation } from "../state/environments";
-import type { PulseReportData } from "./pulseReportData";
+import type { AssignableProject } from "../components/pullRequest/pullRequestProjectAssignment.logic";
+import type { PulseReport } from "./pulseFeed";
 
 type FixtureEnvironment = Pick<
   EnvironmentPresentation,
@@ -26,18 +34,32 @@ type FixtureProvider = Pick<
   "instanceId" | "driver" | "enabled" | "displayName" | "runtimePaths"
 >;
 
+const fixtureFingerprint = {
+  provider: "codex",
+  hostId: "fixture",
+  resolvedHomePath: "/fixture",
+  volumeId: "fixture",
+};
+
 const scenario = vi.hoisted(() => ({
   refresh: vi.fn(),
   partial: false,
   hasUsageSource: true,
   error: "",
   loadingReport: false,
-  report: null as PulseReportData | null,
+  report: null as PulseReport | null,
   environments: [] as ReadonlyArray<FixtureEnvironment>,
   deviceState: null as DeviceServiceState | null,
   nativeUsage: null as UsageSummary | null,
   providers: new Map<EnvironmentId, ReadonlyArray<FixtureProvider>>(),
   refreshReport: vi.fn(),
+  invalidate: vi.fn(),
+  projects: [] as AssignableProject[],
+  threads: [] as Array<{
+    environmentId: EnvironmentId;
+    projectId: ProjectId;
+    pullRequests: unknown[];
+  }>,
   list: vi.fn(),
 }));
 
@@ -60,6 +82,14 @@ vi.mock("../state/device", async () => {
     }),
   };
 });
+vi.mock("../state/entities", () => ({
+  useProjects: () => scenario.projects,
+  useThreadShells: () => scenario.threads,
+  useThreadShell: () => null,
+}));
+vi.mock("../state/use-atom-command", () => ({
+  useAtomCommand: () => scenario.invalidate,
+}));
 vi.mock("./pulseFeed", () => ({
   usePulseReport: () => ({
     report: scenario.report,
@@ -68,15 +98,18 @@ vi.mock("./pulseFeed", () => ({
   }),
 }));
 vi.mock("../state/pullRequests", () => ({
-  usePullRequestHostList: (targets: unknown) =>
-    scenario.list(targets) ?? {
+  pullRequestEnvironment: { invalidate: {} },
+  usePullRequestHostList: (targets: unknown) => {
+    const answer = scenario.list(targets) ?? {
       data: null,
       error: null,
       failed: [],
       isPending: false,
       observations: [],
       refresh: vi.fn(),
-    },
+    };
+    return { ...answer, targetObservations: answer.observations };
+  },
 }));
 vi.mock("../state/usage", () => ({
   useUsage: () => ({
@@ -85,15 +118,22 @@ vi.mock("../state/usage", () => ({
         environmentId: "a",
         label: "First",
         summary: scenario.nativeUsage ?? {
+          contractVersion: 6,
+          readAt: "2026-12-10T22:00:00.000Z",
           buckets: [],
-          sources: scenario.hasUsageSource ? [{ status: "ok" }] : [],
+          sources: scenario.hasUsageSource
+            ? [{ status: "ok", fingerprint: fixtureFingerprint, distinctSessions: 0 }]
+            : [],
         },
         error: null,
       },
       {
         environmentId: "b",
         label: "Second",
-        summary: scenario.partial || scenario.error ? null : { buckets: [], sources: [] },
+        summary:
+          scenario.partial || scenario.error
+            ? null
+            : { contractVersion: 6, buckets: [], sources: [] },
         error: scenario.error || null,
       },
     ],
@@ -122,6 +162,9 @@ vi.mock("../state/usage", () => ({
 function setup() {
   scenario.report = null;
   scenario.loadingReport = false;
+  scenario.projects = [];
+  scenario.threads = [];
+  scenario.invalidate.mockReset();
   scenario.partial = false;
   scenario.hasUsageSource = true;
   scenario.error = "";
@@ -139,7 +182,7 @@ it("U7: waits for every machine, then reports totals beside a machine that faile
   scenario.loadingReport = true;
   scenario.partial = true;
   await using screen = await render(<PulsePage />);
-  await expect.element(screen.getByText("Pulse feed · Loading…")).toBeVisible();
+  await expect.element(screen.getByText(/Pulse feed · Loading/)).toBeVisible();
   await expect.element(screen.getByText("Offline", { exact: true })).not.toBeInTheDocument();
   await screen.getByRole("button", { name: /^Usage/ }).click();
   await expect.element(screen.getByText("Loading usage…")).toBeVisible();
@@ -181,45 +224,75 @@ it("U1: shows seven counts and flags crashed services on All", async () => {
   scenario.report = {
     version: 1,
     services: [{ name: "Fixture service", healthy: false }],
-    wallets: [],
+    wallets: [{ name: "Credit A", description: "Prepaid", low: false }],
+    subscriptions: [
+      { name: "Plan A", description: "Monthly" },
+      { name: "Plan B", description: "Monthly" },
+    ],
+    phone: { name: "Phone", system: "Android", locked: false, batteryPercent: 50 },
+    ledger: [
+      { id: "1", title: "Test A", device: "Phone A", state: "active" },
+      { id: "2", title: "Test B", device: "Phone B", state: "queued" },
+    ],
   };
   scenario.loadingReport = false;
   await using screen = await render(<PulsePage />);
   const buttons = screen.getByRole("navigation", { name: "Pulse sections" }).getByRole("button");
   expect(buttons.elements()).toHaveLength(7);
-  await expect.element(screen.getByRole("button", { name: /All.*alert/i })).toBeVisible();
-  await expect.element(screen.getByRole("button", { name: /Wallets.*0/ })).toBeVisible();
   await expect
-    .element(screen.getByRole("button", { name: /Analytics.*not connected/i }))
+    .element(screen.getByRole("button", { name: "All", exact: true }))
+    .toHaveAttribute("aria-description", "6, 2 alerts");
+  await expect
+    .element(screen.getByRole("button", { name: "Wallets", exact: true }))
+    .toHaveAttribute("aria-description", "2");
+  await expect
+    .element(screen.getByRole("button", { name: "Analytics", exact: true }))
+    .toHaveAttribute("aria-description", "not connected");
+  await expect
+    .element(screen.getByRole("button", { name: "Devices" }).getByText("2"))
     .toBeVisible();
-  await screen.getByRole("button", { name: /^All/ }).click();
+  await screen.getByRole("button", { name: "All" }).click();
   await expect.element(screen.getByText("Crashed")).toBeVisible();
 });
 
-it("U2: shows the last successful update and refresh on every tab", async () => {
+it("U2: shows source-specific times and labels undated feeds as read", async () => {
   setup();
   scenario.report = { version: 1, services: [] };
-  scenario.loadingReport = false;
   using _time = fakeTimers({ shouldAdvanceTime: true });
   vi.setSystemTime(new Date("2026-12-10T22:00:00Z"));
   await using screen = await render(<PulsePage />);
+  await expect.element(screen.getByText(/Last read/)).toBeVisible();
   vi.setSystemTime(new Date("2026-12-11T04:00:00Z"));
-  for (const name of [
-    /^All/,
-    /^Machines/,
-    /^Devices/,
-    /^Usage/,
-    /^Wallets/,
-    /^Analytics/,
-    /^Shipping/,
-  ]) {
-    await screen.getByRole("button", { name }).click();
-    await expect
-      .element(screen.getByRole("time"))
-      .toHaveAttribute("datetime", "2026-12-10T22:00:00.000Z");
-    await screen.getByRole("button", { name: "Refresh Pulse" }).click();
-  }
-  expect(scenario.refreshReport).toHaveBeenCalledTimes(7);
+  await screen.getByRole("button", { name: "Shipping" }).click();
+  await expect.element(screen.getByText(/No successful update/)).toBeVisible();
+  await expect.element(screen.getByText(/just now/)).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: "Refresh Pulse" })).toBeVisible();
+});
+
+it("distinguishes a loading feed, an offline feed, and omitted sections", async () => {
+  setup();
+  using env = new DisposableStack();
+  vi.stubEnv("VITE_WORKSPACE_PULSE_PATH", "/test-pulse");
+  env.defer(() => {
+    vi.unstubAllEnvs();
+  });
+  scenario.loadingReport = true;
+  await using screen = await render(<PulsePage />);
+  const ledger = (await screen.getByText("Device ledger").findElement()).parentElement!;
+  expect(ledger.textContent).toContain("Loading");
+  scenario.loadingReport = false;
+  await screen.rerender(<PulsePage />);
+  expect(screen.getByText("Phone status").element().parentElement?.textContent).toContain(
+    "Offline",
+  );
+  expect(screen.getByText("Device ledger").element().parentElement?.textContent).toContain(
+    "Offline",
+  );
+  scenario.report = { version: 1, notConnected: ["phone"] };
+  await screen.rerender(<PulsePage />);
+  expect(screen.getByText("Phone status").element().parentElement?.textContent).toContain(
+    "Not connected",
+  );
 });
 
 it("U22: shows unlinked open pull requests from the host list", async () => {
@@ -234,9 +307,32 @@ it("U22: shows unlinked open pull requests from the host list", async () => {
       serverConfig: {} as NonNullable<FixtureEnvironment["serverConfig"]>,
     },
   ];
+  const projectId = ProjectId.make("fixture-project");
+  const offlineId = EnvironmentId.make("fixture-offline");
+  scenario.environments = [
+    ...scenario.environments,
+    {
+      environmentId: offlineId,
+      label: "Offline machine",
+      connection: { phase: "offline" },
+      serverConfig: null,
+    },
+  ];
+  scenario.projects = [
+    {
+      id: projectId,
+      environmentId,
+      repositoryIdentity: { canonicalKey: "example.test/example/demo" },
+    },
+    {
+      id: projectId,
+      environmentId: offlineId,
+      repositoryIdentity: { canonicalKey: "example.test/example/demo" },
+    },
+  ];
   const pull = {
     environmentId,
-    projectId: "fixture-project",
+    projectId,
     repository: "example/demo",
     host: "example.test",
     number: 23,
@@ -244,45 +340,90 @@ it("U22: shows unlinked open pull requests from the host list", async () => {
     state: "open",
     url: "https://example.test/example/demo/pull/23",
   };
-  scenario.list.mockImplementation((targets: ReadonlyArray<{ input: { limit: number } }>) => {
-    const expanded = targets.some(({ input }) => input.limit > 30);
-    const answer = {
-      entries: expanded
-        ? [
-            pull,
-            {
-              ...pull,
-              number: 22,
-              title: "Older change",
-              url: "https://example.test/example/demo/pull/22",
-            },
-          ]
-        : [pull],
-      errors: [],
-      providers: [],
-      nextCursors: {},
-      truncated: !expanded,
-    };
-    return {
-      data: answer,
-      error: null,
-      failed: [],
-      isPending: false,
-      observations: [[environmentId, answer, 1]],
-      refresh,
-    };
-  });
+  scenario.threads = [
+    {
+      environmentId: offlineId,
+      projectId,
+      pullRequests: [
+        { ...pull, source: "agent", snapshot: { title: "Duplicate linked change", state: "open" } },
+        {
+          ...pull,
+          number: 24,
+          url: "https://example.test/example/demo/pull/24",
+          source: "agent",
+          snapshot: { title: "Beta landing page", state: "open" },
+        },
+      ],
+    },
+  ];
+  const firstRead = "2026-12-10T22:00:00.000Z";
+  const laterRead = "2026-12-11T04:00:00.000Z";
+  let continuationFailed = true;
+  scenario.list.mockImplementation(
+    (targets: ReadonlyArray<{ input: { limit: number; cursors?: object } }>) => {
+      if (!targets.length) return undefined;
+      const continuation = targets.find(({ input }) => input.cursors !== undefined);
+      const expanded = continuation !== undefined && !continuationFailed;
+      const answer = {
+        entries: expanded
+          ? [
+              pull,
+              {
+                ...pull,
+                number: 22,
+                title: "Older change",
+                url: "https://example.test/example/demo/pull/22",
+              },
+            ]
+          : [pull],
+        errors: [],
+        providers: [{ host: "example.test", configured: true, projectIds: [projectId] }],
+        nextCursors: expanded ? {} : { repository: "next" },
+        truncated: !expanded,
+      };
+      return {
+        data: answer,
+        error: null,
+        isPending: false,
+        observations: [
+          [
+            environmentId,
+            answer,
+            Date.parse(continuation ? laterRead : firstRead),
+            continuation ?? targets[0],
+          ],
+        ],
+        failed: continuation && continuationFailed ? [continuation] : [],
+        refresh,
+      };
+    },
+  );
   await using screen = await render(<PulsePage />);
   await screen.getByRole("button", { name: /^Shipping/ }).click();
+  expect(scenario.list.mock.calls[0]?.[0]).toEqual([]);
+  await expect.element(screen.getByRole("link", { name: /Beta landing page/ })).toBeVisible();
+  await expect.element(screen.getByText("Duplicate linked change")).not.toBeInTheDocument();
   const link = screen.getByRole("link", { name: /Unlinked change/ });
   await expect.element(link).toBeVisible();
   expect(new URL((link.element() as HTMLAnchorElement).href).searchParams.get("number")).toBe("23");
   const more = screen.getByRole("button", { name: "Load more" });
   await expect.element(more).toBeVisible();
   await more.click();
+  await expect.element(more).toBeVisible();
+  await expect.element(screen.getByRole("time")).toHaveAttribute("datetime", firstRead);
+  await more.click();
+  expect(refresh).toHaveBeenCalledWith([
+    expect.objectContaining({
+      input: expect.objectContaining({ cursors: { repository: "next" } }),
+    }),
+  ]);
+  continuationFailed = false;
+  await screen.rerender(<PulsePage />);
   await expect.element(screen.getByRole("link", { name: /Older change/ })).toBeVisible();
   await expect.element(link).toBeVisible();
+  await expect.element(screen.getByRole("time")).toHaveAttribute("datetime", laterRead);
   await screen.getByRole("button", { name: "Refresh Pulse" }).click();
+  expect(scenario.invalidate).toHaveBeenCalledWith({ environmentId, input: {} });
   expect(refresh).toHaveBeenCalled();
   scenario.list.mockReset();
 });
@@ -375,7 +516,47 @@ it("U21: displays connected and offline machines", async () => {
     },
   ];
   await using screen = await render(<PulsePage />);
-  await screen.getByRole("button", { name: /Machines, 2, 1 alert/ }).click();
+  scenario.environments = [
+    ...scenario.environments,
+    {
+      environmentId: EnvironmentId.make("fixture-connecting"),
+      label: "Connecting machine",
+      connection: { phase: "connecting" },
+      serverConfig: null,
+    },
+  ];
+  await screen.rerender(<PulsePage />);
+  const retrying = EnvironmentId.make("fixture-retrying");
+  const unreachable = EnvironmentId.make("fixture-unreachable");
+  scenario.environments = [
+    ...scenario.environments,
+    ...[retrying, unreachable].map((environmentId) => ({
+      environmentId,
+      label: environmentId,
+      connection: { phase: "reconnecting" as const },
+      serverConfig: null,
+    })),
+  ];
+  const unreachableState = Atom.make(
+    AsyncResult.success({
+      ...AVAILABLE_CONNECTION_STATE,
+      phase: "backoff" as const,
+      lastFailure: new ConnectionTransientError({
+        reason: "network",
+        detail: "Could not reach the test machine",
+      }),
+    }),
+  );
+  const stateAtom = environmentCatalog.stateAtom;
+  using _state = vi
+    .spyOn(environmentCatalog, "stateAtom")
+    .mockImplementation((id) => (id === unreachable ? unreachableState : stateAtom(id)));
+  await screen.rerender(<PulsePage />);
+  const tab = screen.getByRole("button", { name: "Machines", exact: true });
+  await expect.element(tab).toHaveAttribute("aria-description", "5, 2 alerts");
+  await tab.click();
+  expect(screen.getByText("Connecting", { exact: true }).elements()).toHaveLength(2);
+  expect(screen.getByText("Offline", { exact: true }).elements()).toHaveLength(2);
   await expect.element(screen.getByText("Online machine")).toBeVisible();
   await expect.element(screen.getByText("Offline machine")).toBeVisible();
 });
@@ -384,7 +565,7 @@ it("U1: leaves an explicitly disconnected section without a zero count", async (
   setup();
   scenario.report = { version: 1, sites: [], notConnected: ["sites"] };
   await using screen = await render(<PulsePage />);
-  await screen.getByRole("button", { name: "Analytics, not connected" }).click();
+  await screen.getByRole("button", { name: "Analytics", exact: true }).click();
   await expect.element(screen.getByText("Not connected", { exact: true })).toBeVisible();
   await expect.element(screen.getByText("Visitors (7d)")).not.toBeInTheDocument();
 });
@@ -398,7 +579,7 @@ it("U7: does not display zero spend when usage has no source", async () => {
   await expect.element(screen.getByText("$0.00", { exact: true })).not.toBeInTheDocument();
 });
 
-it("U9: separates native usage for two instances of the same provider", async () => {
+it("keeps both native account groups visible alongside gateway models", async () => {
   setup();
   const environmentId = EnvironmentId.make("a");
   const profiles = [
@@ -457,14 +638,156 @@ it("U9: separates native usage for two instances of the same provider", async ()
     pricing: { status: "fresh", source: "Fixture", fetchedAt: null, knownModels: 2 },
     scanDurationMs: 0,
   };
+  scenario.report = {
+    version: 1,
+    gateway: [
+      {
+        fingerprint: "1a2b3c4d",
+        machine: "Fixture",
+        route: "fixture-route",
+        requests: 1,
+        cap: 4,
+        errors: 0,
+        models: [{ model: "Gateway model", requests: 1 }],
+      },
+    ],
+  };
   await using screen = await render(<PulsePage />);
   await screen.getByRole("button", { name: /^Usage/ }).click();
-  const work = screen.getByRole("button", { name: /Work Codex/ });
-  await expect.element(work).toBeVisible();
-  await work.click();
+  await expect.element(screen.getByText("Work Codex")).toBeVisible();
   await expect.element(screen.getByText("Work model")).toBeVisible();
-  await expect.element(screen.getByText("Personal model")).not.toBeInTheDocument();
-  await screen.getByRole("button", { name: /Personal Codex/ }).click();
   await expect.element(screen.getByText("Personal model")).toBeVisible();
   expect(screen.container.textContent).not.toContain("/fixture/");
+});
+
+it("reports a usage source failure and incompatible versions without displaying zero spend", async () => {
+  setup();
+  scenario.nativeUsage = {
+    contractVersion: 6,
+    readAt: "2026-12-10T22:00:00.000Z",
+    buckets: [],
+    sinceDay: UsageDay.make("2026-12-10"),
+    untilDay: UsageDay.make("2026-12-10"),
+    timeZone: "UTC",
+    pricing: { status: "fresh", source: "Fixture", fetchedAt: null, knownModels: 0 },
+    scanDurationMs: 0,
+    sources: [
+      {
+        status: "failed",
+        message: "Usage directory could not be read",
+        fingerprint: { ...fixtureFingerprint, provider: "codex" },
+        scannedFiles: 0,
+        skippedFiles: 0,
+        malformedRecords: 0,
+        distinctSessions: 0,
+      },
+    ],
+  };
+  await using screen = await render(<PulsePage />);
+  await screen.getByRole("button", { name: "Usage" }).click();
+  await expect.element(screen.getByText(/Usage directory could not be read/)).toBeVisible();
+  scenario.nativeUsage = {
+    ...scenario.nativeUsage,
+    contractVersion: 0,
+    sources: [{ ...scenario.nativeUsage.sources[0]!, status: "ok" }],
+  };
+  await screen.rerender(<PulsePage />);
+  await expect.element(screen.getByText(/Usage unavailable/)).toBeVisible();
+  await expect.element(screen.getByText("Spend", { exact: true })).not.toBeInTheDocument();
+});
+
+it("explains missing forge access and clears the alert when another checkout covers the repository", async () => {
+  setup();
+  const machine = (label: string, phase: "connected" | "offline" = "connected") => ({
+    environmentId: EnvironmentId.make(label),
+    label,
+    connection: { phase },
+    serverConfig: {} as NonNullable<FixtureEnvironment["serverConfig"]>,
+  });
+  const first = machine("First machine");
+  const second = machine("Second machine", "offline");
+  const projectId = ProjectId.make("shared-project");
+  scenario.projects = [first, second].map(({ environmentId }) => ({
+    id: projectId,
+    environmentId,
+    repositoryIdentity: { canonicalKey: "github.com/example/demo" },
+  }));
+  scenario.environments = [first, second];
+  scenario.list.mockImplementation(([target]) => {
+    if (!target) return undefined;
+    const configured = target.environmentId === second.environmentId;
+    const answer = {
+      entries: [],
+      errors: [],
+      truncated: false,
+      nextCursors: {},
+      providers: [
+        {
+          host: "github.com",
+          configured,
+          projectIds: [projectId],
+          detail: configured ? null : "GitHub CLI is not signed in",
+        },
+      ],
+    };
+    return {
+      data: answer,
+      error: null,
+      failed: [],
+      isPending: false,
+      observations: [[target.environmentId, answer, 1, target]],
+      refresh: vi.fn(),
+    };
+  });
+  await using screen = await render(<PulsePage />);
+  const tab = screen.getByRole("button", { name: "Shipping", exact: true });
+  await tab.click();
+  await expect.element(screen.getByText("GitHub CLI is not signed in")).toBeVisible();
+  await expect.element(tab).toHaveAttribute("aria-description", "unavailable, 1 alert");
+  scenario.environments = [first, { ...second, connection: { phase: "connected" } }];
+  await screen.rerender(<PulsePage />);
+  await expect.element(screen.getByText("No open pull requests")).toBeVisible();
+  await expect.element(tab).toHaveAttribute("aria-description", "0");
+});
+
+it("marks shipping incomplete when a forge cannot page beyond 500 results", async () => {
+  setup();
+  const environmentId = EnvironmentId.make("fixture-large-repo");
+  const projectId = ProjectId.make("large-project");
+  scenario.environments = [
+    {
+      environmentId,
+      label: "Fixture",
+      connection: { phase: "connected" },
+      serverConfig: {} as NonNullable<FixtureEnvironment["serverConfig"]>,
+    },
+  ];
+  scenario.projects = [{ id: projectId, environmentId }];
+  scenario.list.mockImplementation((targets) => {
+    const target = targets.at(-1);
+    if (!target) return undefined;
+    const answer = {
+      entries: [],
+      errors: [],
+      truncated: true,
+      nextCursors: {},
+      providers: [{ host: "github.com", configured: true, projectIds: [projectId] }],
+    };
+    return {
+      data: answer,
+      error: null,
+      failed: [],
+      isPending: false,
+      observations: [[environmentId, answer, 1, target]],
+      refresh: vi.fn(),
+    };
+  });
+  await using screen = await render(<PulsePage />);
+  await screen.getByRole("button", { name: "Shipping", exact: true }).click();
+  const more = screen.getByRole("button", { name: "Load more" });
+  for (let limit = 30; limit < 500; limit += 30) await more.click();
+  await expect
+    .element(screen.getByText("More open pull requests exist than can be shown"))
+    .toBeVisible();
+  await expect.element(more).not.toBeInTheDocument();
 });

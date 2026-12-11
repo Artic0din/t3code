@@ -1,6 +1,11 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Workspace dashboard copy is English-only. */
 import styles from "./pulse.module.css";
-import type { DeviceSession, EnvironmentId, UsageSummary } from "@t3tools/contracts";
+import {
+  USAGE_CONTRACT_VERSION,
+  type DeviceSession,
+  type EnvironmentId,
+  type UsageSummary,
+} from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { formatPercent, formatTokens, formatUsd, makeWindow } from "@t3tools/shared/usageFormat";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
@@ -18,6 +23,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { Button } from "../components/ui/button";
 import { SidebarInset } from "../components/ui/sidebar";
+import { environmentCatalog } from "../connection/catalog";
 import { isElectron } from "../env";
 import { useFormattingLocale } from "../i18n/I18nProvider";
 import { useNowMinute } from "../hooks/useNowMinute";
@@ -29,11 +35,19 @@ import {
   NO_DEVICE_PROBE_ATOM,
   useDeviceState,
 } from "../state/device";
-import { useEnvironmentProviders, useEnvironments } from "../state/environments";
+import {
+  useEnvironmentProviders,
+  useEnvironments,
+  type EnvironmentPresentation,
+} from "../state/environments";
 import { useThreadShell } from "../state/entities";
 import { useUsage, type UsageView } from "../state/usage";
 import { buildThreadRouteParams } from "../threadRoutes";
-import { isModelCostUnknown, type ModelTotals } from "@t3tools/shared/usageMerge";
+import {
+  isCompatibleUsageContractVersion,
+  isModelCostUnknown,
+  type ModelTotals,
+} from "@t3tools/shared/usageMerge";
 import {
   AnalyticsReport,
   GatewayReport,
@@ -41,14 +55,13 @@ import {
   PhoneReport,
   WalletReport,
 } from "./PulseReports";
-import { usePulseReport } from "./pulseFeed";
+import { usePulseReport, type PulseReport, type PulseSection } from "./pulseFeed";
 import { PulseDisclosure } from "./PulseDisclosure";
 import { pulseUsageGroups } from "./pulseUsage";
 import { PulseShipping, usePulseShipping } from "./PulseShipping";
-import { pulseAge, type PulseReportData, type PulseSection } from "./pulseReportData";
+import { pulseAge } from "./pulseReportData";
 import { pulseDeviceHosts } from "./pulseDevices";
 
-const pulsePath = import.meta.env.VITE_WORKSPACE_PULSE_PATH;
 const tabs = [
   ["all", "All"],
   ["machines", "Machines"],
@@ -78,10 +91,40 @@ const deviceCount = Atom.family((key: string) =>
   }),
 );
 
-function Panel({ title, children }: { title: ReactNode; children: ReactNode }) {
+const unreachableMachines = Atom.family((key: string) =>
+  Atom.make((get) => {
+    const unreachable = new Set<EnvironmentId>();
+    for (const id of JSON.parse(key) as ReadonlyArray<EnvironmentId>) {
+      const failure = AsyncResult.getOrElse(
+        get(environmentCatalog.stateAtom(id)),
+        () => null,
+      )?.lastFailure;
+      if (
+        failure?.failureCause === "origin_unreachable" ||
+        failure?.reason === "network" ||
+        failure?.reason === "timeout" ||
+        failure?.reason === "transport"
+      ) {
+        unreachable.add(id);
+      }
+    }
+    return unreachable;
+  }),
+);
+
+function Panel({
+  title,
+  children,
+  freshness,
+}: {
+  title: ReactNode;
+  children: ReactNode;
+  freshness?: ReactNode;
+}) {
   return (
     <section className={styles["pulse-panel"]}>
       <h2>{title}</h2>
+      {freshness}
       <div className={styles["pulse-surface"]}>{children}</div>
     </section>
   );
@@ -202,11 +245,70 @@ function EnvironmentDevices({
   ));
 }
 
+function supportsUsage(summary: UsageSummary) {
+  return isCompatibleUsageContractVersion(summary.contractVersion, USAGE_CONTRACT_VERSION);
+}
+
 function hasUsageSource(summary: UsageSummary | null) {
   return (
     summary !== null &&
+    supportsUsage(summary) &&
     (summary.buckets.length > 0 ||
       summary.sources.some((source) => source.status === "ok" || source.status === "partial"))
+  );
+}
+
+function usageProblems({ summary, error }: UsageView["selectedEnvironments"][number]) {
+  if (error) return [error];
+  if (summary === null) return [];
+  if (!supportsUsage(summary)) return ["Usage unavailable for this server version"];
+  return [
+    ...new Set(
+      summary.sources.flatMap((source) =>
+        source.status === "failed" ? [source.message ?? "Could not read usage source"] : [],
+      ),
+    ),
+  ];
+}
+
+const machineStatus: Record<EnvironmentPresentation["connection"]["phase"], string> = {
+  connected: "Connected",
+  offline: "Offline",
+  connecting: "Connecting",
+  reconnecting: "Connecting",
+  available: "Available",
+  error: "Connection failed",
+  unsupported: "Unsupported",
+};
+
+function SourceTime({
+  timestamp,
+  now,
+  label,
+  locale,
+  viewedAt,
+}: {
+  timestamp: string | null;
+  now: string;
+  label: string;
+  locale: string | undefined;
+  viewedAt: string;
+}) {
+  const age = timestamp ? pulseAge(timestamp, now) : null;
+  const time = timestamp && age ? timestamp : viewedAt;
+  return (
+    <span>
+      {age ? label : "No successful update · Viewed at"}{" "}
+      <time dateTime={time}>
+        {new Date(time).toLocaleTimeString(locale, {
+          hour: "2-digit",
+          minute: "2-digit",
+          hourCycle: "h23",
+          timeZoneName: "short",
+        })}
+      </time>
+      {age && ` · ${age}`}
+    </span>
   );
 }
 
@@ -248,8 +350,9 @@ function UsagePanel({
   machineId,
   setMachineId,
   environments,
+  freshness,
 }: {
-  report: PulseReportData["gateway"];
+  report: PulseReport["gateway"];
   status: string;
   usage: UsageView;
   days: number;
@@ -257,20 +360,23 @@ function UsagePanel({
   machineId: EnvironmentId | null;
   setMachineId: (machineId: EnvironmentId | null) => void;
   environments: ReturnType<typeof useEnvironments>["environments"];
+  freshness?: ReactNode;
 }) {
   const locale = useFormattingLocale();
   const providers = useEnvironmentProviders();
   const nativeGroups =
-    report?.some((row) => row.models !== undefined) || usage.isPending || usage.isPartial
+    usage.isPending || usage.isPartial
       ? []
       : pulseUsageGroups(usage.selectedEnvironments, providers);
   const answered = usage.selectedEnvironments.some((env) => hasUsageSource(env.summary));
-  const failures = usage.selectedEnvironments.filter((env) => env.error !== null);
+  const failures = usage.selectedEnvironments.flatMap((env) =>
+    usageProblems(env).map((message) => ({ env, message })),
+  );
   const unpricedShare = formatPercent(usage.merged.costQuality.unpricedShare, undefined, locale);
   const allUnpriced =
     usage.merged.models.length > 0 && usage.merged.models.every(isModelCostUnknown);
   return (
-    <Panel title="Model gateway">
+    <Panel title="Usage" freshness={freshness}>
       <div className={styles["pulse-row"]}>
         <strong>Model usage</strong>
         <select
@@ -300,9 +406,13 @@ function UsagePanel({
           <option value={30}>30 days</option>
         </select>
       </div>
-      {failures.map((env) => (
-        <p role="status" key={env.environmentId} className={styles["pulse-empty"]}>
-          {env.label} · {env.error}
+      {failures.map(({ env, message }) => (
+        <p
+          role="status"
+          key={JSON.stringify([env.environmentId, message])}
+          className={styles["pulse-empty"]}
+        >
+          {env.label} · {message}
         </p>
       ))}
       {usage.isPartial || usage.isPending ? (
@@ -335,9 +445,9 @@ function UsagePanel({
             />
           ) : (
             <>
-              <h3>Top models</h3>
+              <h3>Native models</h3>
               {nativeGroups.map(({ key, title, environment, models }) => (
-                <PulseDisclosure key={key} title={title} detail={environment}>
+                <PulseDisclosure key={key} title={title} detail={environment} defaultOpen>
                   <UsageModels models={models} spend={usage.merged.costUsd} locale={locale} />
                 </PulseDisclosure>
               ))}
@@ -368,12 +478,13 @@ export function PulsePage() {
   const formattingLocale = useFormattingLocale();
   const now = useNowMinute() + ":00.000Z";
   const { environments } = useEnvironments();
+  const pulsePath = import.meta.env.VITE_WORKSPACE_PULSE_PATH;
   const feed = usePulseReport(pulsePath);
-  const report: PulseReportData | null = feed.report;
+  const { report } = feed;
   const [receipt, setReceipt] = useState(() => ({ report, at: report === null ? null : now }));
   if (report !== null && receipt.report !== report) setReceipt({ report, at: now });
-  const updatedAt = report?.updatedAt ?? receipt.at;
-  const age = updatedAt ? pulseAge(updatedAt, now) : null;
+  const [viewedAt] = useState(now);
+  const feedTime = report?.updatedAt ?? receipt.report?.updatedAt ?? receipt.at;
   const [tab, setTab] = useState<PulseTab>("devices");
   const [range, setRange] = useState(() => ({ days: 7, window: usageWindow(7) }));
   const [machineId, setMachineId] = useState<EnvironmentId | null>(null);
@@ -385,20 +496,46 @@ export function PulsePage() {
   const simulators = useAtomValue(
     deviceCount(JSON.stringify(connected.map((environment) => environment.environmentId))),
   );
-  const shipping = usePulseShipping(
-    connected.filter((env) => env.serverConfig !== null).map((env) => env.environmentId),
-    environments.some((env) => env.connection.phase !== "connected" && env.serverConfig !== null),
+  const shows = (key: PulseTab) => tab === "all" || tab === key;
+  const unreachable = useAtomValue(
+    unreachableMachines(
+      JSON.stringify(
+        environments
+          .filter((env) => env.connection.phase === "reconnecting")
+          .map((env) => env.environmentId),
+      ),
+    ),
   );
+  const machinePhases = environments.map((env) => ({
+    ...env,
+    phase: unreachable.has(env.environmentId) ? ("offline" as const) : env.connection.phase,
+  }));
+  const offlineMachines = machinePhases.filter((env) => env.phase === "offline");
+  const shipping = usePulseShipping(environments, shows("shipping"), offlineMachines);
+
+  const machineSnapshot = JSON.stringify(
+    machinePhases.map((env) => [env.environmentId, env.phase]),
+  );
+  const [machineObservation, setMachineObservation] = useState({
+    snapshot: machineSnapshot,
+    at: now,
+  });
+  if (machineObservation.snapshot !== machineSnapshot) {
+    setMachineObservation({ snapshot: machineSnapshot, at: now });
+  }
+  const machineTime = environments.length > 0 ? machineObservation.at : null;
+  const usageTime = usage.selectedEnvironments.reduce<string | null>((latest, { summary }) => {
+    if (!summary || !hasUsageSource(summary)) return latest;
+    return latest === null || Date.parse(summary.readAt) > Date.parse(latest)
+      ? summary.readAt
+      : latest;
+  }, null);
   const section = <Key extends PulseSection>(key: Key) =>
     report?.notConnected?.includes(key) ? undefined : report?.[key];
   const feedStatus = feed.loading
     ? "Loading…"
     : pulsePath && report === null
       ? "Offline"
-      : "Not connected";
-  const status = (key: PulseSection) =>
-    !report?.notConnected?.includes(key) && (key === "services" || key === "subscriptions")
-      ? feedStatus
       : "Not connected";
   const phone = section("phone");
   const ledger = section("ledger");
@@ -407,20 +544,16 @@ export function PulsePage() {
   const sites = section("sites");
   const services = section("services");
   const gateway = section("gateway");
-  const deviceNumbers = [
-    phone === undefined ? undefined : 1,
-    simulators,
-    ledger?.filter((slot) => slot.state !== "recent").length,
-  ];
   const modelCount = usage.selectedEnvironments.some((env) => hasUsageSource(env.summary))
     ? usage.merged.models.length
     : undefined;
   const alerts: Record<Exclude<PulseTab, "all">, number> = {
-    machines: environments.length - connected.length,
+    machines: offlineMachines.length,
     devices: ledger?.filter((slot) => slot.state === "queued").length ?? 0,
     usage:
       (gateway?.filter((row) => row.errors > 0 || (row.cap > 0 && row.requests >= row.cap))
-        .length ?? 0) + usage.selectedEnvironments.filter((env) => env.error !== null).length,
+        .length ?? 0) +
+      usage.selectedEnvironments.filter((env) => usageProblems(env).length > 0).length,
     wallets: wallets?.filter((wallet) => wallet.low).length ?? 0,
     analytics: 0,
     shipping:
@@ -429,9 +562,12 @@ export function PulsePage() {
   };
   const counts: Record<Exclude<PulseTab, "all">, number | undefined> = {
     machines: environments.length,
-    devices: sumKnownCounts(deviceNumbers),
-    usage: sumKnownCounts([modelCount, gateway?.length]),
-    wallets: sumKnownCounts([wallets?.length, subscriptions?.length]),
+    devices:
+      ledger?.filter((slot) => slot.state !== "recent").length ??
+      simulators ??
+      (phone ? 1 : undefined),
+    usage: gateway?.length ?? modelCount,
+    wallets: subscriptions?.length,
     analytics: sites?.length,
     shipping: shipping.available ? shipping.entries.length : undefined,
   };
@@ -442,13 +578,29 @@ export function PulsePage() {
   const unavailableStatus = {
     all: feedStatus,
     machines: "Not connected",
-    devices: status("ledger"),
+    devices: feedStatus,
     usage: usage.isPending ? "Loading…" : "Not connected",
-    wallets: status("subscriptions"),
-    analytics: status("sites"),
+    wallets: feedStatus,
+    analytics: feedStatus,
     shipping: shipping.status,
   };
-  const shows = (key: PulseTab) => tab === "all" || tab === key;
+  const freshness = (timestamp: string | null, label: string) => (
+    <SourceTime
+      timestamp={timestamp}
+      now={now}
+      label={label}
+      locale={formattingLocale}
+      viewedAt={viewedAt}
+    />
+  );
+  const times = {
+    machines: [machineTime, "Last observed"],
+    usage: [usageTime, "Last updated"],
+    shipping: [shipping.updatedAt, "Last updated"],
+    feed: [feedTime, report?.updatedAt || receipt.report?.updatedAt ? "Last updated" : "Last read"],
+  } as const;
+  const activeTime =
+    tab === "machines" || tab === "usage" || tab === "shipping" ? times[tab] : times.feed;
 
   function refreshUsage() {
     const window = usageWindow(range.days);
@@ -474,24 +626,12 @@ export function PulsePage() {
         <div className={styles["pulse-content"]}>
           <h1>Pulse</h1>
           <div className={styles["pulse-intro"]}>
-            {updatedAt && age ? (
-              <div>
-                Last updated{" "}
-                <time dateTime={updatedAt}>
-                  {new Date(updatedAt).toLocaleTimeString(formattingLocale, {
-                    hour: "2-digit",
-                    minute: "2-digit",
-                    hourCycle: "h23",
-                    timeZoneName: "short",
-                  })}
-                </time>
-                {" · "}
-                {age}
-                {report === null && " · Offline"}
-              </div>
-            ) : (
-              <span>Pulse feed · {feedStatus}</span>
-            )}
+            <div>
+              {freshness(activeTime[0], activeTime[1])}
+              {activeTime === times.feed && report === null && (
+                <span> · Pulse feed · {feedStatus}</span>
+              )}
+            </div>
             <Button variant="outline" size="sm" aria-label="Refresh Pulse" onClick={refresh}>
               <RefreshCwIcon aria-hidden />
               Refresh
@@ -512,7 +652,7 @@ export function PulsePage() {
                   key={key}
                   type="button"
                   aria-pressed={key === tab}
-                  aria-label={`${title}, ${label}${alert > 0 ? `, ${alert} ${alert === 1 ? "alert" : "alerts"}` : ""}`}
+                  aria-description={`${label}${alert > 0 ? `, ${alert} ${alert === 1 ? "alert" : "alerts"}` : ""}`}
                   onClick={() => setTab(key)}
                 >
                   {alert > 0 ? <i aria-hidden /> : null}
@@ -523,12 +663,12 @@ export function PulsePage() {
             })}
           </nav>
           {shows("machines") && (
-            <Panel title="Machines">
-              {environments.map((env) => (
+            <Panel title="Machines" freshness={tab === "all" && freshness(...times.machines)}>
+              {machinePhases.map((env) => (
                 <div key={env.environmentId} className={styles["pulse-row"]}>
                   <LaptopIcon />
                   <span>{env.label}</span>
-                  <small>{env.connection.phase === "connected" ? "Connected" : "Offline"}</small>
+                  <small>{machineStatus[env.phase]}</small>
                 </div>
               ))}
               {!environments.length && <p className={styles["pulse-empty"]}>No linked machines</p>}
@@ -541,7 +681,7 @@ export function PulsePage() {
                 {phone ? (
                   <PhoneReport phone={phone} />
                 ) : (
-                  <FeedStatus status={status("phone")} title="Phone status" />
+                  <FeedStatus status={feedStatus} title="Phone status" />
                 )}
               </div>
               <div className={styles["pulse-surface"]}>
@@ -563,15 +703,16 @@ export function PulsePage() {
                 {ledger ? (
                   <LedgerReport slots={ledger} />
                 ) : (
-                  <FeedStatus status={status("ledger")} title="Device ledger" />
+                  <FeedStatus status={feedStatus} title="Device ledger" />
                 )}
               </div>
             </section>
           )}
           {shows("usage") && (
             <UsagePanel
+              freshness={tab === "all" && freshness(...times.usage)}
               report={gateway}
-              status={status("gateway")}
+              status={feedStatus}
               usage={usage}
               days={range.days}
               setDays={(days) => setRange({ days, window: usageWindow(days) })}
@@ -585,8 +726,8 @@ export function PulsePage() {
               <WalletReport
                 wallets={wallets}
                 subscriptions={subscriptions}
-                walletsStatus={status("wallets")}
-                subscriptionsStatus={status("subscriptions")}
+                walletsStatus={feedStatus}
+                subscriptionsStatus={feedStatus}
               />
             </Panel>
           )}
@@ -595,19 +736,22 @@ export function PulsePage() {
               {sites ? (
                 <AnalyticsReport sites={sites} />
               ) : (
-                <FeedStatus status={status("sites")} title="Website traffic" />
+                <FeedStatus status={feedStatus} title="Website traffic" />
               )}
             </Panel>
           )}
           {shows("shipping") && (
-            <Panel title="Open pull requests">
+            <Panel
+              title="Open pull requests"
+              freshness={tab === "all" && freshness(...times.shipping)}
+            >
               <PulseShipping shipping={shipping} />
             </Panel>
           )}
           {tab === "all" && (
             <Panel title="Services">
               {services === undefined ? (
-                <FeedStatus status={status("services")} title="Service status" />
+                <FeedStatus status={feedStatus} title="Service status" />
               ) : services.length === 0 ? (
                 <p className={styles["pulse-empty"]}>No services reported</p>
               ) : (
