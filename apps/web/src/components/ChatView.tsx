@@ -3783,22 +3783,21 @@ export default function ChatView(props: ChatViewProps) {
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands pending sidebar file drops to the composer's imperative API once it mounts
   useEffect(() => {
-    const target = routeKind === "draft" ? routeThreadRef : composerDraftTarget;
-    if (typeof target === "string") return;
-    if (!pendingSidebarFileDrops.some((drop) => isSameSidebarThreadRef(target, drop.threadRef)))
+    const dropTarget = routeKind === "draft" ? routeThreadRef : composerDraftTarget;
+    if (typeof dropTarget === "string") return;
+    if (!pendingSidebarFileDrops.some((drop) => isSameSidebarThreadRef(dropTarget, drop.threadRef)))
       return;
     if (!activeThread) return;
-    const consume = () => {
-      if (!composerRef.current) return;
-      const files = consumePendingFileDrop(target);
-      if (files !== null) composerRef.current.addDroppedFiles(files);
-    };
-    if (composerRef.current) {
-      consume();
-      return;
+    if (!composerRef.current) {
+      const raf = window.requestAnimationFrame(() => {
+        if (!composerRef.current) return;
+        const files = consumePendingFileDrop(dropTarget);
+        if (files !== null) composerRef.current.addDroppedFiles(files);
+      });
+      return () => window.cancelAnimationFrame(raf);
     }
-    const raf = window.requestAnimationFrame(consume);
-    return () => window.cancelAnimationFrame(raf);
+    const files = consumePendingFileDrop(dropTarget);
+    if (files !== null) composerRef.current.addDroppedFiles(files);
   }, [
     activeThread,
     composerDraftTarget,
