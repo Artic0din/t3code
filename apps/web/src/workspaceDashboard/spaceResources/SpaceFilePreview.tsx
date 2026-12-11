@@ -163,7 +163,11 @@ function LoadedPreview({
     const maxBytes = thumbnail ? 512 * 1024 : undefined;
     const load = url
       ? loadAssetPreview(file, url, controller.signal, maxBytes).catch(() => null)
-      : feedOrigin().then((origin) => loadSpacePreview(file, origin, controller.signal, maxBytes));
+      : feedOrigin().then((origin) =>
+          origin === null && file.preview?.type !== "text"
+            ? null
+            : loadSpacePreview(file, origin ?? window.location.origin, controller.signal, maxBytes),
+        );
     void load.then((preview) => {
       if (controller.signal.aborted) return;
       if (preview === null || "text" in preview) {

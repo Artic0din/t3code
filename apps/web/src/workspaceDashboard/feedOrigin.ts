@@ -5,7 +5,7 @@ const decodeSettings = Schema.decodeUnknownOption(
   Schema.Struct({ version: Schema.Literal(1), origin: Schema.String }),
 );
 
-/** The address in `/workspace-feeds.json`, the app's `own` without a valid one, or null if unknown. */
+/** The address in `/workspace-feeds.json`, the app's `own` without that file, or null if unknown. */
 export async function readFeedOrigin(own: string, request = fetch): Promise<string | null> {
   try {
     const response = await request("/workspace-feeds.json", {
@@ -13,11 +13,14 @@ export async function readFeedOrigin(own: string, request = fetch): Promise<stri
       redirect: "error",
       signal: AbortSignal.timeout(5_000),
     });
-    if (response.status >= 500) return null;
-    const settings: unknown = await response.json().catch(() => null);
+    const missing =
+      response.status === 404 || response.headers.get("content-type")?.startsWith("text/html");
+    if (missing) return own;
+    if (!response.ok) return null;
+    const settings: unknown = await response.json();
     const origin = Option.getOrNull(decodeSettings(settings))?.origin ?? "";
     const url = URL.parse(origin);
-    return url?.protocol === "https:" && url.origin === origin ? origin : own;
+    return url?.protocol === "https:" && url.origin === origin ? origin : null;
   } catch {
     return null;
   }
@@ -26,12 +29,11 @@ export async function readFeedOrigin(own: string, request = fetch): Promise<stri
 let reading: Promise<string | null> | undefined;
 
 /**
- * Where the workspace feeds are. An install names a private server by adding
+ * Where the workspace feeds are, or null while that can't be read. An install names a private server by adding
  * `workspace-feeds.json` to its build folder, so the address is never in git or the bundle.
  */
-export async function feedOrigin(): Promise<string> {
-  const own = window.location.origin;
-  const origin = await (reading ??= readFeedOrigin(own));
+export async function feedOrigin(): Promise<string | null> {
+  const origin = await (reading ??= readFeedOrigin(window.location.origin));
   if (origin === null) reading = undefined;
-  return origin ?? own;
+  return origin;
 }

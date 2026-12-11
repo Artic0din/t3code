@@ -318,21 +318,14 @@ function registerAppShellCommands(router: AnyRouter, shellElement: Element): () 
   };
 }
 
-function SidebarControl({
-  showSidebar,
-  hasInlineTrigger,
-}: {
-  readonly showSidebar: boolean;
-  readonly hasInlineTrigger: boolean;
-}) {
+function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   const gt = useGT();
   const router = useRouter();
   const usagePageOpen = useLocation({ select: (location) => location.pathname === "/usage" });
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const { toggleSidebar, isMobile } = useSidebar();
+  const { toggleSidebar } = useSidebar();
   const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
   const isSidebarVisible = useSidebarVisibility();
-  const hideTrigger = hasInlineTrigger && isSidebarVisible && !isMobile;
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
   const stageBackdropVariant = useSidebarStageBackdropVariant(environmentIdentificationMode);
   const shortcutLabel = shortcutLabelForCommand(keybindings, "sidebar.toggle", {
@@ -400,7 +393,6 @@ function SidebarControl({
       className={cn(
         "pointer-events-none fixed left-[var(--workspace-controls-left)] top-[var(--workspace-controls-top)] z-50 flex h-[var(--workspace-topbar-height)] items-center",
         mobileSidebarSheetMounted && "hidden",
-        hideTrigger && "opacity-0",
       )}
       data-sidebar-control=""
     >
@@ -410,12 +402,10 @@ function SidebarControl({
             <SidebarTrigger
               variant={isSidebarVisible && stageBackdropVariant ? "media-navigation" : "ghost"}
               className={cn(
-                hideTrigger ? "pointer-events-none" : "pointer-events-auto",
+                "pointer-events-auto",
                 isSidebarVisible && stageBackdropVariant && "relative top-auto translate-y-0",
               )}
               aria-label={gt`Toggle main sidebar`}
-              aria-hidden={hideTrigger || undefined}
-              tabIndex={hideTrigger ? -1 : undefined}
             />
           }
           label={
@@ -435,13 +425,11 @@ export function AppSidebarLayout({
   showSidebar = true,
   sidebar: SidebarContent = ThreadSidebar,
   sidebarAttributes,
-  hasInlineTrigger = false,
 }: {
   children: ReactNode;
   showSidebar?: boolean;
   sidebar?: ComponentType<{ routeReveal: SidebarRouteReveal }>;
   sidebarAttributes?: Record<`data-${string}`, string | undefined>;
-  hasInlineTrigger?: boolean;
 }) {
   const gt = useGT();
   const sidebarArea = workspaceAreaProps("sidebar", 0, gt`Threads`);
@@ -529,7 +517,7 @@ export function AppSidebarLayout({
         ) : null}
         {children}
         <BackgroundThreadAnnouncer />
-        <SidebarControl showSidebar={showSidebar} hasInlineTrigger={hasInlineTrigger} />
+        <SidebarControl showSidebar={showSidebar} />
         {isElectron ? <HistorySwipeNavigation /> : null}
       </SidebarProvider>
     </PanelAnimationSuppressionProvider>

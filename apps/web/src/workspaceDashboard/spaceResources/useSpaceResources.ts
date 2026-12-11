@@ -51,7 +51,8 @@ export function useSpaceResources(
       .then((origin) =>
         Promise.all(
           projects.map((copy) => {
-            const url = spaceFeedUrl(feedPath, origin, copy, copy.repository);
+            const url =
+              origin === null ? null : spaceFeedUrl(feedPath, origin, copy, copy.repository);
             return url ? loadSpaceResources(url, copy, controller.signal) : null;
           }),
         ),
