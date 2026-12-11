@@ -604,6 +604,38 @@ describe("thread visibility in the sidebar", () => {
     }),
   );
 
+  it.effect("keeps the delete's ID for a chat that was already archived", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), { ...SNAPSHOT, threads: [] });
+      yield* h.stopTrying;
+      const lost = yield* Effect.forkChild(Effect.exit(h.commands.delete.run(h.registry, target)));
+      const first = yield* Queue.take(h.requests);
+      yield* Deferred.fail(first.reply, lostReply());
+      expect((yield* Fiber.join(lost))._tag).toBe("Failure");
+
+      // Other chats come and go while the outcome is unknown.
+      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), {
+        ...SNAPSHOT,
+        snapshotSequence: 2,
+        threads: [],
+      });
+      yield* h.tryAgain;
+      const again = yield* Effect.forkChild(Effect.exit(h.commands.delete.run(h.registry, target)));
+      const second = yield* Queue.take(h.requests);
+      expect(second.command).toEqual(first.command);
+      yield* Deferred.fail(second.reply, new Error("The thread is busy"));
+      yield* Fiber.join(again);
+
+      // The refusal was its receipt.
+      const last = yield* Effect.forkChild(h.commands.delete.run(h.registry, target));
+      const third = yield* Queue.take(h.requests);
+      expect(third.command.commandId).not.toBe(first.command.commandId);
+      yield* Deferred.succeed(third.reply, { sequence: 3 });
+      yield* Fiber.join(last);
+    }),
+  );
+
   it.effect.each(actions)("%s is sent once however often it is pressed", (action) =>
     Effect.gen(function* () {
       const h = yield* makeHarness();

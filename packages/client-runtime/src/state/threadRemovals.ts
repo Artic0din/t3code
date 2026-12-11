@@ -161,7 +161,7 @@ export function withThreadRemovals<
     }),
   );
 
-  /** Drops an open ID once the thread leaves the list: whatever happened to it, it landed. */
+  /** Drops an archive's open ID once the thread leaves the list: whatever happened, it landed. */
   function forgetOnceGone(registry: AtomRegistry.AtomRegistry, target: Target, openKey: string) {
     const source = stock.snapshotAtom(target.environmentId);
     const id = openIds.get(openKey);
@@ -203,7 +203,9 @@ export function withThreadRemovals<
           Effect.onExit((exit) =>
             Effect.sync(() => {
               if (!outcomeUnknown(exit)) openIds.delete(openKey);
-              else forgetOnceGone(registry, { environmentId, input }, openKey);
+              // Archived threads are not listed, so a missing one may not be deleted yet.
+              else if (action === "archive")
+                forgetOnceGone(registry, { environmentId, input }, openKey);
             }),
           ),
         );
