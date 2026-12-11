@@ -6,11 +6,11 @@ import { chromium, type Page } from "playwright-core";
 
 import { connectBackend } from "./backend.ts";
 import { candidate, decisionFeed, pulseFeed, spaceFeed } from "./feeds.ts";
-import { REPO, STATE_DIR } from "./isolation.ts";
+import { REPO, STATE_DIR, STOP_SIGNALS } from "./isolation.ts";
 import { pairSecondMachine } from "./second-machine.ts";
 import { seed, type World } from "./seed.ts";
 import * as find from "./selectors.ts";
-import { buildBundle, startStack, type Stack } from "./stack.ts";
+import { buildBundle, LEAVE_SIGNALS, startStack, type Stack } from "./stack.ts";
 
 const USAGE = `vp run glasshouse:app [options]
   --dist <folder>         serve this built web app instead of building one
@@ -118,12 +118,15 @@ export async function main(args: ReadonlyArray<string>): Promise<number> {
   const stack = await startStack({ fixture: dist, plain: dist });
   stack.served.kind = kind;
   const ended = Promise.withResolvers<void>();
-  for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => ended.resolve());
+  for (const signal of STOP_SIGNALS) process.on(signal, () => ended.resolve());
   try {
     const backend = await connectBackend(stack);
     const world = await seed(backend);
     if (kind === "fixture") serveFeeds(stack, world);
-    const browser = await chromium.launch({ headless: given.headless || folder !== undefined });
+    const browser = await chromium.launch({
+      ...LEAVE_SIGNALS,
+      headless: given.headless || folder !== undefined,
+    });
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     await context.addCookies([...(await stack.signIn())]);
     const page = await context.newPage();

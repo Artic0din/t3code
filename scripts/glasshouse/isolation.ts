@@ -82,6 +82,9 @@ function isolatedEnvironment(): NodeJS.ProcessEnv {
   };
 }
 
+/** They stop a run, which then stops its app. Ctrl-C arrives twice: from the terminal and forwarded. */
+export const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+
 /** Runs the calling script again in isolation and exits with its code. Returns inside that run. */
 export function runIsolated(): void {
   if (process.env[MARKER] === "1") {
@@ -100,7 +103,7 @@ export function runIsolated(): void {
     env: isolatedEnvironment(),
     stdio: "inherit",
   });
-  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  for (const signal of STOP_SIGNALS) {
     process.on(signal, () => child.kill(signal));
   }
   child.on("exit", (code, signal) => {

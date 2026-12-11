@@ -15,7 +15,7 @@ import "./checks/chats.ts";
 import { connectBackend, type Backend } from "./backend.ts";
 import { ratchetHistory, readClaims, readProofs, readRatchet, writeRatchet } from "./files.ts";
 import { registeredChecks, runCheck } from "./harness.ts";
-import { STATE_DIR } from "./isolation.ts";
+import { STATE_DIR, STOP_SIGNALS } from "./isolation.ts";
 import { grownRatchet, score, type Outcome } from "./scoring.ts";
 import { seed, type World } from "./seed.ts";
 import {
@@ -24,6 +24,7 @@ import {
   bundleHasFeeds,
   changedStockFiles,
   git,
+  LEAVE_SIGNALS,
   startStack,
   type Stack,
 } from "./stack.ts";
@@ -92,10 +93,10 @@ export async function main(args: ReadonlyArray<string>): Promise<number> {
       };
       bundle = bundleHash(bundles.plain);
       const stack = await startStack(bundles);
-      for (const signal of ["SIGINT", "SIGTERM"] as const) {
-        process.once(signal, () => void stack.stop().finally(() => process.exit(1)));
+      for (const signal of STOP_SIGNALS) {
+        process.on(signal, () => void stack.stop().finally(() => process.exit(1)));
       }
-      const browser = await chromium.launch();
+      const browser = await chromium.launch(LEAVE_SIGNALS);
       const backend = await connectBackend(stack);
       app = { browser, stack, backend, world: await seed(backend) };
       return app;

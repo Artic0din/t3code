@@ -132,6 +132,9 @@ export function buildBundle(kind: BuildKind): string {
   return dist;
 }
 
+/** For a browser: Playwright would exit on a signal, and leave the app's server behind. */
+export const LEAVE_SIGNALS = { handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false };
+
 /** The folders to serve. A given bundle is tested as it is, with and without its feeds. */
 export interface Bundles {
   readonly fixture: string;
