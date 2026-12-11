@@ -2,20 +2,24 @@
 import { toastManager } from "../components/ui/toast";
 import { randomUUID } from "../lib/utils";
 import type { DecisionDisposition, DismissReason } from "./decisionQueue";
-import { postDecisionFeedback } from "./decisionQueue/feed";
+import {
+  decisionFeedback,
+  postDecisionFeedback,
+  restoredFeedback,
+  type DecisionFeedback,
+} from "./decisionQueue/feed";
 import {
   decisionHistoryPrefix,
   persistDecisionDisposition,
   readDecisionHistory,
 } from "./decisionQueue/history";
+import { feedOrigin } from "./feedOrigin";
 import type { Space } from "./model";
 
-function tellFeed(item: DecisionDisposition) {
-  void postDecisionFeedback(
-    import.meta.env.VITE_WORKSPACE_DECISION_FEEDBACK_PATH,
-    window.location.origin,
-    item,
-  );
+async function tellFeed(item: DecisionFeedback) {
+  const path = import.meta.env.VITE_WORKSPACE_DECISION_FEEDBACK_PATH;
+  const origin = path && (await feedOrigin());
+  if (origin) await postDecisionFeedback(path, origin, item, new AbortController().signal);
 }
 
 /** The ID a live request goes by in the decision feed. */
@@ -47,7 +51,7 @@ export function saveDismissal(
     at: Date.now(),
   };
   persistDecisionDisposition(window.localStorage, item);
-  tellFeed(item);
+  void tellFeed(decisionFeedback(item));
 }
 
 /** Brings back a card that was dismissed, snoozed or marked handled. */
@@ -62,17 +66,7 @@ export function restoreCard(cardId: string) {
     window.dispatchEvent(new StorageEvent("storage", { key, storageArea: window.localStorage }));
   }
   const [latest] = items;
-  if (!latest) return;
-  const { eventId: _, scope, kind, identities } = latest;
-  tellFeed({
-    type: "restored",
-    eventId: randomUUID(),
-    cardId,
-    scope,
-    kind,
-    identities,
-    at: Date.now(),
-  });
+  if (latest) void tellFeed(restoredFeedback(latest, Date.now(), randomUUID()));
 }
 
 export function offerUndo(title: string, undo: () => void) {

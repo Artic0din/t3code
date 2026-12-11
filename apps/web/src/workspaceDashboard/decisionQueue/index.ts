@@ -1,4 +1,5 @@
 export { DecisionCard } from "./DecisionCard";
+export { DecisionFeedTrouble } from "./DecisionFeedTrouble";
 export {
   useDecisionQueue,
   type DecisionQueueActions,

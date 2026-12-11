@@ -35,6 +35,7 @@ const data = Schema.Struct({
   project: ScopedProjectRef,
   files: Schema.Array(file).check(Schema.isMaxLength(256)),
   meetings: Schema.Array(meeting).check(Schema.isMaxLength(128)),
+  notConnected: Schema.optionalKey(Schema.Array(Schema.String)),
   catchUp: Schema.optionalKey(Schema.Struct({ text: text(8_192), updatedAt: date })),
 });
 

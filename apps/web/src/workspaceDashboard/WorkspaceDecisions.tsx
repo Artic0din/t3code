@@ -22,6 +22,7 @@ import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { buildThreadRouteParams } from "../threadRoutes";
 import {
   DecisionCard,
+  DecisionFeedTrouble,
   HandoffRefused,
   useDecisionQueue,
   type DecisionHandoff,
@@ -86,6 +87,11 @@ export function WorkspaceDecisionsProvider({ children }: { readonly children: Re
 export function useHiddenDecisions() {
   const queue = useContext(WorkspaceDecisions);
   return { count: queue?.hiddenCount ?? 0, showAll: queue?.showHidden };
+}
+
+export function WorkspaceDecisionTrouble() {
+  const queue = useContext(WorkspaceDecisions);
+  return queue && <DecisionFeedTrouble {...queue.trouble} />;
 }
 
 export function useWorkspaceDecisions(spaces: readonly Space[]) {

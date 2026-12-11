@@ -180,11 +180,6 @@ describe("decision queue", () => {
     },
   );
 
-  it("D10: a restored card is open again", () => {
-    const { reason: _, note: __, ...base } = dismissed;
-    expect(buildDecisionQueue([baseline], [{ ...base, type: "restored" }], now)).toHaveLength(1);
-  });
-
   it.each([
     ["wrong-context", 100, 14],
     ["not-relevant", 1, 4],

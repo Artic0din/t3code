@@ -74,7 +74,6 @@ export type DecisionDisposition = DispositionBase &
     | { readonly type: "dismissed"; readonly reason: DismissReason; readonly note?: string }
     | { readonly type: "snoozed"; readonly until: number }
     | { readonly type: "handled" }
-    | { readonly type: "restored" }
     | { readonly type: "sent"; readonly messageId: string; readonly title: string }
   );
 
@@ -266,7 +265,6 @@ function rank(
 }
 
 function activeDisposition(item: DecisionDisposition, now: number): boolean {
-  if (item.type === "restored") return false;
   return item.type === "snoozed" ? item.until > now : item.at + resolvedCutoffMs > now;
 }
 
