@@ -1,4 +1,6 @@
 import { createMemoryHistory } from "@tanstack/react-router";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { ThreadId } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { BUILT_IN_THEME_IDS } from "@t3tools/shared/themePalettes";
 import type * as Context from "effect/Context";
@@ -8,6 +10,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import "~/index.css";
+import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getThemeSnapshot, setAppearanceMode, setTheme } from "~/hooks/useTheme";
 import { getRouter } from "~/router";
@@ -97,7 +100,7 @@ it("mounts Home on the real index route without starting a draft", async () => {
   await expect.element(screen.getByTestId("composer-editor")).not.toBeInTheDocument();
 });
 
-it("hands a photo from the Home composer to the native draft", async () => {
+it("hands pasted, dropped and picked files from Home to one draft, once", async () => {
   using _environment = installFakeEnvironment([]);
   const router = openWorkspace();
   await router.load();
@@ -125,9 +128,29 @@ it("hands a photo from the Home composer to the native draft", async () => {
   await expect
     .element(screen.getByRole("button", { name: "Remove friday-shot.png" }))
     .toBeVisible();
+  const dropped = new DataTransfer();
+  dropped.items.add(new File(["dropped"], "dropped.txt", { type: "text/plain" }));
+  await act(async () => {
+    input
+      .element()
+      .dispatchEvent(
+        new DragEvent("drop", { dataTransfer: dropped, bubbles: true, cancelable: true }),
+      );
+  });
+  await userEvent.upload(
+    screen.container.querySelector<HTMLInputElement>('[data-home-composer] input[type="file"]')!,
+    new File(["picked"], "picked.txt", { type: "text/plain" }),
+  );
+  await expect.element(screen.getByRole("button", { name: "Remove picked.txt" })).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Open Friday draft" }));
   await expect.element(screen.getByRole("img", { name: "friday-shot.png" })).toBeVisible();
   expect(router.state.location.pathname).toMatch(/^\/draft\//);
+  await vi.waitFor(() => {
+    const drafts = Object.values(useComposerDraftStore.getState().draftsByThreadKey);
+    expect(
+      drafts.map(({ images, files }) => [...images, ...files].map((attachment) => attachment.name)),
+    ).toEqual([["friday-shot.png", "dropped.txt", "picked.txt"]]);
+  });
   expect(useSidebarPendingFileDropStore.getState().pending).toEqual([]);
 });
 
@@ -152,6 +175,75 @@ it("opens the chat's Space overview from its breadcrumb with the keyboard", asyn
     expect(router.state.location.pathname).toBe(`/spaces/${ENVIRONMENT_ID}/${PROJECT_ID}`);
   });
   expect(dispatchedCommands().every((command) => command.type === "thread.visit")).toBe(true);
+});
+
+it("keeps one breadcrumb in reading order across chats, drafts and a narrow window", async () => {
+  const parent = { ...threadWithHistory("crumb-parent", 1), title: "Parent chat" };
+  const child = {
+    ...threadWithHistory("crumb-child", 1),
+    title: "Child chat with a title far too long for a phone",
+    providerSubagentOf: parent.id,
+  };
+  using _environment = installFakeEnvironment([parent, child]);
+  const router = openWorkspace(`/${ENVIRONMENT_ID}/${parent.id}`);
+  await router.load();
+  await using screen = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const trail = screen.getByRole("navigation", { name: "Thread breadcrumb" });
+  const spaces = trail.getByRole("link", { name: "Spaces" });
+  const stock = trail.getByRole("button", { name: "New thread in render" });
+  const reachable = () =>
+    [...trail.element().querySelectorAll("a, button")]
+      .filter((element) => element.checkVisibility())
+      .map(
+        (element) =>
+          element.getAttribute("aria-label") ??
+          (element.querySelector('[data-slot="workspace-breadcrumb-text"]') ?? element).textContent,
+      );
+
+  await expect.element(spaces).toBeVisible();
+  expect(reachable()).toEqual(["Spaces", "render", "Thread actions for Parent chat"]);
+  expect(stock.elements()).toEqual([]);
+  (spaces.element() as HTMLElement).focus();
+  await userEvent.tab();
+  await expect.element(trail.getByRole("link", { name: "render", exact: true })).toHaveFocus();
+  await userEvent.tab();
+  await expect.element(trail.getByRole("button", { name: /^Thread actions/ })).toHaveFocus();
+
+  await router.navigate({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: ENVIRONMENT_ID, threadId: child.id },
+  });
+  await expect.element(trail.getByRole("button", { name: /^Open parent thread/ })).toBeVisible();
+  expect(reachable()).toEqual([
+    "Spaces",
+    "render",
+    "Open parent thread: Parent chat",
+    `Thread actions for ${child.title}`,
+  ]);
+  expect(trail.element().querySelector("[data-parent-breadcrumb-ellipsis]")).not.toBeNull();
+  const list = trail.element().querySelector("ol")!;
+  expect(list.scrollWidth).toBeLessThanOrEqual(list.clientWidth);
+
+  const draftId = DraftId.make("draft-crumb");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+      threadId: ThreadId.make("thread-crumb"),
+    });
+  await router.navigate({ to: "/draft/$draftId", params: { draftId } });
+  await expect.element(stock).toBeVisible();
+  await expect.element(spaces).not.toBeInTheDocument();
+
+  await router.navigate({ to: "/" });
+  await router.navigate({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: ENVIRONMENT_ID, threadId: parent.id },
+  });
+  await expect.element(spaces).toBeVisible();
+  expect(reachable()).toEqual(["Spaces", "render", "Thread actions for Parent chat"]);
 });
 
 it("keeps Home, chat, and bubble tails on the same canvas in every appearance", async () => {

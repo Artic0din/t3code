@@ -3781,29 +3781,35 @@ export default function ChatView(props: ChatViewProps) {
   const consumePendingFileDrop = useSidebarPendingFileDropStore(
     (state) => state.consumePendingFileDrop,
   );
-  // Pending Home drops are scoped to the route thread even while the composer uses a local draft ID.
-  const dropTarget = routeKind === "draft" ? routeThreadRef : composerDraftTarget;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands pending sidebar file drops to the composer's imperative API once it mounts
   useEffect(() => {
     if (pendingSidebarFileDrops.length === 0) return;
     if (
-      typeof dropTarget === "string" ||
-      !pendingSidebarFileDrops.some((drop) => isSameSidebarThreadRef(dropTarget, drop.threadRef))
+      typeof composerDraftTarget === "string" ||
+      !pendingSidebarFileDrops.some((drop) =>
+        isSameSidebarThreadRef(composerDraftTarget, drop.threadRef),
+      )
     ) {
       return;
     }
     if (!activeThread) return;
     if (!composerRef.current) {
       const raf = window.requestAnimationFrame(() => {
-        if (!composerRef.current) return;
-        const files = consumePendingFileDrop(dropTarget);
+        if (!composerRef.current || typeof composerDraftTarget === "string") return;
+        const files = consumePendingFileDrop(composerDraftTarget);
         if (files !== null) composerRef.current?.addDroppedFiles(files);
       });
       return () => window.cancelAnimationFrame(raf);
     }
-    const files = consumePendingFileDrop(dropTarget);
+    const files = consumePendingFileDrop(composerDraftTarget);
     if (files !== null) composerRef.current.addDroppedFiles(files);
-  }, [activeThread, dropTarget, composerRef, consumePendingFileDrop, pendingSidebarFileDrops]);
+  }, [
+    activeThread,
+    composerDraftTarget,
+    composerRef,
+    consumePendingFileDrop,
+    pendingSidebarFileDrops,
+  ]);
 
   const addDroppedFilesToComposer = useStableCallback(
     (files: Parameters<ChatComposerHandle["addDroppedFiles"]>[0]) =>

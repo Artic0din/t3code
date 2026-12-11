@@ -18,7 +18,23 @@
   }
 }
 
-[data-workspace-chat-crumb] {
+[data-workspace-replaced-crumb] {
+  display: none;
+}
+
+[data-workspace-crumb] {
+  display: flex;
+  align-items: center;
+  gap: inherit;
+  color: var(--muted-foreground);
+  font-weight: 500;
+}
+
+[data-workspace-crumb] > span {
+  flex-shrink: 0;
+}
+
+[data-workspace-crumb] > a {
   display: inline-flex;
   min-width: 0;
   max-width: 100%;
@@ -28,11 +44,11 @@
   border-radius: 4px;
 }
 
-[data-workspace-chat-crumb]:hover {
+[data-workspace-crumb] > a:hover {
   color: var(--foreground);
 }
 
-[data-workspace-chat-crumb]:focus-visible {
+[data-workspace-crumb] > a:focus-visible {
   outline: 2px solid var(--contrast-ring);
   outline-offset: -2px;
 }
