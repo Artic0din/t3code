@@ -16,7 +16,7 @@ const ask = (thread: Thread, title: string, over: Partial<Candidate> = {}) =>
 
 function serve(t: Tools, candidates: ReadonlyArray<Candidate>) {
   t.feeds.set("decisions", () => decisionFeed(candidates));
-  t.feeds.set("feedback", () => ({ ok: true }));
+  t.feeds.set("feedback", () => ({ result: "created" }));
 }
 
 /** The titles from `known` that Home shows as cards, from the top. */

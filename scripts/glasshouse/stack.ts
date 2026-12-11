@@ -44,7 +44,8 @@ export function git(...args: ReadonlyArray<string>): string {
 
 /** Files of the stock server, desktop shell and their packages that this checkout changed. */
 export function changedStockFiles(): string[] {
-  const owned = ["apps/server", "apps/desktop", "packages/contracts", "packages/shared"];
+  // Of the packages, the fork edits only the web client's.
+  const owned = ["apps/server", "apps/desktop", "packages", ":!packages/client-runtime"];
   return [
     ...git("diff", "--name-only", STOCK_COMMIT, "--", ...owned).split("\n"),
     ...git("ls-files", "--others", "--exclude-standard", "--", ...owned).split("\n"),

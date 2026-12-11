@@ -18,13 +18,15 @@ export const FEED_BUILD_ENV = {
 export const FEEDS_FILE = "workspace-feeds.json";
 export const FIXTURE_FEED_ORIGIN = "https://feeds.glasshouse.invalid";
 
-/** Whether `text` is a run-time feed file that names a private HTTPS origin. */
+/** Whether the app takes `text` for a run-time feed file, as feedOrigin.ts decides. */
 export function isFeedsFile(text: string): boolean {
   try {
     const value: unknown = JSON.parse(text);
     if (typeof value !== "object" || value === null) return false;
     const { version, origin } = value as { version?: unknown; origin?: unknown };
-    return version === 1 && typeof origin === "string" && URL.parse(origin)?.protocol === "https:";
+    if (version !== 1 || typeof origin !== "string") return false;
+    const url = URL.parse(origin);
+    return url?.protocol === "https:" && url.origin === origin;
   } catch {
     return false;
   }

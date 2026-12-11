@@ -278,6 +278,12 @@ describe("the bundle to install has a feed", () => {
   it.each([
     ["with a feed file and built-in paths", feed, `x={A:1,${built.join()}}`, true],
     ["not with a feed file alone", feed, "x={A:1}", false],
+    [
+      "not with an address the app refuses",
+      feed.replace(".example", ".example/"),
+      `x={${built.join()}}`,
+      false,
+    ],
     ["not with built-in paths alone", undefined, `x={${built.join()}}`, false],
     ["not when one path is missing", feed, `x={${built.slice(1).join()}}`, false],
     [

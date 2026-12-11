@@ -52,7 +52,7 @@ function serveFeeds({ feeds }: Stack, { projects, threads }: World) {
       }),
     ]),
   );
-  feeds.set("feedback", () => ({ ok: true }));
+  feeds.set("feedback", () => ({ result: "created" }));
   feeds.set("space", ({ url }) => {
     const id = url.searchParams.get("projectId");
     const project = Object.values(projects).find((entry) => entry.projectId === id);
