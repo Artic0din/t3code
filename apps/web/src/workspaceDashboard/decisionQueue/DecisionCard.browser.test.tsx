@@ -38,6 +38,24 @@ function Queue({ focused, ...options }: UseDecisionQueueOptions & { focused?: bo
   );
 }
 
+/** Unsent replies are kept in the page's own storage, so a test takes away what it leaves. */
+function unsentReplies() {
+  const clear = () => window.localStorage.removeItem("t3code:workspace-decision-sends:v1");
+  clear();
+  return { [Symbol.dispose]: clear };
+}
+
+const windows = ["One", "Two"];
+
+/** The same queue open in two windows. */
+function TwoWindows(options: UseDecisionQueueOptions) {
+  return windows.map((name) => (
+    <section key={name} aria-label={name}>
+      <Queue {...options} />
+    </section>
+  ));
+}
+
 describe("the shared decision card", () => {
   it("D22: never sends on render, choice or cancellation and focuses a sidebar target", async () => {
     const sendHandoff = vi.fn<SendDecisionHandoff>().mockResolvedValue({ messageId: "unused" });
@@ -248,6 +266,194 @@ describe("the shared decision card", () => {
     await expect.element(article(screen).getByRole("status")).toBeVisible();
     const [first, second] = sendHandoff.mock.calls.map(([request]) => request.clientRequestId);
     expect(second).not.toBe(first);
+  });
+
+  it("never sends a saved reply to another chat that takes its card over", async () => {
+    using _unsent = unsentReplies();
+    const sendHandoff = vi
+      .fn<SendDecisionHandoff>()
+      .mockRejectedValueOnce(new Error("Connection interrupted"))
+      .mockResolvedValueOnce({ messageId: "accepted" });
+    const storage = decisionStorageFixture();
+    const links = ["https://example.com/cover"];
+    const first = { ...card, links };
+    const otherChat = { ...fixtureScope, threadId: "other-thread" };
+    const takeover = {
+      ...first,
+      scope: otherChat,
+      askedAt: card.askedAt + 1,
+      updatedAt: card.updatedAt + 1,
+    };
+    await using screen = await render(
+      <Queue candidates={[first]} sendHandoff={sendHandoff} storage={storage} />,
+    );
+    await article(screen).getByRole("button", { name: "Use the short cover" }).click();
+    await article(screen).getByRole("button", { name: "Confirm and send" }).click();
+    await expect.element(article(screen).getByRole("alert")).toBeVisible();
+    await screen.unmount();
+
+    await using reloaded = await render(
+      <Queue candidates={[first, takeover]} sendHandoff={sendHandoff} storage={storage} />,
+    );
+    const moved = article(reloaded);
+    await expect.element(moved).toHaveAttribute("id", decisionAnchor({ key: decisionKey(card) }));
+    await expect
+      .element(moved.getByRole("button", { name: "Confirm and send" }))
+      .not.toBeInTheDocument();
+    await expect
+      .element(moved.getByRole("alert"))
+      .toHaveTextContent(
+        "You wrote this for another chat or an earlier version, and it may have arrived. Check it before sending it to Fixture thread.",
+      );
+    await expect
+      .element(moved.getByRole("textbox", { name: "Reply" }))
+      .toHaveValue("Please use the short cover layout.");
+    await moved.getByRole("button", { name: "Review reply" }).click();
+    await expect.element(moved.getByText("Send to Fixture thread?")).toBeVisible();
+    expect(sendHandoff).toHaveBeenCalledTimes(1);
+    await moved.getByRole("button", { name: "Confirm and send" }).click();
+    await expect.element(moved.getByRole("status")).toBeVisible();
+    const [before, after] = sendHandoff.mock.calls.map(([request]) => request);
+    expect(before!.scope).toEqual(fixtureScope);
+    expect(after).toMatchObject({ scope: otherChat, text: "Please use the short cover layout." });
+    expect(after!.clientRequestId).not.toBe(before!.clientRequestId);
+  });
+
+  it("keeps a reply under review when its card changes, for another look", async () => {
+    using _unsent = unsentReplies();
+    const sendHandoff = vi.fn<SendDecisionHandoff>().mockResolvedValue({ messageId: "accepted" });
+    const storage = decisionStorageFixture();
+    const queue = (updatedAt: number) => (
+      <Queue candidates={[{ ...card, updatedAt }]} sendHandoff={sendHandoff} storage={storage} />
+    );
+    await using screen = await render(queue(card.updatedAt));
+    await article(screen).getByRole("button", { name: "Other…" }).click();
+    await article(screen).getByRole("textbox", { name: "Reply" }).fill("Use the tall cover.");
+    await article(screen).getByRole("button", { name: "Review reply" }).click();
+    await screen.rerender(queue(card.updatedAt + 1));
+    await article(screen).getByRole("button", { name: "Confirm and send" }).click();
+    await expect
+      .element(article(screen).getByRole("alert"))
+      .toHaveTextContent(
+        "This decision changed. Review the latest details before sending a reply.",
+      );
+    await expect
+      .element(article(screen).getByRole("textbox", { name: "Reply" }))
+      .toHaveValue("Use the tall cover.");
+    expect(sendHandoff).not.toHaveBeenCalled();
+    await article(screen).getByRole("button", { name: "Review reply" }).click();
+    await article(screen).getByRole("button", { name: "Confirm and send" }).click();
+    await expect.element(article(screen).getByRole("status")).toBeVisible();
+    expect(sendHandoff).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends a reply open in two windows under one ID, and shows it going in both", async () => {
+    using _unsent = unsentReplies();
+    const hold = Promise.withResolvers<{ readonly messageId: string }>();
+    const sendHandoff = vi
+      .fn<SendDecisionHandoff>()
+      .mockReturnValueOnce(hold.promise)
+      .mockResolvedValueOnce({ messageId: "accepted" });
+    const storage = decisionStorageFixture();
+    await using screen = await render(
+      <TwoWindows candidates={candidates} sendHandoff={sendHandoff} storage={storage} />,
+    );
+    const cardIn = (name: string) => screen.getByRole("region", { name }).getByRole("article");
+    for (const name of windows) {
+      await cardIn(name).getByRole("button", { name: "Use the short cover" }).click();
+    }
+    await cardIn("One").getByRole("button", { name: "Confirm and send" }).click();
+    await expect.element(cardIn("Two").getByRole("button", { name: "Sending…" })).toBeDisabled();
+    await expect.element(cardIn("Two").getByRole("button", { name: "Other…" })).toBeDisabled();
+    hold.reject(new Error("Connection interrupted"));
+    await expect
+      .element(cardIn("Two").getByRole("alert"))
+      .toHaveTextContent("Couldn’t confirm the reply was sent.");
+    await cardIn("Two").getByRole("button", { name: "Confirm and send" }).click();
+    for (const name of windows) {
+      await expect.element(cardIn(name).getByText("Sent to Fixture thread")).toBeVisible();
+    }
+    const [first, second] = sendHandoff.mock.calls.map(([request]) => request.clientRequestId);
+    expect(second).toBe(first);
+  });
+
+  it("sends nothing from a second window that was waiting while the first one sent", async () => {
+    using _unsent = unsentReplies();
+    const hold = Promise.withResolvers<{ readonly messageId: string }>();
+    const sendHandoff = vi.fn<SendDecisionHandoff>().mockReturnValue(hold.promise);
+    const storage = decisionStorageFixture();
+    await using screen = await render(
+      <TwoWindows candidates={candidates} sendHandoff={sendHandoff} storage={storage} />,
+    );
+    const cardIn = (name: string) => screen.getByRole("region", { name }).getByRole("article");
+    const confirms: HTMLButtonElement[] = [];
+    for (const name of windows) {
+      await cardIn(name).getByRole("button", { name: "Use the short cover" }).click();
+      const confirm = cardIn(name).getByRole("button", { name: "Confirm and send" });
+      confirms.push(confirm.element() as HTMLButtonElement);
+    }
+    // Both clicks land before either window hears of the other's.
+    await act(() => confirms.forEach((button) => button.click()));
+    hold.resolve({ messageId: "accepted" });
+    for (const name of windows) {
+      await expect.element(cardIn(name).getByText("Sent to Fixture thread")).toBeVisible();
+    }
+    expect(sendHandoff).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a refused reply after a reload, until it is discarded", async () => {
+    using _unsent = unsentReplies();
+    const sendHandoff = vi
+      .fn<SendDecisionHandoff>()
+      .mockRejectedValue(new HandoffRefused({ message: "Couldn’t send message" }));
+    const storage = decisionStorageFixture();
+    const queue = <Queue candidates={candidates} sendHandoff={sendHandoff} storage={storage} />;
+    await using screen = await render(queue);
+    await article(screen).getByRole("button", { name: "Other…" }).click();
+    await article(screen).getByRole("textbox", { name: "Reply" }).fill("Use the tall cover.");
+    await article(screen).getByRole("button", { name: "Review reply" }).click();
+    await article(screen).getByRole("button", { name: "Confirm and send" }).click();
+    await expect.element(article(screen).getByRole("alert")).toBeVisible();
+    await screen.unmount();
+
+    await using reloaded = await render(queue);
+    await expect.element(article(reloaded).getByText("Use the tall cover.")).toBeVisible();
+    await expect
+      .element(article(reloaded).getByRole("alert"))
+      .toHaveTextContent("Couldn’t send the reply.");
+    await article(reloaded).getByRole("button", { name: "Confirm and send" }).click();
+    await vi.waitFor(() => expect(sendHandoff).toHaveBeenCalledTimes(2));
+    const [first, second] = sendHandoff.mock.calls.map(([request]) => request.clientRequestId);
+    expect(second).not.toBe(first);
+    await article(reloaded).getByRole("button", { name: "Discard reply" }).click();
+    await expect
+      .element(article(reloaded).getByText("Use the tall cover."))
+      .not.toBeInTheDocument();
+    await reloaded.unmount();
+
+    await using again = await render(queue);
+    await expect.element(article(again)).toBeVisible();
+    await expect.element(article(again).getByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("keeps a reply that went out when its receipt can’t be saved, so a reload can’t repeat it", async () => {
+    using _unsent = unsentReplies();
+    const sendHandoff = vi.fn<SendDecisionHandoff>().mockResolvedValue({ messageId: "accepted" });
+    const storage = decisionStorageFixture();
+    storage.setItem = () => {
+      throw new DOMException("Full", "QuotaExceededError");
+    };
+    const queue = <Queue candidates={candidates} sendHandoff={sendHandoff} storage={storage} />;
+    await using screen = await render(queue);
+    await article(screen).getByRole("button", { name: "Use the short cover" }).click();
+    await article(screen).getByRole("button", { name: "Confirm and send" }).click();
+    await expect.element(article(screen).getByText(/Receipt couldn’t be saved/)).toBeVisible();
+    await screen.unmount();
+
+    await using reloaded = await render(queue);
+    await article(reloaded).getByRole("button", { name: "Confirm and send" }).click();
+    await expect.element(article(reloaded).getByText(/Receipt couldn’t be saved/)).toBeVisible();
+    expect(sendHandoff.mock.calls[1]).toEqual(sendHandoff.mock.calls[0]);
   });
 
   it("D8: the receipt shows the time it was sent", async () => {

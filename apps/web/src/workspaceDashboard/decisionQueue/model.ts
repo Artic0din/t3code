@@ -141,6 +141,11 @@ export function decisionKey({ scope, id }: DecisionCandidate): string {
   return JSON.stringify([scope.environmentId, scope.projectId, scope.threadId, id]);
 }
 
+/** The machine, project, chat and version of the decision a reply is written for. */
+export function decisionRevision({ candidate }: OpenDecisionCard): string {
+  return JSON.stringify([decisionKey(candidate), candidate.updatedAt]);
+}
+
 export function decisionAnchor(card: Pick<CardBase, "key">): string {
   return (
     "decision-" +

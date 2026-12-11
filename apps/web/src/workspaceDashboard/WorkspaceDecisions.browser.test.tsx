@@ -30,6 +30,7 @@ function home(candidate: Record<string, unknown> = {}) {
   const json = { headers: { "content-type": "application/json" } };
   const scope = { environmentId: local, projectId: own.id, threadId: thread.id };
   const posted: unknown[] = [];
+  const askedAt = Date.UTC(2026, 0);
   const feed = vi.spyOn(window, "fetch").mockImplementation(async (url, init) => {
     const { pathname } = new URL(String(url), window.location.origin);
     if (pathname === "/v1/feedback") {
@@ -37,7 +38,6 @@ function home(candidate: Record<string, unknown> = {}) {
       return new Response(JSON.stringify({ version: 1, result: "created" }), json);
     }
     if (pathname !== "/v1/decisions") return new Response(null, { status: 404 });
-    const now = Date.now();
     const ask = {
       id: "cover",
       scope,
@@ -46,8 +46,8 @@ function home(candidate: Record<string, unknown> = {}) {
       owner: "agent",
       title: "Which cover?",
       options: [{ label: "Short", instruction: "Use the short cover." }],
-      askedAt: now - 60_000,
-      updatedAt: now - 60_000,
+      askedAt,
+      updatedAt: askedAt,
       ...candidate,
     };
     return new Response(JSON.stringify({ version: 1, candidates: [ask] }), json);

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { randomUUID } from "../../lib/utils";
 
 import { feedOrigin } from "../feedOrigin";
+import { withSendLock } from "../sendLock";
 import {
   decisionFeedback,
   loadDecisionFeed,
@@ -26,21 +27,27 @@ import {
 import {
   buildDecisionQueue,
   decisionKey,
+  decisionRevision,
+  isRefused,
   nextDecisionWake,
   overlaps,
   type DecisionCandidate,
   type DecisionDisposition,
-  type DecisionHandoff,
   type DismissReason,
   type OpenDecisionCard,
   type SendDecisionHandoff,
 } from "./model";
+import { claimSend, writePendingSend } from "./pendingSend";
 
 const noCandidates: readonly DecisionCandidate[] = [];
 const noAnswers: DecisionFeed["answers"] = [];
 const nothingUnsent: UnsentFeedback = { unsaved: 0, refused: [] };
 const noHistory: readonly DecisionDisposition[] = [];
 const unavailable = "This decision has changed or is no longer open.";
+
+export function sendLockName(cardKey: string) {
+  return "t3.workspace.decision.send." + cardKey;
+}
 
 export interface UseDecisionQueueOptions {
   readonly candidates?: readonly DecisionCandidate[];
@@ -56,7 +63,8 @@ export interface DecisionQueueActions {
   readonly dismiss: (card: OpenDecisionCard, reason: DismissReason, note?: string) => void;
   readonly snooze: (card: OpenDecisionCard, until: number) => void;
   readonly markHandled: (card: OpenDecisionCard) => void;
-  readonly send: (card: OpenDecisionCard, request: DecisionHandoff) => Promise<void>;
+  /** `seen` is the ID of the unsent reply the user was shown. */
+  readonly send: (card: OpenDecisionCard, text: string, seen?: string) => Promise<void>;
 }
 
 type AnsweredCard = Pick<OpenDecisionCard, "key" | "scope" | "identities"> & {
@@ -348,39 +356,36 @@ export function useDecisionQueue({
     markHandled(card) {
       record(checkAvailable(card), { type: "handled" }, randomUUID());
     },
-    async send(card, request) {
+    async send(card, reply, seen) {
       const confirmed = checkAvailable(card);
-      if (
-        !sendHandoff ||
-        confirmed.candidate.owner !== "agent" ||
-        request.cardId !== confirmed.key ||
-        request.scope.environmentId !== confirmed.scope.environmentId ||
-        request.scope.projectId !== confirmed.scope.projectId ||
-        request.scope.threadId !== confirmed.scope.threadId
-      ) {
-        throw new Error(unavailable);
-      }
-      const text = request.text.trim();
+      if (!sendHandoff || confirmed.candidate.owner !== "agent") throw new Error(unavailable);
+      const text = reply.trim();
       if (!text || text.length > 8_192) throw new Error("Enter a reply of 1 to 8,192 characters.");
-      const deliver = async () => {
+      await withSendLock(sendLockName(card.key), async () => {
+        // Another window may have sent one while this one waited.
         const current = checkAvailable(card);
-        await whileSending(inFlight.current, card.key, async () => {
-          const result = await sendHandoff({ ...request, text });
-          if (!result.messageId?.trim() || result.messageId.length > 256) {
-            throw new Error("T3 did not return a message receipt.");
+        const { key, scope, title } = current;
+        const revision = decisionRevision(current);
+        const clientRequestId = claimSend(key, { text, revision, seen });
+        await whileSending(inFlight.current, key, async () => {
+          try {
+            const result = await sendHandoff({ scope, cardId: key, clientRequestId, text });
+            if (!result.messageId?.trim() || result.messageId.length > 256) {
+              throw new Error("T3 did not return a message receipt.");
+            }
+            record(current, { type: "sent", messageId: result.messageId, title }, clientRequestId);
+          } catch (failure) {
+            if (isRefused(failure)) {
+              writePendingSend(key, { clientRequestId, text, revision, refused: true });
+            }
+            throw failure;
           }
-          record(
-            current,
-            { type: "sent", messageId: result.messageId, title: current.title },
-            request.clientRequestId,
-          );
+          // Without its receipt, a reload would offer the card again, and only this ID stops a repeat.
+          if (loadHistory(storage).some((item) => item.eventId === clientRequestId)) {
+            writePendingSend(key, null);
+          }
         });
-      };
-      if (window.navigator.locks) {
-        await window.navigator.locks.request("t3.workspace.decision.send." + card.key, deliver);
-      } else {
-        await deliver();
-      }
+      });
     },
   };
   return {
