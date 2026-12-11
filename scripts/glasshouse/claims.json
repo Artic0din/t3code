@@ -1,0 +1,850 @@
+[
+  {
+    "id": "L1",
+    "section": "Plumbing",
+    "claim": "Runs as T3's whole web app",
+    "source": "plain",
+    "baseline": "MATCH",
+    "knownGap": false
+  },
+  {
+    "id": "L2",
+    "section": "Plumbing",
+    "claim": "Built from matching tag",
+    "source": "plain",
+    "baseline": "MATCH",
+    "knownGap": false
+  },
+  {
+    "id": "L3",
+    "section": "Plumbing",
+    "claim": "Screens in one folder",
+    "source": "plain",
+    "baseline": "MATCH",
+    "knownGap": false
+  },
+  {
+    "id": "L4",
+    "section": "Plumbing",
+    "claim": "6-line entry",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": true
+  },
+  {
+    "id": "L5",
+    "section": "Plumbing",
+    "claim": "T3 barely touched",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": true
+  },
+  {
+    "id": "L6",
+    "section": "Plumbing",
+    "claim": "Hash router, stock thread route",
+    "source": "plain",
+    "baseline": "MATCH",
+    "knownGap": false
+  },
+  {
+    "id": "L7",
+    "section": "Plumbing",
+    "claim": "Feeds on private HTTPS name",
+    "source": "feed",
+    "baseline": "MISSING",
+    "knownGap": true
+  },
+  {
+    "id": "L8",
+    "section": "Plumbing",
+    "claim": "Feedless screens say offline",
+    "source": "feed",
+    "baseline": "MATCH",
+    "knownGap": false
+  },
+  {
+    "id": "N1",
+    "section": "Sidebar",
+    "claim": "Four nav items",
+    "source": "plain",
+    "baseline": "MATCH",
+    "knownGap": false
+  },
+  {
+    "id": "N2",
+    "section": "Sidebar",
+    "claim": "Named assistant",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": true
+  },
+  {
+    "id": "N3",
+    "section": "Sidebar",
+    "claim": "Needs me: count, reason, age",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": false
+  },
+  {
+    "id": "N4",
+    "section": "Sidebar",
+    "claim": "Shows sent, then clears",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": true
+  },
+  {
+    "id": "N5",
+    "section": "Sidebar",
+    "claim": "Question opens thread",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": false
+  },
+  {
+    "id": "N6",
+    "section": "Sidebar",
+    "claim": "Item opens Space, card focused",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": false
+  },
+  {
+    "id": "N7",
+    "section": "Sidebar",
+    "claim": "Never pastes a canned prompt",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": false
+  },
+  {
+    "id": "N8",
+    "section": "Sidebar",
+    "claim": "Work/Personal groups",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": true
+  },
+  {
+    "id": "N9",
+    "section": "Sidebar",
+    "claim": "Space row opens lead",
+    "source": "plain",
+    "baseline": "MATCH",
+    "knownGap": false
+  },
+  {
+    "id": "N10",
+    "section": "Sidebar",
+    "claim": "Hover grid opens overview",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": false
+  },
+  {
+    "id": "N11",
+    "section": "Sidebar",
+    "claim": "Leads and retired leads hidden",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": true
+  },
+  {
+    "id": "N12",
+    "section": "Sidebar",
+    "claim": "Plain-title Recents",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": true
+  },
+  {
+    "id": "N13",
+    "section": "Sidebar",
+    "claim": "Settings + two shortcuts",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": true
+  },
+  {
+    "id": "N14",
+    "section": "Sidebar",
+    "claim": "Instant archive/delete",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": false
+  },
+  {
+    "id": "N15",
+    "section": "Sidebar",
+    "claim": "Rolls back on refusal",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": true
+  },
+  {
+    "id": "H1",
+    "section": "Home",
+    "claim": "Greeting + name",
+    "source": "plain",
+    "baseline": "MATCH",
+    "knownGap": false
+  },
+  {
+    "id": "H2",
+    "section": "Home",
+    "claim": "Things-ready count",
+    "source": "plain",
+    "baseline": "MATCH",
+    "knownGap": false
+  },
+  {
+    "id": "H3",
+    "section": "Home",
+    "claim": "Handled items struck through",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": true
+  },
+  {
+    "id": "H4",
+    "section": "Home",
+    "claim": "Two columns",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": false
+  },
+  {
+    "id": "H5",
+    "section": "Home",
+    "claim": "Running work below",
+    "source": "plain",
+    "baseline": "MATCH",
+    "knownGap": false
+  },
+  {
+    "id": "H6",
+    "section": "Home",
+    "claim": "Floating composer with +",
+    "source": "plain",
+    "baseline": "MATCH",
+    "knownGap": false
+  },
+  {
+    "id": "H7",
+    "section": "Home",
+    "claim": "Open chat",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": false
+  },
+  {
+    "id": "H8",
+    "section": "Home",
+    "claim": "Light and dark",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": false
+  },
+  {
+    "id": "H9",
+    "section": "Home",
+    "claim": "Warm canvas, serif, inset",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": false
+  },
+  {
+    "id": "D1",
+    "section": "Cards and queue",
+    "claim": "Real command/file",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": false
+  },
+  {
+    "id": "D2",
+    "section": "Cards and queue",
+    "claim": "Approve/Always/Decline",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": false
+  },
+  {
+    "id": "D3",
+    "section": "Cards and queue",
+    "claim": "Question chips",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": false
+  },
+  {
+    "id": "D4",
+    "section": "Cards and queue",
+    "claim": "Other…",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": false
+  },
+  {
+    "id": "D5",
+    "section": "Cards and queue",
+    "claim": "Answers go to agent",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": false
+  },
+  {
+    "id": "D6",
+    "section": "Cards and queue",
+    "claim": "Reply sends to thread",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": true
+  },
+  {
+    "id": "D7",
+    "section": "Cards and queue",
+    "claim": "Same card in both places",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": false
+  },
+  {
+    "id": "D8",
+    "section": "Cards and queue",
+    "claim": "Sent, time, View",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": true
+  },
+  {
+    "id": "D9",
+    "section": "Cards and queue",
+    "claim": "Snooze and resolve icons",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": false
+  },
+  {
+    "id": "D10",
+    "section": "Cards and queue",
+    "claim": "Dismiss reasons",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": true
+  },
+  {
+    "id": "D11",
+    "section": "Cards and queue",
+    "claim": "Optional note",
+    "source": "feed",
+    "baseline": "EMPTY",
+    "knownGap": true
+  },
+  {
+    "id": "D12",
+    "section": "Cards and queue",
+    "claim": "Reason reaches queue",
+    "source": "feed",
+    "baseline": "EMPTY",
+    "knownGap": true
+  },
+  {
+    "id": "D13",
+    "section": "Cards and queue",
+    "claim": "Bounded ranking nudge",
+    "source": "feed",
+    "baseline": "EMPTY",
+    "knownGap": true
+  },
+  {
+    "id": "D14",
+    "section": "Cards and queue",
+    "claim": "Learning log",
+    "source": "feed",
+    "baseline": "MISSING",
+    "knownGap": true
+  },
+  {
+    "id": "D15",
+    "section": "Cards and queue",
+    "claim": "Agents post stable IDs",
+    "source": "feed",
+    "baseline": "MISSING",
+    "knownGap": true
+  },
+  {
+    "id": "D16",
+    "section": "Cards and queue",
+    "claim": "Sweep finds missed asks",
+    "source": "feed",
+    "baseline": "MISSING",
+    "knownGap": true
+  },
+  {
+    "id": "D17",
+    "section": "Cards and queue",
+    "claim": "Sweep checks replies",
+    "source": "feed",
+    "baseline": "MISSING",
+    "knownGap": true
+  },
+  {
+    "id": "D18",
+    "section": "Cards and queue",
+    "claim": "Identity in code",
+    "source": "feed",
+    "baseline": "EMPTY",
+    "knownGap": true
+  },
+  {
+    "id": "D19",
+    "section": "Cards and queue",
+    "claim": "Resolved stays gone 7 days",
+    "source": "feed",
+    "baseline": "EMPTY",
+    "knownGap": true
+  },
+  {
+    "id": "D20",
+    "section": "Cards and queue",
+    "claim": ".65/.55/.45 thresholds",
+    "source": "feed",
+    "baseline": "EMPTY",
+    "knownGap": true
+  },
+  {
+    "id": "D21",
+    "section": "Cards and queue",
+    "claim": "Code ranking",
+    "source": "feed",
+    "baseline": "EMPTY",
+    "knownGap": true
+  },
+  {
+    "id": "D22",
+    "section": "Cards and queue",
+    "claim": "Confirm instruction first",
+    "source": "feed",
+    "baseline": "EMPTY",
+    "knownGap": true
+  },
+  {
+    "id": "D23",
+    "section": "Cards and queue",
+    "claim": "\"Mine to do\" records only",
+    "source": "feed",
+    "baseline": "EMPTY",
+    "knownGap": true
+  },
+  {
+    "id": "D24",
+    "section": "Cards and queue",
+    "claim": "Draft styling",
+    "source": "feed",
+    "baseline": "EMPTY",
+    "knownGap": true
+  },
+  {
+    "id": "D25",
+    "section": "Cards and queue",
+    "claim": "Tests replay real data",
+    "source": "feed",
+    "baseline": "MISSING",
+    "knownGap": true
+  },
+  {
+    "id": "S1",
+    "section": "Spaces",
+    "claim": "Lineage grouping",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": false
+  },
+  {
+    "id": "S2",
+    "section": "Spaces",
+    "claim": "Leads from pins and names",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": true
+  },
+  {
+    "id": "S3",
+    "section": "Spaces",
+    "claim": "Header icon/title/chips",
+    "source": "plain",
+    "baseline": "MATCH",
+    "knownGap": false
+  },
+  {
+    "id": "S4",
+    "section": "Spaces",
+    "claim": "Six tabs with counts",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": true
+  },
+  {
+    "id": "S5",
+    "section": "Spaces",
+    "claim": "Lead's catch-up",
+    "source": "feed",
+    "baseline": "PARTIAL",
+    "knownGap": true
+  },
+  {
+    "id": "S6",
+    "section": "Spaces",
+    "claim": "Waiting cards in Space",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": false
+  },
+  {
+    "id": "S7",
+    "section": "Spaces",
+    "claim": "Chats: Lead/machine/age",
+    "source": "plain",
+    "baseline": "MATCH",
+    "knownGap": false
+  },
+  {
+    "id": "S8",
+    "section": "Spaces",
+    "claim": "PR diff size + checks",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": true
+  },
+  {
+    "id": "S9",
+    "section": "Spaces",
+    "claim": "Paste file",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": false
+  },
+  {
+    "id": "S10",
+    "section": "Spaces",
+    "claim": "Drop file",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": false
+  },
+  {
+    "id": "S11",
+    "section": "Spaces",
+    "claim": "+ picker",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": false
+  },
+  {
+    "id": "S12",
+    "section": "Spaces",
+    "claim": "Removable thumbnails",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": false
+  },
+  {
+    "id": "S13",
+    "section": "Spaces",
+    "claim": "T3 upload pipeline",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": false
+  },
+  {
+    "id": "S14",
+    "section": "Spaces",
+    "claim": "Survives rollover",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": false
+  },
+  {
+    "id": "S15",
+    "section": "Spaces",
+    "claim": "Old lead leaves list",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": true
+  },
+  {
+    "id": "S16",
+    "section": "Spaces",
+    "claim": "Meetings",
+    "source": "feed",
+    "baseline": "EMPTY",
+    "knownGap": true
+  },
+  {
+    "id": "S17",
+    "section": "Spaces",
+    "claim": "Pinned docs",
+    "source": "feed",
+    "baseline": "EMPTY",
+    "knownGap": true
+  },
+  {
+    "id": "S18",
+    "section": "Spaces",
+    "claim": "Media grid",
+    "source": "feed",
+    "baseline": "EMPTY",
+    "knownGap": true
+  },
+  {
+    "id": "S19",
+    "section": "Spaces",
+    "claim": "Recent changes + Open diff",
+    "source": "feed",
+    "baseline": "MISSING",
+    "knownGap": true
+  },
+  {
+    "id": "S20",
+    "section": "Spaces",
+    "claim": "Inline previews",
+    "source": "feed",
+    "baseline": "EMPTY",
+    "knownGap": true
+  },
+  {
+    "id": "S21",
+    "section": "Spaces",
+    "claim": "Type filter",
+    "source": "feed",
+    "baseline": "EMPTY",
+    "knownGap": true
+  },
+  {
+    "id": "S22",
+    "section": "Spaces",
+    "claim": "All-Spaces page",
+    "source": "plain",
+    "baseline": "MATCH",
+    "knownGap": false
+  },
+  {
+    "id": "S23",
+    "section": "Spaces",
+    "claim": "Automations tab",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": false
+  },
+  {
+    "id": "U1",
+    "section": "Pulse",
+    "claim": "Seven tabs, counts, alerts",
+    "source": "feed",
+    "baseline": "PARTIAL",
+    "knownGap": true
+  },
+  {
+    "id": "U2",
+    "section": "Pulse",
+    "claim": "Time + Refresh",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": true
+  },
+  {
+    "id": "U3",
+    "section": "Pulse",
+    "claim": "Phone",
+    "source": "feed",
+    "baseline": "EMPTY",
+    "knownGap": true
+  },
+  {
+    "id": "U4",
+    "section": "Pulse",
+    "claim": "Simulators across machines",
+    "source": "plain",
+    "baseline": "MATCH",
+    "knownGap": false
+  },
+  {
+    "id": "U5",
+    "section": "Pulse",
+    "claim": "Holder opens thread",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": false
+  },
+  {
+    "id": "U6",
+    "section": "Pulse",
+    "claim": "Device ledger",
+    "source": "feed",
+    "baseline": "EMPTY",
+    "knownGap": true
+  },
+  {
+    "id": "U7",
+    "section": "Pulse",
+    "claim": "Spend/tokens/share",
+    "source": "plain",
+    "baseline": "MATCH",
+    "knownGap": false
+  },
+  {
+    "id": "U8",
+    "section": "Pulse",
+    "claim": "Requests vs cap",
+    "source": "feed",
+    "baseline": "EMPTY",
+    "knownGap": true
+  },
+  {
+    "id": "U9",
+    "section": "Pulse",
+    "claim": "Top models by route",
+    "source": "feed",
+    "baseline": "PARTIAL",
+    "knownGap": true
+  },
+  {
+    "id": "U10",
+    "section": "Pulse",
+    "claim": "Errors grouped by key",
+    "source": "feed",
+    "baseline": "EMPTY",
+    "knownGap": true
+  },
+  {
+    "id": "U11",
+    "section": "Pulse",
+    "claim": "Gateway filter",
+    "source": "feed",
+    "baseline": "EMPTY",
+    "knownGap": true
+  },
+  {
+    "id": "U12",
+    "section": "Pulse",
+    "claim": "8-char fingerprints",
+    "source": "feed",
+    "baseline": "EMPTY",
+    "knownGap": true
+  },
+  {
+    "id": "U13",
+    "section": "Pulse",
+    "claim": "Site rows + sparkline",
+    "source": "feed",
+    "baseline": "EMPTY",
+    "knownGap": true
+  },
+  {
+    "id": "U14",
+    "section": "Pulse",
+    "claim": "Analytics totals",
+    "source": "feed",
+    "baseline": "EMPTY",
+    "knownGap": true
+  },
+  {
+    "id": "U15",
+    "section": "Pulse",
+    "claim": "Quiet sites collapse",
+    "source": "feed",
+    "baseline": "EMPTY",
+    "knownGap": true
+  },
+  {
+    "id": "U16",
+    "section": "Pulse",
+    "claim": "Favicons leak to Google",
+    "source": "feed",
+    "baseline": "BETTER",
+    "knownGap": false
+  },
+  {
+    "id": "U17",
+    "section": "Pulse",
+    "claim": "Low-credit alerts",
+    "source": "feed",
+    "baseline": "EMPTY",
+    "knownGap": true
+  },
+  {
+    "id": "U18",
+    "section": "Pulse",
+    "claim": "Subscriptions fold",
+    "source": "feed",
+    "baseline": "EMPTY",
+    "knownGap": true
+  },
+  {
+    "id": "U19",
+    "section": "Pulse",
+    "claim": "Service crash flags",
+    "source": "feed",
+    "baseline": "EMPTY",
+    "knownGap": true
+  },
+  {
+    "id": "U20",
+    "section": "Pulse",
+    "claim": "Shared collapsible row",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": true
+  },
+  {
+    "id": "U21",
+    "section": "Pulse",
+    "claim": "Machines tab",
+    "source": "plain",
+    "baseline": "MATCH",
+    "knownGap": false
+  },
+  {
+    "id": "U22",
+    "section": "Pulse",
+    "claim": "Shipping",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": true
+  },
+  {
+    "id": "C1",
+    "section": "Chats",
+    "claim": "Theme-editor iMessage theme",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": true
+  },
+  {
+    "id": "C2",
+    "section": "Chats",
+    "claim": "Canvas holds under custom theme",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": false
+  },
+  {
+    "id": "C3",
+    "section": "Chats",
+    "claim": "Tails match canvas",
+    "source": "plain",
+    "baseline": "PARTIAL",
+    "knownGap": false
+  },
+  {
+    "id": "C4",
+    "section": "Chats",
+    "claim": "Spaces breadcrumb",
+    "source": "plain",
+    "baseline": "MISSING",
+    "knownGap": true
+  }
+]
