@@ -13,6 +13,7 @@ const { SharedTooltipProvider } = await import("../components/ui/shared-tooltip"
 const { WorkspaceHomeRoute } = await import("./WorkspaceOutlet");
 const { WorkspaceDecisionsProvider } = await import("./WorkspaceDecisions");
 const { persistDecisionDisposition, readDecisionHistory } = await import("./decisionQueue/history");
+const { writePendingSend } = await import("./decisionQueue/pendingSend");
 
 class LostAnswer extends Schema.TaggedError<LostAnswer, { readonly brand: unique symbol }>()(
   "LostAnswer",
@@ -212,6 +213,20 @@ it("D8: an unsent reply outlasts its suggestion, until it is discarded", async (
   await expect.element(reloaded.getByText("No pending requests")).not.toBeInTheDocument();
   await unsent.getByRole("button", { name: "Discard reply" }).click();
   await expect.element(reloaded.getByText("No pending requests")).toBeVisible();
+});
+
+it("D8: an unsent reply shows when the feed can't be read", async () => {
+  using test = home();
+  vi.mocked(window.fetch).mockImplementation(async () => new Response(null, { status: 404 }));
+  writePendingSend(test.cardId, {
+    clientRequestId: "reply",
+    text: "Use the tall cover.",
+    scope: { environmentId: local, projectId: "local", threadId: test.thread.id },
+  });
+  await using screen = await render(test.page);
+  const unsent = screen.getByRole("article", { name: "Cover design" });
+  await expect.element(unsent.getByText("Use the tall cover.")).toBeVisible();
+  await expect.element(screen.getByText("No pending requests")).not.toBeInTheDocument();
 });
 
 it("D10: a suggestion dismissed with a reason and D11: a note can be undone", async () => {

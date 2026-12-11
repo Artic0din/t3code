@@ -125,7 +125,8 @@ export function useWorkspaceDecisions(spaces: readonly Space[]) {
 export function useUnsentDecisionReplies(shown: readonly { readonly card: DecisionCardView }[]) {
   const queue = useContext(WorkspaceDecisions);
   const sends = usePendingSends();
-  if (!queue?.loaded) return [];
+  // Until the feed is read, a reply shown here may still have its card.
+  if (!queue?.loaded && !queue?.trouble.outOfDate) return [];
   const keys = new Set(shown.map(({ card }) => card.key));
   return Object.entries(sends).filter(([key]) => !keys.has(key));
 }

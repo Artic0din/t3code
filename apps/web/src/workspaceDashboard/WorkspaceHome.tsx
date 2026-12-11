@@ -95,7 +95,11 @@ export function WorkspaceHome() {
                 <ul data-home-request-index="" aria-label="Needs me">
                   {index.map((row) =>
                     "status" in row ? (
-                      <AnsweredItem key={row.key} outcome={row} />
+                      row.status === "dismissed" || row.status === "handled" ? (
+                        <HandledItem key={row.key} title={row.title} />
+                      ) : (
+                        <AnsweredItem key={row.key} outcome={row} />
+                      )
                     ) : (
                       <li key={requestAnchor(row)}>
                         <button type="button" onClick={() => jumpToRequest(row)}>
