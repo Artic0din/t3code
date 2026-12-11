@@ -524,20 +524,13 @@
   margin-top: 15px;
   padding-inline: 8px;
 }
-/* The chats scroll on their own, so opening one never hides what needs an answer. */
-[data-home-rail-scroll] {
-  /* Half of what the rail's fixed rows leave, so Recents always keeps the other half. */
-  max-height: max(120px, calc((100dvh - 390px) / 2));
-  overflow: auto;
-  scrollbar-width: none;
-}
-:has(> [data-home-rail-sections] > [data-home-rail-recents]:not([open])) + div {
-  visibility: hidden;
+[data-home-rail-sections]:has(> [data-home-rail-recents]:not([open])) ~ * {
+  display: none;
 }
 [data-workspace-home-rail] [data-sidebar="footer"] [data-sidebar="menu"] {
   gap: 0;
 }
-[data-home-rail-sections] :is(details, [data-home-rail-scroll]) + details {
+[data-home-rail-sections] details + details {
   margin-top: 13px;
   padding-top: 10px;
   border-top: 1px solid var(--border);

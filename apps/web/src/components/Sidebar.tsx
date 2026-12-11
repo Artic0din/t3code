@@ -441,7 +441,10 @@ interface SidebarThreadPartitionInput {
 }
 
 function scrollSidebarToTop(content: HTMLElement | null) {
-  content?.closest("[data-slot=scroll-area-viewport]")?.scrollTo({ top: 0 });
+  const viewport = content?.closest("[data-slot=scroll-area-viewport]");
+  // The list starts below the rail's sections, so a view still above it stays put.
+  const sections = content?.querySelector<HTMLElement>("[data-home-rail-sections]");
+  viewport?.scrollTo({ top: sections ? Math.min(viewport.scrollTop, sections.offsetHeight) : 0 });
 }
 
 function threadShellKey(thread: Pick<SidebarThreadSummary, "environmentId" | "id">): string {
@@ -486,6 +489,8 @@ function useSidebarThreads(input: {
   readonly folderGroups: readonly SidebarProjectSnapshot[] | null;
   // Keeps folders with no active threads, so a project the user filtered to or pinned can start one.
   readonly keepEmptyFolders: (group: SidebarProjectSnapshot) => boolean;
+  /** Pinned chats listed elsewhere. They stay searchable. */
+  readonly leadKeys: ReadonlySet<string>;
 }) {
   const {
     projectScopeKey,
@@ -499,6 +504,7 @@ function useSidebarThreads(input: {
     departingThreadKey,
     folderGroups,
     keepEmptyFolders: keepEmpty,
+    leadKeys,
   } = input;
   const shelfRouteThreadKey = routeRowThreadKey === departingThreadKey ? null : routeRowThreadKey;
   // Folders already separate the work, so boring mode has no Working shelf.
@@ -556,8 +562,10 @@ function useSidebarThreads(input: {
     clockKey: `${nowMinute}:${snoozeWakeClock}:${inboxReturnsVersion}`,
   });
 
-  const { pinnedThreads, activeThreads, workingThreads, snoozedThreads, settledThreads } =
-    partition;
+  const { activeThreads, workingThreads, snoozedThreads, settledThreads } = partition;
+  const pinnedThreads = partition.pinnedThreads.filter(
+    (thread) => !leadKeys.has(threadShellKey(thread)),
+  );
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
   const olderSettledShelf = useOlderSettledShelf({
     scopes: resolveOlderSettledScopes({
@@ -636,10 +644,11 @@ function useSidebarThreads(input: {
   }
   return {
     ...partition,
+    pinnedThreads,
     pendingRemovalKeys,
     threads,
     searchableThreads: [
-      ...pinnedThreads,
+      ...partition.pinnedThreads,
       ...activeThreads,
       ...workingThreads,
       ...snoozedThreads,
@@ -976,6 +985,7 @@ const RAIL_ROW_LAYOUT = resolveSidebarRowLayout({
     "subagents",
   ],
 });
+const EMPTY_LEAD_KEYS: ReadonlySet<string> = new Set();
 const threadSearchResultId = (index: number) => `sidebar-thread-search-result-${index}`;
 
 // Continuations that outlive a render read the open thread from the router.
@@ -994,7 +1004,11 @@ export default function Sidebar({
   rail,
 }: {
   routeReveal: SidebarRouteReveal;
-  rail?: { readonly header: ReactNode; readonly sections: ReactNode };
+  rail?: {
+    readonly header: ReactNode;
+    readonly sections: ReactNode;
+    readonly leadKeys: ReadonlySet<string>;
+  };
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -1215,11 +1229,14 @@ export default function Sidebar({
   // The open draft's first send names its thread in place; a finalized draft reached by
   // navigation resolves through its redirect instead, and still reveals.
   const routeKeyInPlace = routeDraftThread?.promotedTo != null;
-  // An unsent draft or a utility page such as Pull Requests lists no row but is
+  // A lead chat, an unsent draft or a utility page such as Pull Requests lists no row but is
   // still a route, so returning to the previous thread counts as a new route;
   // null is left for Settings' gap.
+  const leadKeys = rail?.leadKeys ?? EMPTY_LEAD_KEYS;
   const routeRevealKey =
-    routeRowThreadKey ??
+    (routeRowThreadKey !== null && leadKeys.has(routeRowThreadKey)
+      ? `lead:${routeRowThreadKey}`
+      : routeRowThreadKey) ??
     (routeTarget?.kind === "draft"
       ? `draft:${routeTarget.draftId}`
       : routeUtilityPathname === null
@@ -1425,6 +1442,7 @@ export default function Sidebar({
           [...scopeGroups, ...projectGroups.filter((project) => project.archived)]
         : scopedProjectGroups
       : null,
+    leadKeys,
     keepEmptyFolders: (group) =>
       scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
   });
@@ -3567,13 +3585,10 @@ export default function Sidebar({
       <SidebarContent
         ref={sidebarContentRef}
         className="min-h-full"
-        fixedHeader={
-          <>
-            {isSearchingThreads ? null : rail?.sections}
-            {threadHeader}
-          </>
-        }
+        fixedHeader={rail ? undefined : threadHeader}
       >
+        {rail && !isSearchingThreads ? rail.sections : null}
+        {rail ? <div className="sticky top-0 z-[1] bg-sidebar">{threadHeader}</div> : null}
         <SidebarGroup className="flex-1" role="presentation">
           {isSearchingThreads ? (
             threadSearchResults.length > 0 ? (

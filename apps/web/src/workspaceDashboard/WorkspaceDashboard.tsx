@@ -14,7 +14,7 @@ import { ProjectDecision, useHiddenDecisions, useWorkspaceDecisions } from "./Wo
 import { decisionAnchor } from "./decisionQueue";
 import { SpaceCatchUp, SpaceFiles, SpaceMeetings, useSpaceResources } from "./spaceResources";
 import { SpaceAutomations } from "./SpaceAutomations";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import { resolveEnvironmentMachineKind, type ScopedProjectRef } from "@t3tools/contracts";
@@ -304,56 +304,33 @@ function RailSections({
 
   return (
     <div data-home-rail-sections="">
-      <div data-home-rail-scroll="">
-        <details open>
-          <summary>
-            <ChevronDownIcon />
-            <T>Needs me</T> {needsMe > 0 ? <b>{needsMe}</b> : null}
-          </summary>
-          {needsMe === 0 ? (
-            <p data-home-rail-caught-up="">
-              <T>All caught up</T>
-            </p>
-          ) : null}
-          {workspace.waiting.map((request) => {
-            const subtitle = (
-              <>
-                <i data-home-attention-dot="" aria-hidden="true" />
-                <span>
-                  <strong>{request.thread.title}</strong>
-                  <small>
-                    {request.project.title} ·{" "}
-                    {request.kind === "approval" ? <T>needs your ok</T> : <T>asked a question</T>} ·{" "}
-                    <RelativeTime compact timestamp={request.since} />
-                  </small>
-                </span>
-              </>
-            );
-            const anchor = requestAnchor(request);
-            if (request.kind === "question") {
-              return (
-                <Link
-                  data-home-rail-request=""
-                  key={anchor}
-                  to="/$environmentId/$threadId"
-                  params={buildThreadRouteParams(request.ref)}
-                >
-                  {subtitle}
-                </Link>
-              );
-            }
-            const space = workspace.spaces.find((candidate) => candidate.waiting.includes(request));
-            return space ? (
-              <Link
-                data-home-rail-request=""
-                key={anchor}
-                to="/spaces/$environmentId/$projectId"
-                params={space.ref}
-                hash={anchor}
-              >
-                {subtitle}
-              </Link>
-            ) : (
+      <details open>
+        <summary>
+          <ChevronDownIcon />
+          <T>Needs me</T> {needsMe > 0 ? <b>{needsMe}</b> : null}
+        </summary>
+        {needsMe === 0 ? (
+          <p data-home-rail-caught-up="">
+            <T>All caught up</T>
+          </p>
+        ) : null}
+        {workspace.waiting.map((request) => {
+          const subtitle = (
+            <>
+              <i data-home-attention-dot="" aria-hidden="true" />
+              <span>
+                <strong>{request.thread.title}</strong>
+                <small>
+                  {request.project.title} ·{" "}
+                  {request.kind === "approval" ? <T>needs your ok</T> : <T>asked a question</T>} ·{" "}
+                  <RelativeTime compact timestamp={request.since} />
+                </small>
+              </span>
+            </>
+          );
+          const anchor = requestAnchor(request);
+          if (request.kind === "question") {
+            return (
               <Link
                 data-home-rail-request=""
                 key={anchor}
@@ -363,48 +340,69 @@ function RailSections({
                 {subtitle}
               </Link>
             );
-          })}
-          {decisions.map(({ card, space }) => (
+          }
+          const space = workspace.spaces.find((candidate) => candidate.waiting.includes(request));
+          return space ? (
             <Link
-              key={card.key}
               data-home-rail-request=""
+              key={anchor}
               to="/spaces/$environmentId/$projectId"
               params={space.ref}
-              hash={decisionAnchor(card)}
+              hash={anchor}
             >
-              {card.status === "open" ? <i data-home-attention-dot="" aria-hidden="true" /> : null}
-              <span>
-                <strong>{card.title}</strong>
-                <small>
-                  {space.project.title}
-                  {card.status === "sent" ? (
-                    <>
-                      {" "}
-                      · <T>Sent</T>
-                    </>
-                  ) : null}
-                </small>
-              </span>
+              {subtitle}
             </Link>
+          ) : (
+            <Link
+              data-home-rail-request=""
+              key={anchor}
+              to="/$environmentId/$threadId"
+              params={buildThreadRouteParams(request.ref)}
+            >
+              {subtitle}
+            </Link>
+          );
+        })}
+        {decisions.map(({ card, space }) => (
+          <Link
+            key={card.key}
+            data-home-rail-request=""
+            to="/spaces/$environmentId/$projectId"
+            params={space.ref}
+            hash={decisionAnchor(card)}
+          >
+            {card.status === "open" ? <i data-home-attention-dot="" aria-hidden="true" /> : null}
+            <span>
+              <strong>{card.title}</strong>
+              <small>
+                {space.project.title}
+                {card.status === "sent" ? (
+                  <>
+                    {" "}
+                    · <T>Sent</T>
+                  </>
+                ) : null}
+              </small>
+            </span>
+          </Link>
+        ))}
+      </details>
+      <details open>
+        <summary>
+          <ChevronDownIcon />
+          <T>Spaces</T>
+        </summary>
+        {groups
+          .filter((group) => group.spaces.length > 0)
+          .map((group) => (
+            <div key={group.id}>
+              {group.label ? <p data-home-rail-space-label="">{group.label}</p> : null}
+              {group.spaces.map((space) => (
+                <CompactSpaceLink key={projectKey(space.ref)} space={space} />
+              ))}
+            </div>
           ))}
-        </details>
-        <details open>
-          <summary>
-            <ChevronDownIcon />
-            <T>Spaces</T>
-          </summary>
-          {groups
-            .filter((group) => group.spaces.length > 0)
-            .map((group) => (
-              <div key={group.id}>
-                {group.label ? <p data-home-rail-space-label="">{group.label}</p> : null}
-                {group.spaces.map((space) => (
-                  <CompactSpaceLink key={projectKey(space.ref)} space={space} />
-                ))}
-              </div>
-            ))}
-        </details>
-      </div>
+      </details>
       {/* T3's own thread list follows as this section's rows, so it keeps its menus and dragging. */}
       <details open data-home-rail-recents="">
         <summary>
@@ -422,6 +420,10 @@ export function useWorkspaceRail() {
   return {
     header: <RailHeader />,
     sections: <RailSections workspace={workspace} />,
+    // A lead chat is listed once, under its Space.
+    leadKeys: new Set(
+      workspace.spaces.flatMap((space) => (space.lead ? [scopedThreadKey(space.lead.ref)] : [])),
+    ),
   };
 }
 
