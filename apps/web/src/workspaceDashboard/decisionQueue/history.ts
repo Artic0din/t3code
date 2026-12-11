@@ -1,7 +1,14 @@
-import { parseDecisionDisposition } from "./feed";
+import {
+  parseDecisionAnswers,
+  parseDecisionDisposition,
+  postDecisionFeedback,
+  type DecisionAnswer,
+  type DecisionFeedback,
+} from "./feed";
 import { learningWindowMs, type DecisionDisposition } from "./model";
 
 export const decisionHistoryPrefix = "t3.workspace.decisions.v1.";
+const feedbackPrefix = "t3.workspace.decision-feedback.v1.";
 const historyChange = "t3:decision-history-change";
 const snapshots = new WeakMap<
   Storage,
@@ -85,6 +92,62 @@ export function persistDecisionDisposition(storage: Storage, item: DecisionDispo
   }
   storage.setItem(decisionHistoryPrefix + item.eventId, JSON.stringify(item));
   announceHistoryChange(storage);
+}
+
+/** This device's answers with every other device's. A card brought back loses older answers. */
+export function mergeDecisionHistory(
+  local: readonly DecisionDisposition[],
+  answers: readonly DecisionAnswer[],
+): readonly DecisionDisposition[] {
+  const restoredAt = new Map<string, number>();
+  for (const { type, cardId, at } of answers) {
+    if (type === "restored") restoredAt.set(cardId, Math.max(at, restoredAt.get(cardId) ?? -1));
+  }
+  const known = new Set(local.map((item) => item.eventId));
+  return [
+    ...local,
+    ...answers.filter((item) => item.type !== "restored" && !known.has(item.eventId)),
+  ].filter(
+    (item): item is DecisionDisposition =>
+      item.type === "sent" ||
+      (item.type !== "restored" && item.at > (restoredAt.get(item.cardId) ?? -1)),
+  );
+}
+
+/** Keeps an answer until the feed has it. */
+export function queueDecisionFeedback(storage: Storage, item: DecisionFeedback): void {
+  storage.setItem(feedbackPrefix + item.eventId, JSON.stringify(item));
+}
+
+function waitingFeedback(storage: Storage): readonly DecisionFeedback[] {
+  return Array.from({ length: storage.length }, (_, index) => storage.key(index))
+    .filter((key) => key?.startsWith(feedbackPrefix))
+    .map((key) => JSON.parse(storage.getItem(key!)!) as DecisionFeedback)
+    .sort((left, right) => left.at - right.at);
+}
+
+/** The answers the feed doesn't have yet. */
+export function waitingAnswers(storage: Storage): readonly DecisionAnswer[] {
+  return parseDecisionAnswers({
+    version: 1,
+    candidates: [],
+    feedback: waitingFeedback(storage),
+  });
+}
+
+/** Sends every kept answer, oldest first, and stops at the first that should be tried again. */
+export async function flushDecisionFeedback(
+  storage: Storage,
+  path: string,
+  origin: string,
+  request = fetch,
+): Promise<void> {
+  for (const item of waitingFeedback(storage)) {
+    const result = await postDecisionFeedback(path, origin, item, request);
+    if (result === "retry") return;
+    if (result === "refused") console.error("The decision feed refused an answer", item.eventId);
+    storage.removeItem(feedbackPrefix + item.eventId);
+  }
 }
 
 /** Brings back every dismissed, snoozed and handled decision. Sent receipts stay. */

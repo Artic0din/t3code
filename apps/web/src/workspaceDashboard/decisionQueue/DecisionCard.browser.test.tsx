@@ -26,6 +26,7 @@ function Queue({ focused, ...options }: UseDecisionQueueOptions & { focused?: bo
           threadLabel="Fixture thread"
         />
       ))}
+      {queue.hiddenCount > 0 && <button onClick={queue.showHidden}>Show hidden</button>}
     </SharedTooltipProvider>
   );
 }
@@ -231,5 +232,50 @@ describe("the shared decision card", () => {
     await expect
       .element(article(screen).getByRole("status"))
       .toHaveTextContent("Sent to Fixture thread");
+  });
+
+  it("gets an answer to the feed after an outage, and to every other device", async () => {
+    const events = new Map<string, { readonly type: string; readonly at: number }>();
+    let working = false;
+    const fetch = vi.spyOn(window, "fetch").mockImplementation(async (input, init) => {
+      const { pathname } = new URL(String(input), window.location.href);
+      if (pathname === "/workspace-feeds.json") return new Response(null, { status: 404 });
+      if (init?.method === "POST") {
+        if (!working) return new Response(null, { status: 503 });
+        const { version: _, ...event } = JSON.parse(String(init.body));
+        events.set(event.eventId, event);
+        return Response.json({ version: 1, result: "created" });
+      }
+      const [latest] = [...events.values()].sort((left, right) => right.at - left.at);
+      return Response.json({ version: 1, candidates, feedback: latest ? [latest] : [] });
+    });
+    const feed = { feedPath: "/decisions", feedbackPath: "/feedback" };
+    const types = () => [...events.values()].map((event) => event.type);
+    const here = decisionStorageFixture();
+    const elsewhere = decisionStorageFixture();
+    try {
+      await using screen = await render(<Queue {...feed} storage={here} />);
+      await article(screen).getByRole("button", { name: "Mark handled" }).click();
+      await article(screen).getByRole("button", { name: "Confirm handled" }).click();
+      await expect.element(article(screen)).not.toBeInTheDocument();
+      expect(types()).toEqual([]);
+      await screen.unmount();
+
+      working = true;
+      await using reopened = await render(<Queue {...feed} storage={here} />);
+      await vi.waitFor(() => expect(types()).toEqual(["handled"]));
+      expect(here.length).toBe(1);
+
+      await using other = await render(<Queue {...feed} storage={elsewhere} />);
+      await other.getByRole("button", { name: "Show hidden" }).click();
+      await expect.element(article(other)).toBeVisible();
+      await vi.waitFor(() => expect(types()).toEqual(["handled", "restored"]));
+      await reopened.unmount();
+
+      await using back = await render(<Queue {...feed} storage={here} />);
+      await expect.element(article(back)).toBeVisible();
+    } finally {
+      fetch.mockRestore();
+    }
   });
 });

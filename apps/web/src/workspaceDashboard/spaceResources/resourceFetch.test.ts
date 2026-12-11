@@ -29,6 +29,9 @@ it("scopes the feed URL to both IDs and rejects non-local configuration", () => 
   expect(url).toBe(
     "https://example.test/space-feed?format=v1&projectId=release&environmentId=studio",
   );
+  expect(spaceFeedUrl("/space-feed", origin, fixtureProject, "github.com/example/one")).toBe(
+    "https://example.test/space-feed?environmentId=studio&projectId=release&repository=github.com%2Fexample%2Fone",
+  );
   for (const path of [
     "//elsewhere.test/feed",
     "/\\elsewhere.test/feed",
@@ -50,7 +53,7 @@ it("accepts an empty scoped feed and hides data from a different project or envi
     await expect(loadSpaceResources(url, otherProject, signal)).resolves.toBeNull();
     expect(fetch).toHaveBeenCalledWith(
       url,
-      expect.objectContaining({ mode: "same-origin", redirect: "error" }),
+      expect.objectContaining({ mode: "cors", redirect: "error" }),
     );
   } finally {
     fetch.mockRestore();
