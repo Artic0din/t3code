@@ -89,7 +89,9 @@ export function useSpaceResources(
           offline: !navigator.onLine,
         },
       }));
-      if (failures > 0) scheduled = window.setTimeout(() => void read(path), 60_000);
+      // Each read waits for the last to settle, so they never stack. An empty answer can fill
+      // while the tab is open, so it is read again like a failed one.
+      scheduled = window.setTimeout(() => void read(path), 60_000);
     }
     function reconnect() {
       setAttempt((value) => value + 1);
