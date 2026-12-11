@@ -64,7 +64,7 @@ export interface Space {
   readonly quiet: boolean;
 }
 
-interface Workspace {
+export interface Workspace {
   readonly spaces: readonly Space[];
   readonly running: readonly WorkspaceThread[];
   readonly waiting: readonly RequestNominee[];
@@ -87,7 +87,10 @@ function plainName(title: string) {
   return title.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 }
 
-function isOpen(thread: EnvironmentThreadShell, clock: Parameters<typeof effectiveSnoozed>[1]) {
+export function isOpen(
+  thread: EnvironmentThreadShell,
+  clock: Parameters<typeof effectiveSnoozed>[1],
+) {
   return (
     thread.settledAt === null &&
     thread.settledOverride !== "settled" &&

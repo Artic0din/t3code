@@ -18,12 +18,14 @@ export function SpaceMark({ project }: { readonly project: Space["project"] }) {
 export function CompactSpaceLink({
   space,
   showActivity = false,
+  onNewGroup,
 }: {
   readonly space: Space;
   readonly showActivity?: boolean;
+  readonly onNewGroup?: () => void;
 }) {
   const machine = useEnvironment(space.latestMachine);
-  const { menuProps } = useSpaceMenu(space);
+  const { menuProps } = useSpaceMenu(space, onNewGroup);
   const details = (
     <>
       <SpaceMark project={space.project} />
@@ -54,7 +56,7 @@ export function CompactSpaceLink({
       >
         {details}
         {!showActivity && space.waiting.length > 0 ? (
-          <i data-home-attention-dot="" aria-label="Needs me" />
+          <i data-home-attention-dot="" role="img" aria-label="Needs me" />
         ) : null}
       </Link>
     );
@@ -68,7 +70,9 @@ export function CompactSpaceLink({
       >
         {details}
       </Link>
-      {space.waiting.length > 0 ? <i data-home-attention-dot="" aria-label="Needs me" /> : null}
+      {space.waiting.length > 0 ? (
+        <i data-home-attention-dot="" role="img" aria-label="Needs me" />
+      ) : null}
       <Link
         data-home-rail-space-overview=""
         to="/spaces/$environmentId/$projectId"

@@ -7,10 +7,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { canSnooze, threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
-import {
-  type EnvironmentThreadShell,
-  threadRuntimeCanArchive,
-} from "@t3tools/client-runtime/state/models";
+import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
@@ -392,21 +389,12 @@ export function useThreadActions() {
     return resolveThreadRouteRef(currentRouteParams);
   };
 
-  const unarchiveThread = async (
-    target: ScopedThreadRef,
-    opts: {
-      navigate?: boolean;
-      restoreFrom?: Pick<EnvironmentThreadShell, "environmentId" | "source">;
-    } = {},
-  ) => {
+  const unarchiveThread = async (target: ScopedThreadRef, opts: { navigate?: boolean } = {}) => {
     ThreadUndo.invalidate("archive", scopedThreadKey(target));
     const requestingRouteHref = router.state.location.href;
     const result = await unarchiveThreadMutation({
       environmentId: target.environmentId,
-      input: {
-        threadId: target.threadId,
-        ...(opts.restoreFrom === undefined ? {} : { restoreFrom: opts.restoreFrom }),
-      },
+      input: { threadId: target.threadId },
     });
     if (result._tag === "Failure") {
       return result;
@@ -470,11 +458,7 @@ export function useThreadActions() {
     showThreadUndoNotice({
       action: "Archived",
       claim: action,
-      undo: () =>
-        unarchiveThread(threadRef, {
-          navigate: shouldNavigateToDraft,
-          restoreFrom: { environmentId: thread.environmentId, source: thread.source },
-        }),
+      undo: () => unarchiveThread(threadRef, { navigate: shouldNavigateToDraft }),
       failureTitle: m(msg("Failed to undo archive")),
     });
 

@@ -1,0 +1,45 @@
+import { useEffect, useSyncExternalStore } from "react";
+
+import { randomUUID } from "../lib/utils";
+import { feedOrigin } from "./feedOrigin";
+import { createFriday } from "./friday";
+import { createSpaceGroups } from "./spaceGroups";
+
+const SYNC_EVERY_MS = 60_000;
+const request = (url: string, init?: RequestInit) => fetch(url, init);
+
+const friday = createFriday({ storage: localStorage, origin: feedOrigin, request });
+export const spaceGroups = createSpaceGroups({
+  storage: localStorage,
+  origin: feedOrigin,
+  request,
+  newId: randomUUID,
+  onEdit: () => void spaceGroups.sync(),
+});
+
+export const useFriday = () => useSyncExternalStore(friday.subscribe, friday.read);
+export const useUnsentGroupEdits = () =>
+  useSyncExternalStore(spaceGroups.subscribe, spaceGroups.unsent);
+export const useSpaceGroups = () => useSyncExternalStore(spaceGroups.subscribe, spaceGroups.read);
+
+/** Keeps the assistant's chat and the Space groups matched with the owner's other machines. */
+export function useWorkspaceSync() {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls a server outside the app while the dashboard is open
+  useEffect(() => {
+    const sync = () => {
+      void friday.sync();
+      void spaceGroups.sync();
+    };
+    sync();
+    const timer = setInterval(sync, SYNC_EVERY_MS);
+    window.addEventListener("focus", sync);
+    window.addEventListener("online", sync);
+    window.addEventListener("storage", spaceGroups.reload);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", sync);
+      window.removeEventListener("online", sync);
+      window.removeEventListener("storage", spaceGroups.reload);
+    };
+  }, []);
+}
