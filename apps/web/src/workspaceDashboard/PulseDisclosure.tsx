@@ -1,5 +1,6 @@
+/* oxlint-disable t3code/no-untranslated-copy -- Workspace dashboard copy is English-only. */
 import { ChevronRightIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../components/ui/collapsible";
 import styles from "./pulse.module.css";
@@ -15,9 +16,10 @@ export function PulseDisclosure({
   children: ReactNode;
   defaultOpen?: boolean;
 }) {
+  const [open, setOpen] = useState(defaultOpen ?? false);
   return (
     <div className={styles["pulse-disclosure"]}>
-      <Collapsible defaultOpen={defaultOpen}>
+      <Collapsible open={open} onOpenChange={setOpen}>
         <CollapsibleTrigger className="group flex w-full items-center gap-2 px-4 py-2 text-start">
           <ChevronRightIcon
             aria-hidden
@@ -29,6 +31,12 @@ export function PulseDisclosure({
               {detail}
             </small>
           )}
+          {/* Its expanded state already tells assistive tech, so the label stays out of its name. */}
+          {open ? (
+            <small aria-hidden className="ms-auto text-2xs text-muted-foreground">
+              Hide
+            </small>
+          ) : null}
         </CollapsibleTrigger>
         <CollapsiblePanel>{children}</CollapsiblePanel>
       </Collapsible>

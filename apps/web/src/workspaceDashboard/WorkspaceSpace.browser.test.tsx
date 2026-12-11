@@ -581,6 +581,24 @@ it("shows a feed's catch-up only when it is newer than the lead's chat", async (
   await expect.element(screen.getByText("The release is ready.")).not.toBeInTheDocument();
 });
 
+it("says a Space's catch-up needs you while something in it waits on you", async () => {
+  const owner = project("waiting", local, "Waiting");
+  const thread = shell("Waiting lead", owner);
+  const { registry, detailSubscription } = setup([thread], [owner]);
+  using _detail = detailSubscription;
+  await using screen = await render(
+    <RegistryContext.Provider value={registry}>
+      <LeadCatchUp
+        lead={{ ref: { environmentId: local, threadId: thread.id }, thread, project: owner }}
+        catchUp={undefined}
+        needsMe
+        link={null}
+      />
+    </RegistryContext.Provider>,
+  );
+  await expect.element(screen.getByText("Needs you", { exact: true })).toBeVisible();
+});
+
 it.each([
   ["live", "connected", null, "running", "The lead has not replied yet.", "Working"],
   ["live", "connected", null, "waiting", "The lead has not replied yet.", "Waiting on you"],
