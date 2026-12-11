@@ -632,12 +632,15 @@ it("reads older chats again after they fail to load", async () => {
       });
     });
   let isBroken = true;
+  /** Each page read, and whether the server was still failing when it came. */
+  const reads: boolean[] = [];
   const page = Promise.withResolvers<void>();
   const older = settled(30, day("01")).map((thread) => thread.source);
   using _ = answerRpc(
     ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads,
     ({ before, limit }: OrchestrationV2GetOlderSettledThreadsInput) => {
       if (limit === 0) return Effect.never;
+      reads.push(isBroken);
       if (isBroken)
         return Effect.fail(new OrchestrationV2GetShellSnapshotError({ message: "Not now" }));
       const start = older.findIndex((thread) => thread.id === before.threadId) + 1;
@@ -653,8 +656,17 @@ it("reads older chats again after they fail to load", async () => {
   await button("Show more").click();
   const retry = button("Could not load older threads. Retry");
   await expect.element(retry).toBeVisible();
-  // The app also retries by itself, which must not win before the press.
-  document.addEventListener("pointerdown", () => (isBroken = false), { once: true });
+  // The server heals as the press reaches the page, before the app handles it, so a read sent
+  // on its own before the press still fails.
+  let pressed = -1;
+  document.addEventListener(
+    "click",
+    () => {
+      isBroken = false;
+      pressed = reads.length;
+    },
+    { capture: true, once: true },
+  );
   await retry.click();
   const loading = button("Loading");
   await expect.element(loading).toBeVisible();
@@ -664,6 +676,8 @@ it("reads older chats again after they fail to load", async () => {
   // One press's worth, as neither later press asked for more.
   await vi.waitFor(() => expect(app.recents()).toHaveLength(26));
   await expect.element(button("Show more")).toBeVisible();
+  // The press sent the one read that worked.
+  expect(reads.slice(pressed)).toEqual([false]);
 });
 
 it("steps through the list from the keyboard", async () => {
