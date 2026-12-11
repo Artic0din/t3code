@@ -177,7 +177,8 @@ export function useDecisionQueue({
       : providedCandidates;
   function newestAnswers(local: readonly DecisionDisposition[]) {
     if (!feed || feed.path !== feedPath) return noAnswers;
-    return [...feed.answers, ...local.filter((item) => !feed.known.has(item.eventId))];
+    const since = local.filter((item) => !feed.known.has(item.eventId));
+    return [...feed.answers, ...since.toReversed()]; // history is newest first
   }
   const history = mergeDecisionHistory([...volatile, ...stored], newestAnswers(stored));
   const cards = buildDecisionQueue(candidates, history, now);

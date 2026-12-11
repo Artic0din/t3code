@@ -10,7 +10,7 @@ import {
   fixtureNow,
   fixtureScope,
 } from "./fixtures.test-fixtures";
-import { queueDecisionFeedback, readDecisionHistory } from "./history";
+import { persistDecisionDisposition, queueDecisionFeedback, readDecisionHistory } from "./history";
 import { decisionAnchor, decisionKey, type SendDecisionHandoff } from "./model";
 import { useDecisionQueue, type UseDecisionQueueOptions } from "./useDecisionQueue";
 
@@ -432,6 +432,37 @@ describe("the shared decision card", () => {
       await vi.waitFor(() => expect(storage.length).toBe(0));
       await second.unmount();
       expect(posts).toHaveLength(2);
+    } finally {
+      fetch.mockRestore();
+    }
+  });
+
+  it("keeps the last of several answers given since the feed was read", async () => {
+    using _clock = fakeTimers({ now: fixtureNow });
+    const fetch = vi
+      .spyOn(window, "fetch")
+      .mockImplementation(async (input) =>
+        String(input) === "/workspace-feeds.json"
+          ? new Response(null, { status: 404 })
+          : Response.json({ version: 1, candidates }),
+      );
+    const storage = decisionStorageFixture();
+    const key = decisionKey(card);
+    const base = { cardId: key, scope: fixtureScope, kind: card.kind, identities: [key] };
+    const snoozed = { ...base, eventId: "a", type: "snoozed", at: fixtureNow - 2 } as const;
+    try {
+      await using screen = await render(<Queue feedPath="/decisions" storage={storage} />);
+      await vi.waitFor(() => expect(article(screen).query()).not.toBeNull());
+      await act(() => {
+        persistDecisionDisposition(storage, { ...snoozed, until: fixtureNow - 1 });
+        persistDecisionDisposition(storage, {
+          ...base,
+          eventId: "b",
+          type: "handled",
+          at: fixtureNow,
+        });
+      });
+      expect(article(screen).query()).toBeNull();
     } finally {
       fetch.mockRestore();
     }
