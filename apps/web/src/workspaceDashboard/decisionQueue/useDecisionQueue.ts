@@ -188,7 +188,6 @@ export function useDecisionQueue({
       record(checkAvailable(card), { type: "snoozed", until }, randomUUID());
     },
     markHandled(card) {
-      if (card.candidate.owner !== "personal") throw new Error(m(unavailable));
       record(checkAvailable(card), { type: "handled" }, randomUUID());
     },
     async send(card, request) {

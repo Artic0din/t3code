@@ -222,7 +222,7 @@ it("only subscribes to the three eligible requests in a 50-thread workspace", as
       <Home />
     </RegistryContext.Provider>,
   );
-  await expect.element(screen.getByText("3 things are ready for you.")).toBeVisible();
+  await expect.element(screen.getByText("Three things are ready for you.")).toBeVisible();
   expect([...subscribed].toSorted()).toEqual(
     [commandRef, sameRef, fileRef].map(threadKey).toSorted(),
   );

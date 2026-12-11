@@ -3,30 +3,21 @@ import { expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
 import { fixtureProject, fixtureResources, otherEnvironment } from "./fixtures.test-support";
-import {
-  SpaceCatchUp,
-  SpaceFiles,
-  SpaceMeetings,
-  useSpaceResources,
-  type SpaceResourceData,
-} from "./index";
+import { SpaceFiles, SpaceMeetings, useSpaceResources, type SpaceResourceData } from "./index";
 
 function Panels({
   project = fixtureProject,
   data,
   feedPath,
-  onOpenLead,
 }: {
   readonly project?: ScopedProjectRef;
   readonly data?: SpaceResourceData;
   readonly feedPath?: string;
-  readonly onOpenLead?: () => void;
 }) {
   const options = { ...(data ? { data } : {}), ...(feedPath ? { feedPath } : {}) };
   const resources = useSpaceResources(project, options);
   return (
     <>
-      <SpaceCatchUp resources={resources} onOpenLead={onOpenLead} />
       <SpaceFiles resources={resources} />
       <SpaceMeetings resources={resources} />
     </>
@@ -100,12 +91,10 @@ it("renders static HTML in a restricted frame and an SVG as an image", async () 
 });
 
 it("keeps files and decisions during lead changes and drops data when the environment changes", async () => {
-  const oldLead = vi.fn();
-  const newLead = vi.fn();
-  await using screen = await render(<Panels data={fixtureResources} onOpenLead={oldLead} />);
+  await using screen = await render(<Panels data={fixtureResources} />);
   await screen.getByRole("button", { name: "Tables 1" }).click();
   await screen.getByRole("button", { name: "Smoke matrix.csv" }).click();
-  await screen.rerender(<Panels data={fixtureResources} onOpenLead={newLead} />);
+  await screen.rerender(<Panels data={fixtureResources} />);
   await expect
     .element(
       screen
@@ -114,10 +103,6 @@ it("keeps files and decisions during lead changes and drops data when the enviro
     )
     .toBeVisible();
   await expect.element(screen.getByText(fixtureResources.meetings[0]!.decisions[0]!)).toBeVisible();
-  await expect.element(screen.getByText(fixtureResources.catchUp.text)).toBeVisible();
-  await screen.getByRole("button", { name: "Open lead chat" }).click();
-  expect(oldLead).not.toHaveBeenCalled();
-  expect(newLead).toHaveBeenCalledOnce();
 
   await screen.rerender(<Panels project={otherEnvironment} data={fixtureResources} />);
   await expect.element(screen.getByText("Files are unavailable.")).toBeVisible();

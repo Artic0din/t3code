@@ -22940,7 +22940,6 @@
   "d6cf2003c7931286": "Open pull requests",
   "e10ea4dfae8e79b8": "No open pull requests",
   "006e3299244f11ec": "Pulse",
-  "ead0a27e49257e89": "Across your machines, wallets, sites, and GitHub.",
   "e10f7e038334a9cf": "No linked machines",
   "30d3bd06a3779ec7": "Devices & test hub",
   "0b9dac85534a98aa": "Phone status",
@@ -22980,7 +22979,6 @@
   "057ad4362d640299": "Couldn’t send the response.",
   "067814544a04f638": "Allow this request permanently?",
   "fcbb2c39e07941fe": "Handed off",
-  "980089927b14a1ff": "Dismiss question",
   "2afcab42fb6826b6": "Already handled",
   "a0edf03e706fffa0": "Stale suggestion",
   "d8d944d196bf409a": "Not relevant",
@@ -23003,7 +23001,6 @@
   "1e7d55155437069c": ["Open ", ["project"], " overview"],
   "49c64943f2eb6c98": "Other spaces",
   "a959d634705a5dc5": "New chat",
-  "bde9ba0497730f0f": "Start a chat in this space…",
   "21ea6e1f8dfeffa0": "Ask Friday anything…",
   "f8605d98204c6133": "Open Friday draft",
   "896d3d7a4d026f01": "Good morning,",
@@ -23026,7 +23023,6 @@
   "957f336e59850b94": "PRs",
   "90459ec0b517c5b6": "Meetings",
   "8b0efb03a4f5258b": "Space sections",
-  "e64e2987298bb3db": ["#", ["number"]],
   "7e8e778d6aadb259": ["Lead: ", ["title"]],
   "77b072c232cf7402": [
     [
@@ -23045,18 +23041,14 @@
   "e34da33cf9964dc0": "Recents",
   "8a135e63b19b5636": "Settings",
   "fa4a1f4e549115e8": "The pasted image has not finished copying. Paste again in a moment.",
-  "33529dcec341c582": "Checked across your spaces.",
   "2fce02603f83ae73": "Active spaces",
   "75191250869b7065": "All spaces",
   "4f63b4353aab2c8a": "No pending requests",
-  "db9991f2f3e7b106": "PRs",
   "da81805383cfdb2e": "Lead",
   "c65c2a6cb7eb6951": "Open lead chat",
   "8fb5dc6d2bdb7546": "Pin a thread to set a lead.",
   "cf434eba6fb9ce7e": "No active chats",
   "b1ce6149856a7fd3": "Waiting on you",
-  "c3824ab403a3989c": "Lead’s threads",
-  "c77ec8f8b79b3143": "Other chats",
   "31a015355ca74dc7": "Thread unavailable",
   "a103c827f38a9c85": "Couldn’t send message",
   "e6a26e148e451b3e": "Decision",
@@ -23090,7 +23082,6 @@
   "03a3e7f2de069963": "Choose a snooze time in the future.",
   "601cd0a3164b8ff8": "Enter a reply of 1 to 8,192 characters.",
   "9527f175b7ab6008": "T3 did not return a message receipt.",
-  "c93f7e3a61bad915": "Catch-up",
   "b725c61c6d7808ab": "Loading preview…",
   "8bf5c598389175e2": "Table preview is limited.",
   "49ddeb97a0e0cd7d": "Preview unavailable.",
@@ -23117,5 +23108,26 @@
   "d53c97cf01e3411f": "Good morning",
   "853eebe708a9d6f5": "Good afternoon",
   "6dea28e4ed139a6b": "Good evening",
-  "b8fca2fd21ae9796": "Running chats"
+  "b8fca2fd21ae9796": "Running chats",
+  "e4810a5343965187": "Live across your machines, wallets, sites, and GitHub",
+  "58d2f89f470f1f63": "Dismissed",
+  "9df48ee39fd247aa": "The chat is still waiting for you.",
+  "6e38c936e504686c": ["Ask anything in ", ["space"], "…"],
+  "c8fb00dedf618f0c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " PR"],
+        "other": [["count"], " PRs"]
+      }
+    ]
+  ],
+  "2677495a56fe2bd2": "All caught up",
+  "87f42c39da557faa": "Checked across your spaces, PRs, and machines.",
+  "b67dfd6af7548dc9": "Pinned",
+  "8c832a04815bdfdd": "Chats",
+  "178e0f62e7514791": "View all",
+  "6167ee3bd0116d2b": "Open PRs",
+  "5d78c3e157b6b342": ["Catch-up from ", ["lead"]]
 }

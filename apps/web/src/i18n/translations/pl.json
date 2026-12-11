@@ -24875,7 +24875,6 @@
   "d6cf2003c7931286": "Otwórz pull requesty",
   "e10ea4dfae8e79b8": "Brak otwartych pull requestów",
   "006e3299244f11ec": "Pulse",
-  "ead0a27e49257e89": "Przegląd maszyn, sald, witryn i GitHuba.",
   "e10f7e038334a9cf": "Brak powiązanych maszyn",
   "30d3bd06a3779ec7": "Urządzenia i testy",
   "0b9dac85534a98aa": "Stan telefonu",
@@ -24915,7 +24914,6 @@
   "057ad4362d640299": "Nie udało się wysłać odpowiedzi.",
   "067814544a04f638": "Zezwolić na stałe na tę prośbę?",
   "fcbb2c39e07941fe": "Przekazano",
-  "980089927b14a1ff": "Zamknij pytanie",
   "2afcab42fb6826b6": "Już obsłużono",
   "a0edf03e706fffa0": "Nieaktualna sugestia",
   "d8d944d196bf409a": "Nie dotyczy",
@@ -24938,7 +24936,6 @@
   "1e7d55155437069c": ["Otwórz przegląd projektu ", ["project"]],
   "49c64943f2eb6c98": "Inne przestrzenie",
   "a959d634705a5dc5": "Nowy czat",
-  "bde9ba0497730f0f": "Zacznij czat w tej przestrzeni…",
   "21ea6e1f8dfeffa0": "Zapytaj Friday o cokolwiek…",
   "f8605d98204c6133": "Otwórz szkic Friday",
   "896d3d7a4d026f01": "Dzień dobry,",
@@ -24963,7 +24960,6 @@
   "957f336e59850b94": "PR",
   "90459ec0b517c5b6": "Spotkania",
   "8b0efb03a4f5258b": "Sekcje przestrzeni",
-  "e64e2987298bb3db": ["#", ["number"]],
   "7e8e778d6aadb259": ["Główny czat: ", ["title"]],
   "77b072c232cf7402": [
     [
@@ -24984,18 +24980,14 @@
   "e34da33cf9964dc0": "Ostatnie",
   "8a135e63b19b5636": "Ustawienia",
   "fa4a1f4e549115e8": "Wklejony obraz nie został jeszcze w pełni skopiowany. Wklej go ponownie za chwilę.",
-  "33529dcec341c582": "Sprawdzono Twoje przestrzenie.",
   "2fce02603f83ae73": "Aktywne przestrzenie",
   "75191250869b7065": "Wszystkie przestrzenie",
   "4f63b4353aab2c8a": "Brak oczekujących próśb",
-  "db9991f2f3e7b106": "PR",
   "da81805383cfdb2e": "Prowadzący",
   "c65c2a6cb7eb6951": "Otwórz główny czat",
   "8fb5dc6d2bdb7546": "Przypnij czat, aby ustawić go jako główny.",
   "cf434eba6fb9ce7e": "Brak aktywnych czatów",
   "b1ce6149856a7fd3": "Czeka na Twoją odpowiedź",
-  "c3824ab403a3989c": "Czaty podrzędne głównego czatu",
-  "c77ec8f8b79b3143": "Inne czaty",
   "31a015355ca74dc7": "Wątek niedostępny",
   "a103c827f38a9c85": "Nie udało się wysłać wiadomości",
   "e6a26e148e451b3e": "Decyzja",
@@ -25029,7 +25021,6 @@
   "03a3e7f2de069963": "Wybierz przyszły termin wybudzenia.",
   "601cd0a3164b8ff8": "Wpisz odpowiedź o długości od 1 do 8192 znaków.",
   "9527f175b7ab6008": "T3 nie zwróciło potwierdzenia wysłania wiadomości.",
-  "c93f7e3a61bad915": "Podsumowanie",
   "b725c61c6d7808ab": "Ładowanie podglądu…",
   "8bf5c598389175e2": "Podgląd tabeli jest ograniczony.",
   "49ddeb97a0e0cd7d": "Podgląd niedostępny.",
@@ -25056,5 +25047,28 @@
   "d53c97cf01e3411f": "Dzień dobry",
   "853eebe708a9d6f5": "Dzień dobry",
   "6dea28e4ed139a6b": "Dobry wieczór",
-  "b8fca2fd21ae9796": "Czaty w toku"
+  "b8fca2fd21ae9796": "Czaty w toku",
+  "e4810a5343965187": "Maszyny, salda, witryny i GitHub na żywo",
+  "58d2f89f470f1f63": "Odrzucone",
+  "9df48ee39fd247aa": "Czat nadal na Ciebie czeka.",
+  "6e38c936e504686c": ["Zapytaj o cokolwiek w ", ["space"], "…"],
+  "c8fb00dedf618f0c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " PR"],
+        "few": [["count"], " PR-y"],
+        "many": [["count"], " PR-ów"],
+        "other": [["count"], " PR-a"]
+      }
+    ]
+  ],
+  "2677495a56fe2bd2": "Wszystko załatwione",
+  "87f42c39da557faa": "Sprawdzono Twoje przestrzenie, PR-y i maszyny.",
+  "b67dfd6af7548dc9": "Przypięte",
+  "8c832a04815bdfdd": "Czaty",
+  "178e0f62e7514791": "Pokaż wszystko",
+  "6167ee3bd0116d2b": "Otwarte PR-y",
+  "5d78c3e157b6b342": ["Podsumowanie: ", ["lead"]]
 }

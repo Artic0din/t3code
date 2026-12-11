@@ -13,6 +13,8 @@ import {
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
+import { useFormattingLocale } from "../i18n/I18nProvider";
+import { useNowMinute } from "../hooks/useNowMinute";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { deviceEnvironment, useDeviceState } from "../state/device";
 import { useEnvironments } from "../state/environments";
@@ -333,6 +335,8 @@ function Shipping() {
 
 export function PulsePage() {
   const gt = useGT();
+  const formattingLocale = useFormattingLocale();
+  const now = useNowMinute() + ":00.000Z";
   const { environments } = useEnvironments();
   const { report, loading, refreshReport } = usePulseReport(
     import.meta.env.VITE_WORKSPACE_PULSE_PATH,
@@ -348,6 +352,12 @@ export function PulsePage() {
     ["analytics", gt`Analytics`],
     ["shipping", gt`Shipping`],
   ];
+  const lowWallets = report?.wallets?.filter((wallet) => wallet.low).length ?? 0;
+  const counts: Partial<Record<PulseTab, { count: number; alert?: boolean }>> = {
+    devices: { count: report?.ledger?.filter((slot) => slot.state !== "recent").length ?? 0 },
+    wallets: { count: lowWallets, alert: lowWallets > 0 },
+    analytics: { count: report?.sites?.length ?? 0 },
+  };
   const shows = (key: PulseTab) => tab === "all" || tab === key;
   function refresh() {
     refreshReport();
@@ -359,14 +369,22 @@ export function PulsePage() {
       }
   }
   return (
-    <main className={styles["pulse-canvas"]}>
+    <main className={styles["pulse-canvas"]} data-workspace-pulse="">
       <div className={styles["pulse-content"]}>
         <h1>
           <T>Pulse</T>
         </h1>
         <div className={styles["pulse-intro"]}>
           <p>
-            <T>Across your machines, wallets, sites, and GitHub.</T>
+            <T>Live across your machines, wallets, sites, and GitHub</T> ·{" "}
+            <time dateTime={now}>
+              {new Date(now).toLocaleTimeString(formattingLocale, {
+                hour: "2-digit",
+                minute: "2-digit",
+                hourCycle: "h23",
+                timeZoneName: "short",
+              })}
+            </time>
           </p>
           {(shows("devices") || import.meta.env.VITE_WORKSPACE_PULSE_PATH) && (
             <button
@@ -383,7 +401,9 @@ export function PulsePage() {
         <nav className={styles["pulse-nav"]} aria-label={gt`Pulse sections`}>
           {tabs.map(([key, title]) => (
             <button key={key} type="button" aria-pressed={key === tab} onClick={() => setTab(key)}>
+              {counts[key]?.alert ? <i aria-hidden /> : null}
               {title}
+              {counts[key]?.count ? <small>{counts[key].count}</small> : null}
             </button>
           ))}
         </nav>

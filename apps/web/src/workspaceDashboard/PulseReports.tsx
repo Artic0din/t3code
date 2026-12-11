@@ -42,7 +42,7 @@ export function LedgerReport({ slots }: { slots: NonNullable<PulseReport["ledger
             {slot.title}
             <small>{slot.device}</small>
           </div>
-          <small>
+          <small className={styles["pulse-state"]} data-state={slot.state}>
             {slot.state === "active" ? (
               <T>Active</T>
             ) : slot.state === "queued" ? (

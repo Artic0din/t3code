@@ -23240,7 +23240,6 @@
   "d6cf2003c7931286": "Abrir pull requests",
   "e10ea4dfae8e79b8": "No hay solicitudes de incorporación abiertas",
   "006e3299244f11ec": "Pulse",
-  "ead0a27e49257e89": "Tus máquinas, saldos, sitios y GitHub.",
   "e10f7e038334a9cf": "No hay máquinas vinculadas",
   "30d3bd06a3779ec7": "Dispositivos y pruebas",
   "0b9dac85534a98aa": "Estado del teléfono",
@@ -23280,7 +23279,6 @@
   "057ad4362d640299": "No se pudo enviar la respuesta.",
   "067814544a04f638": "¿Permitir esta solicitud de forma permanente?",
   "fcbb2c39e07941fe": "Transferido",
-  "980089927b14a1ff": "Descartar la pregunta",
   "2afcab42fb6826b6": "Ya se atendió",
   "a0edf03e706fffa0": "Sugerencia desactualizada",
   "d8d944d196bf409a": "No es pertinente",
@@ -23303,7 +23301,6 @@
   "1e7d55155437069c": ["Abrir el resumen de ", ["project"]],
   "49c64943f2eb6c98": "Otros espacios",
   "a959d634705a5dc5": "Nuevo chat",
-  "bde9ba0497730f0f": "Inicia un chat en este espacio…",
   "21ea6e1f8dfeffa0": "Pregúntale lo que quieras a Friday…",
   "f8605d98204c6133": "Abrir borrador de Friday",
   "896d3d7a4d026f01": "Buenos días,",
@@ -23326,7 +23323,6 @@
   "957f336e59850b94": "PR",
   "90459ec0b517c5b6": "Reuniones",
   "8b0efb03a4f5258b": "Secciones del espacio",
-  "e64e2987298bb3db": ["#", ["number"]],
   "7e8e778d6aadb259": ["Chat principal: ", ["title"]],
   "77b072c232cf7402": [
     [
@@ -23345,18 +23341,14 @@
   "e34da33cf9964dc0": "Recientes",
   "8a135e63b19b5636": "Ajustes",
   "fa4a1f4e549115e8": "La imagen pegada aún no ha terminado de copiarse. Vuelve a pegarla en un momento.",
-  "33529dcec341c582": "Se revisaron tus espacios.",
   "2fce02603f83ae73": "Espacios activos",
   "75191250869b7065": "Todos los espacios",
   "4f63b4353aab2c8a": "No hay solicitudes pendientes",
-  "db9991f2f3e7b106": "PR",
   "da81805383cfdb2e": "Principal",
   "c65c2a6cb7eb6951": "Abrir el chat principal",
   "8fb5dc6d2bdb7546": "Fija un chat para convertirlo en el principal.",
   "cf434eba6fb9ce7e": "No hay chats activos",
   "b1ce6149856a7fd3": "Espera tu respuesta",
-  "c3824ab403a3989c": "Chats del chat principal",
-  "c77ec8f8b79b3143": "Otros chats",
   "31a015355ca74dc7": "Hilo no disponible",
   "a103c827f38a9c85": "No se pudo enviar el mensaje",
   "e6a26e148e451b3e": "Decisión",
@@ -23390,7 +23382,6 @@
   "03a3e7f2de069963": "Elige un momento futuro para posponerla.",
   "601cd0a3164b8ff8": "Escribe una respuesta de 1 a 8192 caracteres.",
   "9527f175b7ab6008": "T3 no devolvió la confirmación de envío.",
-  "c93f7e3a61bad915": "Resumen",
   "b725c61c6d7808ab": "Cargando vista previa…",
   "8bf5c598389175e2": "La vista previa de la tabla es limitada.",
   "49ddeb97a0e0cd7d": "Vista previa no disponible.",
@@ -23417,5 +23408,26 @@
   "d53c97cf01e3411f": "Buenos días",
   "853eebe708a9d6f5": "Buenas tardes",
   "6dea28e4ed139a6b": "Buenas noches",
-  "b8fca2fd21ae9796": "Chats en curso"
+  "b8fca2fd21ae9796": "Chats en curso",
+  "e4810a5343965187": "Tus máquinas, saldos, sitios y GitHub en directo",
+  "58d2f89f470f1f63": "Descartada",
+  "9df48ee39fd247aa": "El chat sigue esperándote.",
+  "6e38c936e504686c": ["Pregunta lo que quieras en ", ["space"], "…"],
+  "c8fb00dedf618f0c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " PR"],
+        "other": [["count"], " PR"]
+      }
+    ]
+  ],
+  "2677495a56fe2bd2": "Todo al día",
+  "87f42c39da557faa": "Se revisaron tus espacios, PR y máquinas.",
+  "b67dfd6af7548dc9": "Fijados",
+  "8c832a04815bdfdd": "Chats",
+  "178e0f62e7514791": "Ver todo",
+  "6167ee3bd0116d2b": "PR abiertos",
+  "5d78c3e157b6b342": ["Resumen de ", ["lead"]]
 }

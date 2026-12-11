@@ -23347,7 +23347,6 @@
   "d6cf2003c7931286": "Ouvrir les pull requests",
   "e10ea4dfae8e79b8": "Aucune pull request ouverte",
   "006e3299244f11ec": "Pulse",
-  "ead0a27e49257e89": "Vos machines, soldes, sites et GitHub.",
   "e10f7e038334a9cf": "Aucune machine associée",
   "30d3bd06a3779ec7": "Appareils et tests",
   "0b9dac85534a98aa": "État du téléphone",
@@ -23387,7 +23386,6 @@
   "057ad4362d640299": "Impossible d’envoyer la réponse.",
   "067814544a04f638": "Autoriser définitivement cette demande ?",
   "fcbb2c39e07941fe": "Transmis",
-  "980089927b14a1ff": "Ignorer la question",
   "2afcab42fb6826b6": "Déjà traitée",
   "a0edf03e706fffa0": "Suggestion obsolète",
   "d8d944d196bf409a": "Sans rapport",
@@ -23410,7 +23408,6 @@
   "1e7d55155437069c": ["Ouvrir la vue d’ensemble de ", ["project"]],
   "49c64943f2eb6c98": "Autres espaces",
   "a959d634705a5dc5": "Nouvelle discussion",
-  "bde9ba0497730f0f": "Lancez une discussion dans cet espace…",
   "21ea6e1f8dfeffa0": "Posez une question à Friday…",
   "f8605d98204c6133": "Ouvrir le brouillon de Friday",
   "896d3d7a4d026f01": "Bonjour,",
@@ -23433,7 +23430,6 @@
   "957f336e59850b94": "PR",
   "90459ec0b517c5b6": "Réunions",
   "8b0efb03a4f5258b": "Sections de l’espace",
-  "e64e2987298bb3db": ["#", ["number"]],
   "7e8e778d6aadb259": ["Discussion principale : ", ["title"]],
   "77b072c232cf7402": [
     [
@@ -23452,18 +23448,14 @@
   "e34da33cf9964dc0": "Apps récentes",
   "8a135e63b19b5636": "Paramètres",
   "fa4a1f4e549115e8": "L’image collée n’a pas fini d’être copiée. Collez-la à nouveau dans un instant.",
-  "33529dcec341c582": "Vos espaces ont été vérifiés.",
   "2fce02603f83ae73": "Espaces actifs",
   "75191250869b7065": "Tous les espaces",
   "4f63b4353aab2c8a": "Aucune demande en attente",
-  "db9991f2f3e7b106": "PR",
   "da81805383cfdb2e": "Responsable",
   "c65c2a6cb7eb6951": "Ouvrir la discussion principale",
   "8fb5dc6d2bdb7546": "Épinglez une discussion pour en faire la principale.",
   "cf434eba6fb9ce7e": "Aucune discussion active",
   "b1ce6149856a7fd3": "Attend votre réponse",
-  "c3824ab403a3989c": "Discussions liées à la discussion principale",
-  "c77ec8f8b79b3143": "Autres discussions",
   "31a015355ca74dc7": "Fil indisponible",
   "a103c827f38a9c85": "Impossible d’envoyer le message",
   "e6a26e148e451b3e": "Décision",
@@ -23497,7 +23489,6 @@
   "03a3e7f2de069963": "Choisissez une date et une heure futures pour le report.",
   "601cd0a3164b8ff8": "Saisissez une réponse de 1 à 8 192 caractères.",
   "9527f175b7ab6008": "T3 n’a pas renvoyé de confirmation d’envoi.",
-  "c93f7e3a61bad915": "Récapitulatif",
   "b725c61c6d7808ab": "Chargement de l’aperçu…",
   "8bf5c598389175e2": "L’aperçu du tableau est limité.",
   "49ddeb97a0e0cd7d": "Aperçu indisponible.",
@@ -23524,5 +23515,26 @@
   "d53c97cf01e3411f": "Bonjour",
   "853eebe708a9d6f5": "Bonjour",
   "6dea28e4ed139a6b": "Bonsoir",
-  "b8fca2fd21ae9796": "Discussions en cours"
+  "b8fca2fd21ae9796": "Discussions en cours",
+  "e4810a5343965187": "Vos machines, soldes, sites et GitHub en direct",
+  "58d2f89f470f1f63": "Écartée",
+  "9df48ee39fd247aa": "La discussion vous attend toujours.",
+  "6e38c936e504686c": ["Demandez ce que vous voulez dans ", ["space"], "…"],
+  "c8fb00dedf618f0c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " PR"],
+        "other": [["count"], " PR"]
+      }
+    ]
+  ],
+  "2677495a56fe2bd2": "Tout est à jour",
+  "87f42c39da557faa": "Vos espaces, PR et machines ont été vérifiés.",
+  "b67dfd6af7548dc9": "Épinglés",
+  "8c832a04815bdfdd": "Discussions",
+  "178e0f62e7514791": "Tout afficher",
+  "6167ee3bd0116d2b": "PR ouvertes",
+  "5d78c3e157b6b342": ["Récapitulatif de ", ["lead"]]
 }

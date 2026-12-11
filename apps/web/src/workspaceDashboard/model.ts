@@ -17,7 +17,7 @@ import type {
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import * as DateTime from "effect/DateTime";
 
-interface WorkspaceThread {
+export interface WorkspaceThread {
   readonly ref: ScopedThreadRef;
   readonly thread: EnvironmentThreadShell;
   readonly project: EnvironmentProject;
@@ -97,6 +97,11 @@ function nominee(
   };
 }
 
+/** A thread can ask again, so each request is identified with its thread. */
+export function requestKey(request: Pick<RequestNominee, "ref" | "requestId">) {
+  return JSON.stringify([threadKey(request.ref), request.requestId]);
+}
+
 export function isWorkspaceProject(project: EnvironmentProject) {
   return project.archivedAt == null && !project.isScratch;
 }
@@ -105,6 +110,7 @@ export function deriveWorkspace(
   projects: readonly EnvironmentProject[],
   visibleShells: readonly EnvironmentThreadShell[],
   now: number,
+  isHidden: (key: string) => boolean = () => false,
 ): Workspace {
   const clock = { now: DateTime.formatIso(DateTime.makeUnsafe(now)) };
   const projectsByKey = new Map(
@@ -174,7 +180,7 @@ export function deriveWorkspace(
 
     if (isThreadWorking(row.thread)) working.add(row);
     const request = nominee(row, parentsByKey.get(threadKey(row.ref)), clock);
-    return request === null ? [] : [request];
+    return request === null || isHidden(requestKey(request)) ? [] : [request];
   });
   waiting.sort(
     (left, right) =>

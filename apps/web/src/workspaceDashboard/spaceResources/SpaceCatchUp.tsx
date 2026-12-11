@@ -1,46 +1,41 @@
-import { T, useMessages } from "gt-react";
-import { ArrowRightIcon } from "lucide-react";
+import { T, useGT } from "gt-react";
+import type { ReactNode } from "react";
 
-import { Button } from "~/components/ui/button";
-import { formatRelativeTimeLabel } from "~/timestampFormat";
+import { RelativeTime } from "~/components/RelativeTime";
 
-import type { SpaceResourceState } from "./model";
+import type { SpaceResourceData } from "./model";
 
 export function SpaceCatchUp({
-  resources,
-  onOpenLead,
+  title,
+  catchUp,
+  needsMe,
+  link,
 }: {
-  readonly resources: SpaceResourceState;
-  readonly onOpenLead?: (() => void) | undefined;
+  readonly title: string;
+  readonly catchUp: SpaceResourceData["catchUp"];
+  readonly needsMe: boolean;
+  readonly link: ReactNode;
 }) {
-  const messages = useMessages();
-  const catchUp = resources.status === "ready" ? resources.data.catchUp : undefined;
-  if (!catchUp) return null;
-  const age = formatRelativeTimeLabel(catchUp.updatedAt, undefined, messages);
+  const gt = useGT();
   return (
-    <section className="rounded-xl border border-border bg-muted/40 px-4 py-3">
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-        <h2 className="flex items-baseline gap-2 text-sm font-medium">
-          <T>Catch-up</T>{" "}
-          {age ? (
-            <time
-              dateTime={catchUp.updatedAt}
-              className="text-xs font-normal text-muted-foreground"
-            >
-              {age}
-            </time>
-          ) : null}
-        </h2>
-        {onOpenLead ? (
-          <Button type="button" variant="ghost-muted" size="sm" onClick={onOpenLead}>
-            <T>Open lead chat</T>
-            <ArrowRightIcon aria-hidden />
-          </Button>
+    <section data-space-catch-up="">
+      <header>
+        <h2>{gt`Catch-up from ${{ lead: title }}`}</h2>
+        {catchUp ? (
+          <time dateTime={catchUp.updatedAt}>
+            <RelativeTime timestamp={catchUp.updatedAt} />
+          </time>
         ) : null}
-      </div>
-      <p className="mt-1 text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere">
-        {catchUp.text}
-      </p>
+        <span>
+          {needsMe ? (
+            <small>
+              <T>Needs me</T>
+            </small>
+          ) : null}
+          {link}
+        </span>
+      </header>
+      {catchUp ? <p>{catchUp.text}</p> : null}
     </section>
   );
 }

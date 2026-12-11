@@ -266,22 +266,21 @@ function OpenControls({
               </button>
             }
           />
-          {isPersonal && (
-            <SharedTooltipTrigger
-              label={handledLabel}
-              render={
-                <button
-                  type="button"
-                  aria-label={handledLabel}
-                  aria-controls={panelId}
-                  aria-expanded={panelType === "handled"}
-                  onClick={() => switchPanel({ type: "handled" })}
-                >
-                  <CheckIcon aria-hidden />
-                </button>
-              }
-            />
-          )}
+          <SharedTooltipTrigger
+            label={handledLabel}
+            render={
+              <button
+                type="button"
+                aria-label={handledLabel}
+                aria-controls={panelId}
+                aria-expanded={panelType === "handled"}
+                disabled={sending}
+                onClick={() => switchPanel({ type: "handled" })}
+              >
+                <CheckIcon aria-hidden />
+              </button>
+            }
+          />
         </div>
       </header>
       <div data-decision-body="">
