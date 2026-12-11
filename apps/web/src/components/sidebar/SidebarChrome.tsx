@@ -1,10 +1,4 @@
-import {
-  ArrowLeftIcon,
-  ArrowRightIcon,
-  ChartNoAxesColumnIcon,
-  KeyboardIcon,
-  SettingsIcon,
-} from "lucide-react";
+import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
@@ -232,7 +226,12 @@ function SidebarUtilityItem({
   );
 }
 
-const SidebarUtilityMenu = memo(function SidebarUtilityMenu({ labelled }: { labelled: boolean }) {
+type SidebarUtilitySlots = { settings?: ReactNode; extraUtility?: ReactNode };
+
+const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
+  settings,
+  extraUtility,
+}: SidebarUtilitySlots) {
   const navigate = useNavigate();
   const navigateToMainApp = useNavigateToMainApp();
   const gt = useGT();
@@ -289,14 +288,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({ labelled }: { labe
         </SidebarMenuItem>
       ) : (
         <>
-          {labelled ? (
-            <SidebarMenuItem className="min-w-0 flex-1">
-              <SidebarMenuButton onClick={handleSettingsClick}>
-                <SettingsIcon />
-                <span>{gt`Settings`}</span>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-          ) : (
+          {settings ?? (
             <SidebarUtilityItem
               icon={<SettingsIcon />}
               label={gt`Settings`}
@@ -324,16 +316,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({ labelled }: { labe
               onClick={handleUsageClick}
             />
           ) : null}
-          {labelled ? (
-            <SidebarUtilityItem
-              icon={<KeyboardIcon />}
-              label={gt`Keyboard shortcuts`}
-              onClick={() => {
-                closeMobileSidebar();
-                void navigate({ to: "/settings/keybindings" });
-              }}
-            />
-          ) : null}
+          {extraUtility}
         </>
       )}
       <SidebarThreadUndoNotice />
@@ -342,11 +325,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({ labelled }: { labe
   );
 });
 
-export const SidebarChromeFooter = memo(function SidebarChromeFooter({
-  labelled = false,
-}: {
-  labelled?: boolean;
-}) {
+export const SidebarChromeFooter = memo(function SidebarChromeFooter(slots: SidebarUtilitySlots) {
   return (
     <SidebarFooter>
       {/* Half the footer's gap: the icon buttons below already have space above their icons. */}
@@ -355,7 +334,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
         <SidebarProviderUpdatePill />
         <SidebarUpdateArchitectureWarning />
       </div>
-      <SidebarUtilityMenu labelled={labelled} />
+      <SidebarUtilityMenu {...slots} />
     </SidebarFooter>
   );
 });

@@ -5,6 +5,7 @@
     "src/**/*.{ts,tsx}",
     "../../packages/client-runtime/src/**/*.{ts,tsx}",
     "../../packages/shared/src/**/*.{ts,tsx}",
+    "!src/workspaceDashboard/**",
     "!**/*.test.{ts,tsx}"
   ],
   "files": {

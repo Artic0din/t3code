@@ -1,3 +1,4 @@
+import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@t3tools/client-runtime/state/threads";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { Link } from "@tanstack/react-router";
@@ -28,7 +29,7 @@ import {
   type ThreadPendingUserInput,
 } from "@t3tools/client-runtime/state/thread-requests";
 import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { T, msg, useGT, useMessages } from "gt-react";
 import {
   BellIcon,
@@ -40,12 +41,12 @@ import {
 } from "lucide-react";
 import { useId, useRef, useState, type ReactNode } from "react";
 
-import { RelativeTime } from "../components/RelativeTime";
+import { CompactTime } from "./CompactTime";
 import { ApprovalText } from "../components/chat/ApprovalText";
 import { ProjectFavicon } from "../components/ProjectFavicon";
 import { requestConfirmDialog } from "../confirmDialog";
 import { PushHooksApprovalDetails } from "../components/chat/PushHooksApprovalDetails";
-import { Button } from "../components/ui/button";
+import { RequestAction } from "./RequestAction";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../components/ui/menu";
 import { toastManager } from "../components/ui/toast";
 import { resolveSnoozePresets } from "../components/Sidebar.snooze";
@@ -56,7 +57,6 @@ import { Textarea } from "../components/ui/textarea";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { randomUUID } from "../lib/utils";
 import {
-  EMPTY_THREAD_STATE_ATOM,
   environmentThreadDetails,
   environmentThreadStateAtom,
   threadEnvironment,
@@ -82,6 +82,7 @@ type ResponseState =
       readonly commandId: CommandId;
     };
 
+const emptyThreadStateAtom = Atom.make(AsyncResult.success(EMPTY_ENVIRONMENT_THREAD_STATE));
 const noPendingRequestsAtom = Atom.make<PendingThreadRequests | null>(null);
 const RESPONSE_TIMEOUT_MS = 15_000;
 const isDispatchError = Schema.is(OrchestrationV2DispatchCommandError);
@@ -162,7 +163,7 @@ function RequestCard({
   const { environmentId, threadId } = ref;
   // A card answered in its chat needs none of that chat's content here.
   const detailAtom = request.chatOnly
-    ? EMPTY_THREAD_STATE_ATOM
+    ? emptyThreadStateAtom
     : environmentThreadStateAtom(environmentId, threadId);
   const detailState = useAtomValue(detailAtom, (detail) => {
     if (detail._tag === "Failure") return "error";
@@ -283,13 +284,12 @@ function RequestCard({
 
   const showSent = response.status === "sent" && (approval !== undefined || question !== undefined);
   const openChat = (
-    <Button
+    <RequestAction
       variant="outline"
-      size="compact-multiline"
       render={<Link to="/$environmentId/$threadId" params={buildThreadRouteParams(ref)} />}
     >
       <T>Open chat</T>
-    </Button>
+    </RequestAction>
   );
   return (
     <article
@@ -308,7 +308,7 @@ function RequestCard({
         </span>
         <h3>{request.thread.title}</h3>
         <time dateTime={request.since}>
-          <RelativeTime compact timestamp={request.since} />
+          <CompactTime timestamp={request.since} />
         </time>
         <SnoozeRequest
           request={request}
@@ -409,16 +409,15 @@ function RequestCard({
         ) : (
           <div className={requestActionsClass}>
             {!approval && !question && detailState === "error" ? (
-              <Button size="compact-multiline" variant="outline" onClick={retryDetail}>
+              <RequestAction variant="outline" onClick={retryDetail}>
                 <T>Retry</T>
-              </Button>
+              </RequestAction>
             ) : null}
             {!showSent && approval?.responseCapability === "live"
               ? dashboardApprovalOptions(approval.options, m).map((option) => (
-                  <Button
+                  <RequestAction
                     key={option.decision}
                     variant={option.decision === "accept" ? "default" : "outline"}
-                    size="compact-multiline"
                     disabled={disabled}
                     aria-description={option.warning}
                     onClick={() =>
@@ -436,20 +435,19 @@ function RequestCard({
                     }
                   >
                     {option.label}
-                  </Button>
+                  </RequestAction>
                 ))
               : null}
             {!showSent && canReply ? (
-              <Button
+              <RequestAction
                 variant="outline"
-                size="compact-multiline"
                 disabled={disabled}
                 onClick={() => setReply(reply === null ? "" : null)}
                 aria-expanded={reply !== null}
               >
                 <ReplyIcon aria-hidden />
                 <T>Reply</T>
-              </Button>
+              </RequestAction>
             ) : null}
             {openChat}
           </div>
@@ -483,14 +481,9 @@ function RequestCard({
               disabled={disabled}
               onChange={(event) => setReply(event.target.value)}
             />
-            <Button
-              type="submit"
-              size="compact-multiline"
-              variant="outline"
-              disabled={disabled || !reply.trim()}
-            >
+            <RequestAction type="submit" variant="outline" disabled={disabled || !reply.trim()}>
               <T>Decline and reply</T>
-            </Button>
+            </RequestAction>
           </form>
         ) : null}
         {response.status === "error" ? (
@@ -503,14 +496,13 @@ function RequestCard({
             <p className="text-xs text-destructive-foreground wrap-anywhere" role="alert">
               <T>Couldn’t confirm the response.</T>
             </p>
-            <Button
+            <RequestAction
               variant="outline"
-              size="compact-multiline"
               disabled={!canOperate}
               onClick={() => void submit(response.command, undefined, response.commandId)}
             >
               <T>Retry</T>
-            </Button>
+            </RequestAction>
           </div>
         ) : null}
         {showSent ? (
@@ -706,8 +698,7 @@ function QuestionFields({
                 const selected = isPendingUserInputOptionSelected(question, draft, value);
                 return (
                   <div key={value} className="flex max-w-full flex-col gap-1 wrap-anywhere">
-                    <Button
-                      size="compact-multiline"
+                    <RequestAction
                       variant={
                         instant && optionIndex === 0
                           ? "default"
@@ -735,20 +726,16 @@ function QuestionFields({
                     >
                       {selected ? <CheckIcon aria-hidden /> : null}
                       {option.label}
-                    </Button>
+                    </RequestAction>
                     {option.preview ? <ApprovalText text={option.preview} /> : null}
                   </div>
                 );
               })}
               {question.allowCustomAnswer !== false && !showCustom ? (
-                <Button
-                  size="compact-multiline"
-                  variant="outline"
-                  onClick={() => setCustomQuestionId(question.id)}
-                >
+                <RequestAction variant="outline" onClick={() => setCustomQuestionId(question.id)}>
                   <ReplyIcon aria-hidden />
                   <T>Other…</T>
-                </Button>
+                </RequestAction>
               ) : null}
               {instant && !showCustom && !canSkip ? openChat : null}
             </div>
@@ -767,22 +754,17 @@ function QuestionFields({
           <div className={requestActionsClass}>
             {resumable ? (
               <>
-                <Button
+                <RequestAction
                   type="submit"
-                  size="compact-multiline"
                   variant={canSubmit && (!canSkip || showCustom) ? "default" : "outline"}
                   disabled={disabled || !canSubmit}
                 >
                   {last ? <T>Send</T> : <T>Next</T>}
-                </Button>
+                </RequestAction>
                 {index > 0 ? (
-                  <Button
-                    size="compact-multiline"
-                    variant="outline"
-                    onClick={() => setIndex(index - 1)}
-                  >
+                  <RequestAction variant="outline" onClick={() => setIndex(index - 1)}>
                     <T>Back</T>
-                  </Button>
+                  </RequestAction>
                 ) : null}
               </>
             ) : null}

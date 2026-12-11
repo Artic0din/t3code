@@ -24,7 +24,7 @@ import { expect, it, vi } from "vite-plus/test";
 
 import "../index.css";
 import { act, render } from "../../test/render";
-import { Route } from "../routes/_chat.index";
+import { WorkspaceHomeRoute } from "./WorkspaceOutlet";
 import { environmentThreadDetails } from "../state/threads";
 import {
   backgroundWait,
@@ -175,14 +175,6 @@ const question: ThreadPendingUserInput = {
   ],
 };
 
-function homeRouteContext() {
-  return vi.spyOn(Route, "useRouteContext").mockReturnValue({
-    authGateState: { status: "authenticated" },
-  } as ReturnType<typeof Route.useRouteContext>);
-}
-
-const Home = Route.options.component!;
-
 it("lists every request but only subscribes to the three it can answer in a 50-thread workspace", async () => {
   const own = project("local");
   const other = project("remote", remote);
@@ -213,7 +205,6 @@ it("lists every request but only subscribes to the three it can answer in a 50-t
     [own, other],
   );
   using _detail = detailSubscription;
-  using _context = homeRouteContext();
   const commandRef = { environmentId: local, threadId: command.id };
   const sameRef = { environmentId: remote, threadId: sameId.id };
   const fileRef = { environmentId: remote, threadId: file.id };
@@ -223,7 +214,7 @@ it("lists every request but only subscribes to the three it can answer in a 50-t
 
   await using screen = await render(
     <RegistryContext.Provider value={registry}>
-      <Home />
+      <WorkspaceHomeRoute hosted={false} />
     </RegistryContext.Provider>,
   );
   await expect.element(screen.getByText("Five things are ready for you.")).toBeVisible();
@@ -253,10 +244,9 @@ it("attaches Finder file copies without pasting their name and reports an incomp
   const own = project("clipboard");
   const { registry, detailSubscription } = setup([], [own]);
   using _detail = detailSubscription;
-  using _context = homeRouteContext();
   await using screen = await render(
     <RegistryContext.Provider value={registry}>
-      <Home />
+      <WorkspaceHomeRoute hosted={false} />
     </RegistryContext.Provider>,
   );
   const editor = screen.getByRole("textbox", { name: "Ask Friday anything…" });
@@ -430,7 +420,6 @@ it("shows detail loading and errors, retries the stream, then enables the real r
   const ref = { environmentId: local, threadId: thread.id };
   const { registry, detail, detailSubscription } = setup([thread], [own]);
   using _detail = detailSubscription;
-  using _context = homeRouteContext();
   const stream = Atom.make<AsyncResult.AsyncResult<EnvironmentThreadState, Error>>(
     AsyncResult.success(EMPTY_ENVIRONMENT_THREAD_STATE),
   );
@@ -439,7 +428,7 @@ it("shows detail loading and errors, retries the stream, then enables the real r
 
   await using screen = await render(
     <RegistryContext.Provider value={registry}>
-      <Home />
+      <WorkspaceHomeRoute hosted={false} />
     </RegistryContext.Provider>,
   );
   const card = screen.getByRole("article");
@@ -490,7 +479,6 @@ it("recovers from a stalled approval using the same command identity and choice"
   });
   const { registry, detail, detailSubscription } = setup([thread], [own]);
   using _detail = detailSubscription;
-  using _context = homeRouteContext();
   registry.set(detail({ environmentId: local, threadId: thread.id }), {
     approvals: [approval("review")],
     userInputs: [],
@@ -503,7 +491,7 @@ it("recovers from a stalled approval using the same command identity and choice"
 
   await using screen = await render(
     <RegistryContext.Provider value={registry}>
-      <Home />
+      <WorkspaceHomeRoute hosted={false} />
     </RegistryContext.Provider>,
   );
   const card = screen.getByRole("article");
@@ -541,14 +529,13 @@ it("can send an empty response for an optional fixed choice", async () => {
   });
   const { registry, detail, detailSubscription } = setup([pending], [own]);
   using _detail = detailSubscription;
-  using _context = homeRouteContext();
   registry.set(detail({ environmentId: local, threadId: pending.id }), {
     approvals: [],
     userInputs: [{ ...question, questions: [{ ...question.questions[0]!, required: false }] }],
   });
   await using screen = await render(
     <RegistryContext.Provider value={registry}>
-      <Home />
+      <WorkspaceHomeRoute hosted={false} />
     </RegistryContext.Provider>,
   );
   await expect.element(screen.getByRole("button", { name: "Zed" })).toBeEnabled();
@@ -566,14 +553,13 @@ it("hands off a single supported choice in one tap", async () => {
   });
   const { registry, detail, detailSubscription } = setup([pending], [own]);
   using _detail = detailSubscription;
-  using _context = homeRouteContext();
   registry.set(detail({ environmentId: local, threadId: pending.id }), {
     approvals: [],
     userInputs: [{ ...question, questions: question.questions.slice(0, 1) }],
   });
   await using screen = await render(
     <RegistryContext.Provider value={registry}>
-      <Home />
+      <WorkspaceHomeRoute hosted={false} />
     </RegistryContext.Provider>,
   );
   await screen.getByRole("button", { name: "Zed" }).click();
@@ -602,10 +588,9 @@ it("omits an unknown account name, links to running chats and targets a real pro
   });
   const { registry, detailSubscription } = setup([running], [scratch, own]);
   using _detail = detailSubscription;
-  using _context = homeRouteContext();
   await using screen = await render(
     <RegistryContext.Provider value={registry}>
-      <Home />
+      <WorkspaceHomeRoute hosted={false} />
     </RegistryContext.Provider>,
   );
   const title = screen.getByRole("heading", { level: 1 });
@@ -656,10 +641,9 @@ it("clears the prompt and file when navigating between Spaces with the same id o
 it("keeps a draggable desktop titlebar on Home without the navigation rail", async () => {
   const { registry, detailSubscription } = setup([], [project("work")]);
   using _detail = detailSubscription;
-  using _context = homeRouteContext();
   await using screen = await render(
     <RegistryContext.Provider value={registry}>
-      <Home />
+      <WorkspaceHomeRoute hosted={false} />
     </RegistryContext.Provider>,
   );
   await expect.element(screen.getByRole("heading", { level: 1 })).toBeVisible();

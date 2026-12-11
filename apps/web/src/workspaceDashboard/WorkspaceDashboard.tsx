@@ -42,9 +42,9 @@ import {
 import { useContext, useRef, useState, type ReactNode } from "react";
 
 import { openCommandPalette } from "../commandPaletteBus";
-import { AccountGivenNameContext } from "../cloud/accountGivenName";
+import { AccountGivenNameContext } from "./accountGivenName";
 import { ProjectFavicon } from "../components/ProjectFavicon";
-import { RelativeTime } from "../components/RelativeTime";
+import { CompactTime } from "./CompactTime";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { NoProjectsHero } from "../components/NoProjectsHero";
 import { sortScopedProjectsForSidebar, useSnoozeWakeClock } from "../components/Sidebar.logic";
@@ -168,7 +168,7 @@ function CompactSpaceLink({
           ) : null}
           <MachineMark machine={machine} />
           <time dateTime={space.updatedAt}>
-            <RelativeTime compact timestamp={space.updatedAt} />
+            <CompactTime timestamp={space.updatedAt} />
           </time>
         </small>
       ) : null}
@@ -341,7 +341,7 @@ function RailSections({
                 <small>
                   {request.project.title} ·{" "}
                   {request.kind === "approval" ? <T>needs your ok</T> : <T>asked a question</T>} ·{" "}
-                  <RelativeTime compact timestamp={request.since} />
+                  <CompactTime timestamp={request.since} />
                 </small>
               </span>
             </>
@@ -1237,7 +1237,7 @@ function ThreadRow({
         <small>
           <MachineMark machine={machine} />
           <time dateTime={thread.updatedAt}>
-            <RelativeTime compact timestamp={thread.updatedAt} />
+            <CompactTime timestamp={thread.updatedAt} />
           </time>
         </small>
       </Link>
