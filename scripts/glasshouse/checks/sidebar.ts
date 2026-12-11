@@ -2,8 +2,12 @@
 import { PROMPTS } from "../fake-agent.ts";
 import { appCheck, assert, type Tools } from "../harness.ts";
 import * as find from "../selectors.ts";
+import { InfrastructureError } from "../stack.ts";
 import type { Thread } from "../backend.ts";
 
+/** Where the fixture host keeps the Space groups. */
+const SPACE_GROUPS = "/v1/space-groups";
+const CONFIRM = /^(Delete|Archive|Confirm|OK|Continue)/;
 const AGE = /\b(now|just now|\d+\s?(s|m|h|d|sec|min|hr|minutes?|hours?|days?))\b/;
 
 appCheck("sidebar/four-menu-items", async (t) => {
@@ -23,15 +27,26 @@ appCheck("sidebar/four-menu-items", async (t) => {
 });
 
 appCheck("sidebar/named-assistant", async (t) => {
+  const { plain, newer } = t.world.threads;
+  const friday = find.sidebar(t.page).getByRole("link", { name: "Friday" });
+  const isNow = ({ environmentId, threadId }: Thread) =>
+    t.feeds.set("friday", () => ({ environmentId, threadId }));
+  isNow(plain);
   await t.open();
-  await t.click(
-    find
-      .sidebar(t.page)
-      .getByRole("button", { name: "Friday" })
-      .or(find.sidebar(t.page).getByRole("link", { name: "Friday" })),
-    "Friday",
-  );
+  await t.click(friday, "Friday");
+  await t.page.waitForURL(`**${t.threadPath(plain)}`);
   await t.see(find.chatComposer(t.page), "Friday's own chat");
+
+  // The app asks again when I come back to its window, which a headless one never leaves.
+  isNow(newer);
+  await t.page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await t.eventually(
+    async () => (await friday.getAttribute("href")) === t.threadPath(newer),
+    "Friday still leads to its old chat",
+  );
+  await t.click(friday, "Friday");
+  await t.page.waitForURL(`**${t.threadPath(newer)}`);
+  await t.see(find.chatComposer(t.page), "Friday's new chat");
 });
 
 appCheck("sidebar/needs-me-list", async (t) => {
@@ -106,11 +121,137 @@ appCheck("sidebar/no-canned-prompt", async (t) => {
   assert(prompt === "", `the Space's composer holds "${prompt}"`);
 });
 
+/** The names of the groups in the sidebar, from the top. */
+const groupNames = (t: Tools) =>
+  find
+    .sidebarSection(t.page, "Spaces")
+    .getByText(/^(Work|Personal|Family)$/)
+    .allTextContents();
+
+async function seeGroups(t: Tools, where: string) {
+  await t.eventually(
+    async () => (await groupNames(t)).join() === "Family,Work",
+    `the groups are not Family and then Work ${where}`,
+  );
+  await t.see(find.spaceRow(t.page, "Borealis", "Family"), `Borealis in Family ${where}`);
+  await t.see(find.spaceRow(t.page, "Atlas", "Work"), `Atlas in Work ${where}`);
+}
+
+const menuItem = (t: Tools, name: string) => t.page.getByRole("menuitem", { name, exact: true });
+
+/** Files `space` under `group` by its right-click menu. */
+async function moveTo(t: Tools, space: string, group: string) {
+  await find.spaceRow(t.page, space).click({ button: "right" });
+  await t.see(menuItem(t, "Move to group"), "Move to group");
+  await menuItem(t, "Move to group").hover();
+  await t.click(t.page.getByRole("menuitemradio", { name: group }), `${group} in the menu`);
+  await t.see(find.spaceRow(t.page, space, group), `${space} in ${group}`);
+}
+
+/** What the server says to each edit of the groups that `t` sends from now on. */
+function groupAnswers(t: Tools) {
+  const statuses: number[] = [];
+  t.page.on("response", (response) => {
+    const isEdit = response.request().method() === "POST";
+    if (isEdit && response.url().endsWith(SPACE_GROUPS)) statuses.push(response.status());
+  });
+  return statuses;
+}
+
+/** Files Cobalt and Dune under Work in two browsers, so that the server refuses the first edit. */
+async function editAtOnce(t: Tools, other: Tools) {
+  const [answers, otherAnswers] = [groupAnswers(t), groupAnswers(other)];
+  const otherLanded = Promise.withResolvers<void>();
+  let isSent = false;
+  await t.page.route(`**${SPACE_GROUPS}`, async (route) => {
+    if (route.request().method() === "POST") {
+      isSent = true;
+      await otherLanded.promise;
+    }
+    await route.fallback();
+  });
+  await moveTo(t, "Cobalt", "Work");
+  await t.eventually(() => isSent, "the server never hears of an edit");
+  await moveTo(other, "Dune", "Work");
+  await t.eventually(() => otherAnswers.includes(200), "the other browser's edit is not saved");
+  otherLanded.resolve();
+  await t.eventually(() => answers.length > 0, "the first browser's edit gets no answer");
+  if (answers[0] !== 409) throw new InfrastructureError("The two edits did not conflict.");
+}
+
+/** Reloads `t` and waits until the server has its groups. */
+async function reloadSynced(t: Tools) {
+  await t.open();
+  await t.gone(find.sidebar(t.page).getByText("Waiting to sync"), "that the groups wait to sync");
+}
+
 appCheck("sidebar/work-and-personal", async (t) => {
   await t.open();
-  const section = find.sidebarSection(t.page, "Spaces");
-  await t.see(section.getByText("Work", { exact: true }), "a Work group of Spaces");
-  await t.see(section.getByText("Personal", { exact: true }), "a Personal group of Spaces");
+  const { page } = t;
+  const section = find.sidebarSection(page, "Spaces");
+  const actions = (name: string | RegExp) => section.getByRole("button", { name });
+  const item = (name: string) => menuItem(t, name);
+  const name = section.getByRole("textbox", { name: "Group name" });
+
+  // The owner makes the groups, so the app may not bring its own.
+  const given = (await groupNames(t)).length + (await actions(/^Group actions for /).count());
+  assert(given === 0, "there are groups before the owner made one");
+
+  for (const [group, space] of [
+    ["Work", "Atlas"],
+    ["Personal", "Borealis"],
+  ] as const) {
+    await t.click(find.sidebar(page).getByRole("button", { name: "New group" }), "New group");
+    await t.see(name, "a name to type");
+    await name.fill(group);
+    await name.press("Enter");
+    await t.see(actions(`Group actions for ${group}`), `the group ${group}`);
+    await moveTo(t, space, group);
+  }
+
+  await t.click(actions("Group actions for Personal"), "the actions for Personal");
+  await t.click(item("Rename"), "Rename");
+  await t.see(name, "a name to change");
+  await name.fill("Family");
+  await name.press("Enter");
+  await t.click(actions("Group actions for Family"), "the actions for Family");
+  await t.click(item("Move up"), "Move up");
+  await seeGroups(t, "after the edits");
+
+  await reloadSynced(t);
+  await seeGroups(t, "after a reload");
+
+  const other = await t.elsewhere();
+  await other.open();
+  await seeGroups(other, "in another browser");
+
+  await editAtOnce(t, other);
+  for (const browser of [t, other]) {
+    await reloadSynced(browser);
+    for (const space of ["Cobalt", "Dune"]) {
+      await t.see(
+        find.spaceRow(browser.page, space, "Work"),
+        `${space} in Work, after two browsers edited at once`,
+      );
+    }
+  }
+
+  await t.click(actions("Group actions for Family"), "the actions for Family");
+  await t.click(item("Delete"), "Delete");
+  await t.click(page.getByRole("alertdialog").getByRole("button", { name: CONFIRM }), "yes");
+  await t.gone(actions("Group actions for Family"), "the deleted group");
+  await t.see(find.spaceRow(page, "Borealis"), "the Space of the deleted group");
+  for (const browser of [t, other]) {
+    await reloadSynced(browser);
+    await t.eventually(
+      async () => (await groupNames(browser)).join() === "Work",
+      "the deleted group is back after a reload",
+    );
+    await t.see(
+      find.spaceRow(browser.page, "Borealis"),
+      "the Space of the deleted group, after a reload",
+    );
+  }
 });
 
 appCheck("sidebar/space-opens-lead", async (t) => {
@@ -187,10 +328,7 @@ async function choose(t: Tools, thread: Thread, action: string) {
   // Deleting asks first.
   const confirm = t.page.getByRole("alertdialog");
   if (await confirm.first().isVisible()) {
-    await t.click(
-      confirm.getByRole("button", { name: /^(Delete|Archive|Confirm|OK|Continue)/ }),
-      "yes",
-    );
+    await t.click(confirm.getByRole("button", { name: CONFIRM }), "yes");
   }
   return row;
 }
@@ -238,25 +376,47 @@ appCheck("sidebar/instant-archive-and-delete", async (t) => {
 });
 
 appCheck("sidebar/rolls-back-on-refusal", async (t) => {
-  const refused = await t.thread(t.world.projects.dune, "Keep me", "Say hello");
-  const lost = await t.thread(t.world.projects.dune, "Lose my reply", "Say hello");
+  const { dune } = t.world.projects;
+  const kept = await t.thread(dune, "Keep me", "Say hello");
+  const undeleted = await t.thread(dune, "Keep me too", "Say hello");
+  const lost = await t.thread(dune, "Lose my reply", "Say hello");
+  const isAbout = (frame: Record<string, unknown> | undefined, type: string, thread: Thread) =>
+    dispatches(frame, type) &&
+    (frame?.payload as { threadId?: string } | undefined)?.threadId === thread.threadId;
+  const isRefused = (frame: Record<string, unknown> | undefined) =>
+    isAbout(frame, "thread.archive", kept) || isAbout(frame, "thread.delete", undeleted);
+  const refusals: (() => void)[] = [];
   let lostReplies = 0;
   await t.wire({
-    up: (frame) => {
-      const payload = frame.payload as { threadId?: string } | undefined;
-      if (!dispatches(frame, "thread.archive") || payload?.threadId !== refused.threadId)
-        return frame;
-      return { ...frame, payload: { ...payload, threadId: "no-such-chat" } };
-    },
-    down: (frame, request) => {
-      const payload = request?.payload as { threadId?: string } | undefined;
-      if (!dispatches(request, "thread.archive") || payload?.threadId !== lost.threadId)
-        return frame;
+    up: (frame) =>
+      isRefused(frame)
+        ? { ...frame, payload: { ...(frame.payload as object), threadId: "no-such-chat" } }
+        : frame,
+    down: (frame, request, later) => {
+      const exit = frame.exit as { _tag?: string } | undefined;
+      if (isRefused(request) && exit?._tag === "Failure") {
+        refusals.push(later);
+        return null;
+      }
+      if (!isAbout(request, "thread.archive", lost)) return frame;
       lostReplies++;
       void t.loseConnection(3_000);
       return null;
     },
   });
+  await t.open();
+  for (const [thread, action, failure] of [
+    [kept, "Archive thread", /failed to archive/i],
+    [undeleted, "Delete", /failed to delete/i],
+  ] as const) {
+    const row = await choose(t, thread, action);
+    await t.eventually(() => refusals.length > 0, `the server does not refuse "${action}"`);
+    await t.gone(row, `the chat, before "${action}" is refused`);
+    refusals.shift()?.();
+    await t.see(t.page.getByText(failure), `that "${action}" was refused`);
+    await t.see(row, `the chat whose "${action}" was refused, back in the list`);
+  }
+
   await t.open();
   const lostRow = await choose(t, lost, "Archive thread");
   await t.eventually(() => lostReplies > 0, "the archive never reached the server");
@@ -270,8 +430,4 @@ appCheck("sidebar/rolls-back-on-refusal", async (t) => {
     );
     await t.pause(100);
   }
-
-  const refusedRow = await choose(t, refused, "Archive thread");
-  await t.see(failure, "that the archive was refused");
-  await t.see(refusedRow, "the refused chat, back in the list");
 });

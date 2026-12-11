@@ -6,6 +6,7 @@ import {
   AVAILABLE_CONNECTION_STATE,
   ConnectionTransientError,
 } from "@t3tools/client-runtime/connection";
+import * as Effect from "effect/Effect";
 import { AsyncResult, Atom } from "effect/reactivity";
 import {
   EnvironmentId,
@@ -15,11 +16,13 @@ import {
   UsageDay,
   ThreadId,
   type DeviceServiceState,
+  type HostResourcesSnapshot,
   type ServerProvider,
   type ThreadLinkedPullRequest,
   type UsageSummary,
 } from "@t3tools/contracts";
 import type { EnvironmentPresentation } from "../state/environments";
+import { serverEnvironment } from "../state/server";
 import type { AssignableProject } from "../components/pullRequest/pullRequestProjectAssignment.logic";
 import type { PulseReport } from "./pulseFeed";
 
@@ -55,6 +58,7 @@ const scenario = vi.hoisted(() => ({
   providers: new Map<EnvironmentId, ReadonlyArray<FixtureProvider>>(),
   refreshReport: vi.fn(),
   invalidate: vi.fn(),
+  retryNow: vi.fn(),
   projects: [] as AssignableProject[],
   threads: [] as Array<{
     environmentId: EnvironmentId;
@@ -89,9 +93,13 @@ vi.mock("../state/entities", () => ({
   useThreadShells: () => scenario.threads,
   useThreadShell: () => null,
 }));
-vi.mock("../state/use-atom-command", () => ({
-  useAtomCommand: () => scenario.invalidate,
-}));
+vi.mock("../state/use-atom-command", async () => {
+  const { environmentCatalog } = await import("../connection/catalog");
+  return {
+    useAtomCommand: (command: unknown) =>
+      command === environmentCatalog.retryNow ? scenario.retryNow : scenario.invalidate,
+  };
+});
 vi.mock("./pulseFeed", () => ({
   usePulseReport: () => ({
     report: scenario.report,
@@ -167,6 +175,7 @@ function setup() {
   scenario.projects = [];
   scenario.threads = [];
   scenario.invalidate.mockReset();
+  scenario.retryNow.mockReset();
   scenario.partial = false;
   scenario.hasUsageSource = true;
   scenario.error = "";
@@ -219,6 +228,56 @@ it("U2: refreshes the 24-hour window to the time the user presses Refresh", asyn
       untilTime: "2026-12-11T04:00:00.000Z",
     }),
   );
+});
+
+it("U2: renews the machines' time only when one of them answers Refresh", async () => {
+  setup();
+  using _time = fakeTimers({ shouldAdvanceTime: true });
+  vi.setSystemTime(new Date("2026-12-10T22:00:00Z"));
+  const offline = EnvironmentId.make("fixture-offline");
+  scenario.environments = [
+    {
+      environmentId: EnvironmentId.make("fixture-online"),
+      label: "Online machine",
+      connection: { phase: "connected" },
+      serverConfig: null,
+    },
+    {
+      environmentId: offline,
+      label: "Offline machine",
+      connection: { phase: "offline" },
+      serverConfig: null,
+    },
+  ];
+  const answer = vi.fn<() => Effect.Effect<HostResourcesSnapshot, ConnectionTransientError>>();
+  const resources = Atom.make(Effect.suspend(answer));
+  using _resources = vi.spyOn(serverEnvironment, "hostResources").mockReturnValue(resources);
+  await using screen = await render(<PulsePage />);
+  await screen.getByRole("button", { name: "Machines", exact: true }).click();
+  const time = screen.locator.getByText(/Last observed/).getByRole("time");
+  await expect.element(time).toHaveAttribute("datetime", "2026-12-10T22:00:00.000Z");
+
+  vi.setSystemTime(new Date("2026-12-10T22:05:00Z"));
+  answer.mockReturnValue(
+    Effect.fail(new ConnectionTransientError({ reason: "network", detail: "No answer" })),
+  );
+  const refresh = screen.getByRole("button", { name: "Refresh Pulse" });
+  await refresh.click();
+  await expect.poll(() => answer.mock.calls.length).toBeGreaterThan(0);
+  expect(scenario.retryNow.mock.calls).toEqual([[offline]]);
+  await vi.advanceTimersByTimeAsync(500);
+  await expect.element(time).toHaveAttribute("datetime", "2026-12-10T22:00:00.000Z");
+
+  answer.mockReturnValue(Effect.succeed({} as HostResourcesSnapshot));
+  await refresh.click();
+  await expect
+    .element(time)
+    .toHaveAttribute("datetime", expect.stringMatching(/^2026-12-10T22:05:/));
+
+  await screen.getByRole("button", { name: "All", exact: true }).click();
+  answer.mockClear();
+  await refresh.click();
+  await expect.poll(() => answer.mock.calls.length).toBeGreaterThan(0);
 });
 
 it("U1: shows seven counts and flags crashed services on All", async () => {

@@ -122,7 +122,16 @@ appCheck("chats/spaces-breadcrumb", async (t) => {
   const { atlas } = t.world.projects;
   await openChat(t);
   const trail = t.page.getByRole("navigation", { name: /breadcrumb/i });
-  await t.see(trail.getByText("Spaces", { exact: true }), "Spaces in the chat's header");
+  await t.click(trail.getByText("Spaces", { exact: true }), "Spaces in the chat's header");
+  await t.eventually(
+    () => new URL(t.page.url()).pathname === "/spaces",
+    "Spaces in the chat's header does not open all Spaces",
+  );
+  await t.see(
+    find.main(t.page).getByRole("heading", { name: "Spaces", level: 1 }),
+    "the All-Spaces page",
+  );
+  await openChat(t);
   await t.click(trail.getByText("Atlas", { exact: true }), "the Space's name");
   await t.eventually(
     () => new URL(t.page.url()).pathname === t.spacePath(atlas),

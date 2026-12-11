@@ -17,6 +17,7 @@ import {
   FEEDS_FILE,
   FIXTURE_FEED_ORIGIN,
   isFeedsFile,
+  spaceGroupsServer,
 } from "./feeds.ts";
 import { assertOutsideLiveInstall, IsolationWatch, REPO, STATE_DIR } from "./isolation.ts";
 
@@ -167,10 +168,12 @@ export interface FeedRequest {
   readonly body: string;
 }
 
-export type FeedName = "decisions" | "feedback" | "space" | "pulse";
+export type FeedName = "decisions" | "feedback" | "friday" | "groups" | "space" | "pulse";
 
 /** Which feed a path asks for. The fixture host answers any path that names one. */
 export function feedName(pathname: string): FeedName | undefined {
+  if (pathname === "/v1/friday") return "friday";
+  if (pathname === "/v1/space-groups") return "groups";
   if (/feedback/.test(pathname)) return "feedback";
   if (/decision/.test(pathname)) return "decisions";
   if (/pulse/.test(pathname)) return "pulse";
@@ -178,17 +181,22 @@ export function feedName(pathname: string): FeedName | undefined {
   return undefined;
 }
 
-/** Fixture feeds, changed by each check. A feed that is not set answers 503, as a dead one does. */
+/**
+ * Fixture feeds, changed by each check. A feed that is not set answers 503, as a dead one does.
+ * Friday's chat answers 404 then, and the Space groups are always there, with none at first.
+ */
 export class FixtureFeeds {
   #answers = new Map<FeedName, (request: FeedRequest) => unknown>();
+  #groups = spaceGroupsServer();
   readonly requests: FeedRequest[] = [];
 
-  set(name: FeedName, answer: (request: FeedRequest) => unknown) {
+  set(name: Exclude<FeedName, "groups">, answer: (request: FeedRequest) => unknown) {
     this.#answers.set(name, answer);
   }
 
   reset() {
     this.#answers.clear();
+    this.#groups = spaceGroupsServer();
     this.requests.length = 0;
   }
 
@@ -198,7 +206,13 @@ export class FixtureFeeds {
     const name = feedName(request.url.pathname);
     if (!name) return { status: 404, type: "text/plain", body: "No such feed" };
     this.requests.push(request);
+    if (name === "groups") {
+      const { status, value } = this.#groups(request);
+      return { status, type: "application/json", body: JSON.stringify(value) };
+    }
     const answer = this.#answers.get(name);
+    if (!answer && name === "friday")
+      return { status: 404, type: "text/plain", body: "Not set up" };
     if (!answer) return { status: 503, type: "text/plain", body: "Offline" };
     return { status: 200, type: "application/json", body: JSON.stringify(answer(request) ?? {}) };
   }
