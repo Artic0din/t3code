@@ -4,6 +4,7 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
+import { movedThreadCopyKeys } from "@t3tools/client-runtime/state/thread-list";
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import { sortPinnedThreadsByOrderKey } from "@t3tools/client-runtime/state/thread-sort";
 import type {
@@ -95,6 +96,10 @@ function nominee(
   };
 }
 
+export function isWorkspaceProject(project: EnvironmentProject) {
+  return project.archivedAt == null && !project.isScratch;
+}
+
 export function deriveWorkspace(
   projects: readonly EnvironmentProject[],
   visibleShells: readonly EnvironmentThreadShell[],
@@ -102,19 +107,20 @@ export function deriveWorkspace(
 ): Workspace {
   const projectsByKey = new Map(
     projects
-      .filter((project) => project.archivedAt == null)
+      .filter(isWorkspaceProject)
       .map((project) => [projectKey(projectRef(project)), project]),
   );
-  const rows: WorkspaceThread[] = [];
+  const candidates: WorkspaceThread[] = [];
   for (const thread of visibleShells) {
     if (thread.archivedAt !== null || thread.deletedAt !== null) continue;
     const project = projectsByKey.get(
       projectKey(scopeProjectRef(thread.environmentId, thread.projectId)),
     );
     if (project)
-      rows.push({ ref: scopeThreadRef(thread.environmentId, thread.id), thread, project });
+      candidates.push({ ref: scopeThreadRef(thread.environmentId, thread.id), thread, project });
   }
-  rows.sort(newestFirst);
+  const departed = movedThreadCopyKeys(candidates.map((row) => row.thread));
+  const rows = candidates.filter((row) => !departed.has(threadKey(row.ref))).sort(newestFirst);
 
   const rowsByKey = new Map(rows.map((row) => [threadKey(row.ref), row]));
   const parentsByKey = new Map(

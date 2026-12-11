@@ -25,6 +25,8 @@ import {
   type SettledThreadTimestampInput,
 } from "./threadSort.ts";
 
+export { movedThreadCopyKeys };
+
 export const THREAD_LIST_SETTLED_INITIAL_COUNT = 10;
 export const THREAD_LIST_SETTLED_PAGE_COUNT = 25;
 

@@ -54,11 +54,11 @@ import { workspaceAreaProps } from "../lib/workspaceFocus";
 import {
   useAllEnvironmentShellsBootstrapped,
   useProjects,
-  useVisibleThreadShells,
+  useQuietThreadShells,
 } from "../state/entities";
 import { useEnvironments } from "../state/environments";
 import { buildThreadRouteParams } from "../threadRoutes";
-import { deriveWorkspace, type Space } from "./model";
+import { deriveWorkspace, isWorkspaceProject, type Space } from "./model";
 import { RequestQueue, requestAnchor } from "./RequestQueue";
 import "./workspaceDashboard.css";
 
@@ -67,7 +67,7 @@ const rowClass =
 
 function useWorkspace() {
   const projects = useProjects();
-  const threads = useVisibleThreadShells();
+  const threads = useQuietThreadShells();
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
   const now = useSnoozeWakeClock(threads);
   const workspace = deriveWorkspace(projects, threads, now);
@@ -78,10 +78,10 @@ const fridayComposerId = "workspace-friday-prompt";
 
 function useWorkspaceDraft(projectRef?: ScopedProjectRef) {
   const projects = useProjects();
-  const threads = useVisibleThreadShells();
+  const threads = useQuietThreadShells();
   const handleNewThread = useNewThreadHandler();
   const defaultProject = sortScopedProjectsForSidebar(
-    projects.filter((project) => project.archivedAt == null),
+    projects.filter(isWorkspaceProject),
     threads,
     "updated_at",
   )[0];
@@ -263,7 +263,7 @@ export function WorkspaceHomeRail() {
         </Link>
         <Link to="/settings/devices">
           <ActivityIcon />
-          <T>Pulse</T>
+          <T>Devices</T>
         </Link>
         <button type="button" disabled={!destination || opening} onClick={() => void start("$")}>
           <BookOpenIcon />
@@ -546,12 +546,26 @@ function FridayComposer({ projectRef }: { readonly projectRef?: ScopedProjectRef
 
 export function WorkspaceHome() {
   const gt = useGT();
-  const name = useContext(AccountGivenNameContext) ?? "Ryan";
+  const name = useContext(AccountGivenNameContext);
   const { workspace, bootstrapped } = useWorkspace();
-  const { spaces, waiting } = workspace;
+  const { spaces, waiting, running } = workspace;
+  const { environments } = useEnvironments();
+  const environmentLabels = new Map(
+    environments.map((entry) => [entry.environmentId, entry.label]),
+  );
   const hour = new Date(useNowMinute() + "Z").getHours();
   const greeting =
-    hour < 12 ? gt`Good morning,` : hour < 17 ? gt`Good afternoon,` : gt`Good evening,`;
+    hour < 12
+      ? name
+        ? gt`Good morning,`
+        : gt`Good morning`
+      : hour < 17
+        ? name
+          ? gt`Good afternoon,`
+          : gt`Good afternoon`
+        : name
+          ? gt`Good evening,`
+          : gt`Good evening`;
   const ready = waiting.length;
   const homeTitle = gt({ context: "the home screen" })`Home`;
 
@@ -564,13 +578,14 @@ export function WorkspaceHome() {
       data-workspace-home-shell=""
     >
       <div data-workspace-home-canvas="">
+        {isElectron ? <WorkspacePageHeader electron /> : null}
         <div data-workspace-home-scroll="">
           <div data-workspace-home-grid="">
             <div data-workspace-home-overview="">
               <header>
                 <h1>
                   {greeting}
-                  <span>{name}</span>
+                  {name && <span>{name}</span>}
                 </h1>
                 <p>
                   <T>Checked across your spaces.</T>
@@ -624,6 +639,14 @@ export function WorkspaceHome() {
                 </p>
               )}
             </section>
+            {running.length > 0 ? (
+              <section className="col-span-full">
+                <SectionHeading>
+                  <T>Running chats</T>
+                </SectionHeading>
+                <ThreadRows rows={running} environmentLabels={environmentLabels} showProject />
+              </section>
+            ) : null}
           </div>
         </div>
         <FridayComposer />
@@ -678,7 +701,7 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
     <DashboardPage
       title={title}
 
-      composer={space ? <FridayComposer projectRef={projectRef} /> : undefined}
+      composer={space ? <FridayComposer key={key} projectRef={projectRef} /> : undefined}
     >
       <div>
         <Button variant="ghost-muted" size="sm" render={<Link to="/" />}>

@@ -172,3 +172,35 @@ it("prioritizes waiting Spaces, then working count, then latest activity", () =>
     older.id,
   ]);
 });
+
+it("excludes scratch projects and moved copies only while their destination is visible", () => {
+  const own = project("work");
+  const destination = project("other", remote);
+  const scratch = { ...project("internal"), isScratch: true as const };
+  const continued = shell("Moved chat", destination);
+  const departed = shell("Old copy", own, {
+    pendingRuntimeRequest: summary("old-request", "command"),
+    handoff: {
+      state: "departed",
+      environmentId: remote,
+      threadId: continued.id,
+      handoffId: "move",
+      label: "Remote",
+    },
+  });
+  const hidden = shell("Scratch request", scratch, {
+    pendingRuntimeRequest: summary("internal", "command"),
+  });
+  const workspace = deriveWorkspace(
+    [scratch, own, destination],
+    [hidden, departed, continued],
+    now,
+  );
+  expect(workspace.spaces.map((space) => space.project.id).toSorted()).toEqual(
+    [destination.id, own.id].toSorted(),
+  );
+  expect(workspace.waiting).toHaveLength(0);
+  expect(
+    deriveWorkspace([own], [departed, continued], now).waiting.map((row) => row.thread.id),
+  ).toEqual([departed.id]);
+});

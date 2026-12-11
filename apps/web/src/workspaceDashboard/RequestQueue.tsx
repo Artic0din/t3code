@@ -1,10 +1,19 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { Link } from "@tanstack/react-router";
-import { AuthOrchestrationOperateScope, type ProviderApprovalOption } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  CommandId,
+  OrchestrationV2DispatchCommandError,
+  type ProviderApprovalOption,
+} from "@t3tools/contracts";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  isAtomCommandOutcomeUnknown,
+  squashAtomCommandFailure,
+  type AtomCommandResult,
+} from "@t3tools/client-runtime/state/runtime";
 import {
   buildPendingUserInputAnswers,
   isPendingUserInputOptionSelected,
@@ -18,6 +27,7 @@ import {
   type ThreadPendingApproval,
   type ThreadPendingUserInput,
 } from "@t3tools/client-runtime/state/thread-requests";
+import * as Schema from "effect/Schema";
 import { T, msg, useGT, useMessages } from "gt-react";
 import {
   BellIcon,
@@ -42,17 +52,35 @@ import { useClientSettings } from "../hooks/useSettings";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { useThreadActions } from "../hooks/useThreadActions";
 import { Textarea } from "../components/ui/textarea";
-import { useEnvironmentScope } from "../state/session";
-import { environmentThreadDetails, threadEnvironment } from "../state/threads";
-import { useOrchestrationCommand } from "../state/use-orchestration-command";
+import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
+import { randomUUID } from "../lib/utils";
+import {
+  environmentThreadDetails,
+  environmentThreadStateAtom,
+  threadEnvironment,
+} from "../state/threads";
+import { useAtomCommand } from "../state/use-atom-command";
 import { buildThreadRouteParams } from "../threadRoutes";
 import type { Space } from "./model";
 
 type RequestNominee = Space["waiting"][number];
 
+type RequestCommand = (
+  commandId: CommandId,
+  signal: AbortSignal,
+) => Promise<AtomCommandResult<unknown, unknown>>;
+
 type ResponseState =
   | { readonly status: "ready" | "submitting" | "sent" }
-  | { readonly status: "error"; readonly message: string };
+  | { readonly status: "error"; readonly message: string }
+  | {
+      readonly status: "unconfirmed";
+      readonly command: RequestCommand;
+      readonly commandId: CommandId;
+    };
+
+const RESPONSE_TIMEOUT_MS = 15_000;
+const isDispatchError = Schema.is(OrchestrationV2DispatchCommandError);
 
 const requestBriefClass =
   "min-w-0 rounded-lg border border-border bg-(--dashboard-inset) px-3 py-2.5 text-sm leading-relaxed wrap-anywhere";
@@ -82,9 +110,9 @@ function dashboardApprovalOptions(
 export function requestAnchor(request: RequestNominee) {
   return (
     "request-" +
-    Array.from(threadKey(request.ref), (character) => character.codePointAt(0)?.toString(16)).join(
-      "-",
-    )
+    Array.from(JSON.stringify([threadKey(request.ref), request.requestId]), (character) =>
+      character.codePointAt(0)?.toString(16),
+    ).join("-")
   );
 }
 
@@ -98,31 +126,48 @@ export function RequestQueue({
   const now = useNowMinute() + ":00.000Z";
   return (
     <ul data-workspace-request-queue="">
-      {requests.map((request) => (
-        <li key={JSON.stringify([threadKey(request.ref), request.requestId])}>
-          <RequestCard
-            request={request}
-            focused={focusedRequest === requestAnchor(request)}
-            now={now}
-          />
-        </li>
-      ))}
+      {requests.map((request) => {
+        const anchor = requestAnchor(request);
+        return (
+          <li key={anchor}>
+            <RequestCard
+              request={request}
+              anchor={anchor}
+              focused={focusedRequest === anchor}
+              now={now}
+            />
+          </li>
+        );
+      })}
     </ul>
   );
 }
 
 function RequestCard({
   request,
+  anchor,
   focused,
   now,
 }: {
   readonly request: RequestNominee;
+  readonly anchor: string;
   readonly focused: boolean;
   readonly now: string;
 }) {
   const gt = useGT();
   const m = useMessages();
   const { ref, requestId } = request;
+  const { environmentId, threadId } = ref;
+  const detailAtom = environmentThreadStateAtom(environmentId, threadId);
+  const detailState = useAtomValue(detailAtom, (detail) => {
+    if (detail._tag === "Failure") return "error";
+    if (detail._tag !== "Success") return "loading";
+    if (detail.value.error._tag === "Some") return "error";
+    return detail.value.status === "live" || detail.value.status === "deleted"
+      ? "loaded"
+      : "loading";
+  });
+  const retryDetail = useAtomRefresh(detailAtom);
   const pending = useAtomValue(environmentThreadDetails.pendingRequestsAtom(ref));
   const approval =
     request.kind === "approval"
@@ -137,36 +182,38 @@ function RequestCard({
     approval.supportsFeedback &&
     (approval.options?.some((option) => option.decision === "decline") ?? true);
   const canOperate = useEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope);
-  const respondToApproval = useOrchestrationCommand(threadEnvironment.respondToApproval, {
+  const respondToApproval = useAtomCommand(threadEnvironment.respondToApproval, {
     reportFailure: false,
   });
-  const respondToUserInput = useOrchestrationCommand(threadEnvironment.respondToUserInput, {
+  const respondToUserInput = useAtomCommand(threadEnvironment.respondToUserInput, {
     reportFailure: false,
   });
-  const dismissUserInput = useOrchestrationCommand(threadEnvironment.dismissUserInput, {
+  const dismissUserInput = useAtomCommand(threadEnvironment.dismissUserInput, {
     reportFailure: false,
   });
   const [response, setResponse] = useState<ResponseState>({ status: "ready" });
   const [reply, setReply] = useState<string | null>(null);
   const responseLocked = useRef(false);
-  const disabled = !canOperate || response.status === "submitting" || response.status === "sent";
+  const disabled =
+    !canOperate ||
+    response.status === "submitting" ||
+    response.status === "unconfirmed" ||
+    response.status === "sent";
 
   async function submit(
-    command: () => PromiseLike<
-      | { readonly _tag: "Success" }
-      | Extract<Awaited<ReturnType<typeof respondToApproval>>, { readonly _tag: "Failure" }>
-    >,
+    command: RequestCommand,
     option?: ProviderApprovalOption,
+    retryId?: CommandId,
   ) {
-    if (disabled || responseLocked.current) return;
+    if (!canOperate || (disabled && retryId === undefined) || responseLocked.current) return;
     responseLocked.current = true;
     const fail = (error: unknown) => {
       const fallback = gt`Couldn’t send the response.`;
       setResponse({ status: "error", message: thrownErrorMessage(error, m) ?? fallback });
-      responseLocked.current = false;
     };
-    try {
-      if (option && (option.decision === "acceptAlways" || option.warning)) {
+
+    if (option && (option.decision === "acceptAlways" || option.warning)) {
+      try {
         const confirmed = await requestConfirmDialog(
           option.warning ?? gt`Allow this request permanently?`,
           { initialFocus: "cancel" },
@@ -175,24 +222,46 @@ function RequestCard({
           responseLocked.current = false;
           return;
         }
+      } catch (error) {
+        responseLocked.current = false;
+        fail(error);
+        return;
       }
-      setResponse({ status: "submitting" });
-      const result = await command();
-      if (result._tag === "Success") {
-        setResponse({ status: "sent" });
-        toastManager.add({ type: "success", title: gt`Handed off` });
-      } else fail(squashAtomCommandFailure(result));
-    } catch (error) {
+    }
+
+    if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
+      responseLocked.current = false;
+      if (retryId === undefined) {
+        fail(new Error(gt`This connection cannot change threads or projects.`));
+      }
+      return;
+    }
+
+    const commandId = retryId ?? CommandId.make(randomUUID());
+    setResponse({ status: "submitting" });
+    const signal = AbortSignal.timeout(RESPONSE_TIMEOUT_MS);
+    const result = await command(commandId, signal);
+    responseLocked.current = false;
+    if (result._tag === "Success") {
+      setResponse({ status: "sent" });
+      toastManager.add({ type: "success", title: gt`Handed off` });
+      return;
+    }
+
+    const error = squashAtomCommandFailure(result);
+    // A failed reconnect cannot resolve the first attempt. Replay only that payload until the host answers.
+    if (isAtomCommandOutcomeUnknown(result) || (retryId !== undefined && !isDispatchError(error))) {
+      setResponse({ status: "unconfirmed", command, commandId });
+    } else {
       fail(error);
     }
   }
 
-  const { environmentId, threadId } = ref;
   const showSent = response.status === "sent" && (approval !== undefined || question !== undefined);
   const openChat = (
     <Button
       variant="outline"
-      size="multiline"
+      size="compact-multiline"
       render={<Link to="/$environmentId/$threadId" params={buildThreadRouteParams(ref)} />}
     >
       <T>Open chat</T>
@@ -200,7 +269,7 @@ function RequestCard({
   );
   return (
     <article
-      id={requestAnchor(request)}
+      id={anchor}
       tabIndex={-1}
       data-workspace-request-card=""
       ref={(node) => {
@@ -240,11 +309,14 @@ function RequestCard({
                   <MenuItem
                     key={reason}
                     onClick={() =>
-                      void submit(() =>
-                        dismissUserInput({
-                          environmentId,
-                          input: { threadId, requestId },
-                        }),
+                      void submit((commandId, signal) =>
+                        dismissUserInput(
+                          {
+                            environmentId,
+                            input: { commandId, threadId, requestId },
+                          },
+                          { signal },
+                        ),
                       )
                     }
                   >
@@ -267,6 +339,21 @@ function RequestCard({
             {gt`Parent chat: ${{ title: request.parentTitle }}`}
           </p>
         ) : null}
+        {!approval && !question && response.status !== "sent" ? (
+          detailState === "loading" ? (
+            <p className="text-xs text-muted-foreground" role="status">
+              <T>Loading…</T>
+            </p>
+          ) : (
+            <p className="text-xs text-muted-foreground" role="alert">
+              {detailState === "error" ? (
+                <T>Could not load this thread</T>
+              ) : (
+                <T>This request is no longer available.</T>
+              )}
+            </p>
+          )
+        ) : null}
         {approval ? <ApprovalDetails approval={approval} /> : null}
         {question && question.questions.length > 0 ? (
           <QuestionFields
@@ -274,33 +361,44 @@ function RequestCard({
             disabled={disabled}
             openChat={openChat}
             onSend={(answers) => {
-              void submit(() =>
-                respondToUserInput({
-                  environmentId,
-                  input: { threadId, requestId, answers },
-                }),
+              void submit((commandId, signal) =>
+                respondToUserInput(
+                  {
+                    environmentId,
+                    input: { commandId, threadId, requestId, answers },
+                  },
+                  { signal },
+                ),
               );
             }}
           />
         ) : (
-          <div
-            className={`${requestActionsClass} [&>[data-slot=button]]:min-h-8 [&>[data-slot=button]]:max-w-full [&>[aria-haspopup]]:min-w-8`}
-          >
+          <div className={requestActionsClass}>
+            {!approval && !question && detailState === "error" ? (
+              <Button size="compact-multiline" variant="outline" onClick={retryDetail}>
+                <T>Retry</T>
+              </Button>
+            ) : null}
             {!showSent && approval?.responseCapability === "live"
               ? dashboardApprovalOptions(approval.options, m).map((option) => (
                   <Button
                     key={option.decision}
                     variant={option.decision === "accept" ? "default" : "outline"}
-                    size="sm-multiline"
+                    size="compact-multiline"
                     disabled={disabled}
                     aria-description={option.warning}
                     onClick={() =>
-                      void submit(async () => {
-                        return respondToApproval({
-                          environmentId,
-                          input: { threadId, requestId, decision: option.decision },
-                        });
-                      }, option)
+                      void submit(
+                        (commandId, signal) =>
+                          respondToApproval(
+                            {
+                              environmentId,
+                              input: { commandId, threadId, requestId, decision: option.decision },
+                            },
+                            { signal },
+                          ),
+                        option,
+                      )
                     }
                   >
                     {option.label}
@@ -310,7 +408,7 @@ function RequestCard({
             {!showSent && canReply ? (
               <Button
                 variant="outline"
-                size="sm-multiline"
+                size="compact-multiline"
                 disabled={disabled}
                 onClick={() => setReply(reply === null ? "" : null)}
                 aria-expanded={reply !== null}
@@ -328,11 +426,20 @@ function RequestCard({
             onSubmit={(event) => {
               event.preventDefault();
               if (!reply.trim()) return;
-              void submit(() =>
-                respondToApproval({
-                  environmentId,
-                  input: { threadId, requestId, decision: "decline", feedback: reply.trim() },
-                }),
+              void submit((commandId, signal) =>
+                respondToApproval(
+                  {
+                    environmentId,
+                    input: {
+                      commandId,
+                      threadId,
+                      requestId,
+                      decision: "decline",
+                      feedback: reply.trim(),
+                    },
+                  },
+                  { signal },
+                ),
               );
             }}
           >
@@ -344,7 +451,7 @@ function RequestCard({
             />
             <Button
               type="submit"
-              size="sm-multiline"
+              size="compact-multiline"
               variant="outline"
               disabled={disabled || !reply.trim()}
             >
@@ -356,6 +463,21 @@ function RequestCard({
           <p className="text-xs text-destructive-foreground wrap-anywhere" role="alert">
             {response.message}
           </p>
+        ) : null}
+        {response.status === "unconfirmed" && (approval || question) ? (
+          <div className={requestActionsClass}>
+            <p className="text-xs text-destructive-foreground wrap-anywhere" role="alert">
+              <T>Couldn’t confirm the response.</T>
+            </p>
+            <Button
+              variant="outline"
+              size="compact-multiline"
+              disabled={!canOperate}
+              onClick={() => void submit(response.command, undefined, response.commandId)}
+            >
+              <T>Retry</T>
+            </Button>
+          </div>
         ) : null}
         {showSent ? (
           <span
@@ -502,6 +624,7 @@ function QuestionFields({
   const setDraft = (value: PendingUserInputDraftAnswer) =>
     setDrafts((current) => ({ ...current, [question.id]: value }));
   const instant = last && index === 0 && !question.multiSelect;
+  const canSkip = instant && question.required === false && canSubmit;
   const showCustom =
     question.allowCustomAnswer !== false &&
     (question.options.length === 0 ||
@@ -542,7 +665,7 @@ function QuestionFields({
                 return (
                   <div key={value} className="flex max-w-full flex-col gap-1 wrap-anywhere">
                     <Button
-                      size="multiline"
+                      size="compact-multiline"
                       variant={
                         instant && optionIndex === 0
                           ? "default"
@@ -577,7 +700,7 @@ function QuestionFields({
               })}
               {question.allowCustomAnswer !== false && !showCustom ? (
                 <Button
-                  size="multiline"
+                  size="compact-multiline"
                   variant="outline"
                   onClick={() => setCustomQuestionId(question.id)}
                 >
@@ -585,7 +708,7 @@ function QuestionFields({
                   <T>Other…</T>
                 </Button>
               ) : null}
-              {instant && !showCustom ? openChat : null}
+              {instant && !showCustom && !canSkip ? openChat : null}
             </div>
             {showCustom ? (
               <Textarea
@@ -598,20 +721,24 @@ function QuestionFields({
             ) : null}
           </>
         ) : null}
-        {!instant || showCustom || !resumable ? (
+        {!instant || showCustom || canSkip || !resumable ? (
           <div className={requestActionsClass}>
             {resumable ? (
               <>
                 <Button
                   type="submit"
-                  size="multiline"
-                  variant={canSubmit ? "default" : "outline"}
+                  size="compact-multiline"
+                  variant={canSubmit && (!canSkip || showCustom) ? "default" : "outline"}
                   disabled={disabled || !canSubmit}
                 >
                   {last ? <T>Send</T> : <T>Next</T>}
                 </Button>
                 {index > 0 ? (
-                  <Button size="multiline" variant="outline" onClick={() => setIndex(index - 1)}>
+                  <Button
+                    size="compact-multiline"
+                    variant="outline"
+                    onClick={() => setIndex(index - 1)}
+                  >
                     <T>Back</T>
                   </Button>
                 ) : null}

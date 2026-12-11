@@ -1,3 +1,7 @@
+import {
+  EMPTY_ENVIRONMENT_THREAD_STATE,
+  type EnvironmentThreadState,
+} from "@t3tools/client-runtime/state/threads";
 import type {
   PendingThreadRequests,
   ThreadPendingApproval,
@@ -8,16 +12,20 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
-import { RuntimeRequestId, type ScopedThreadRef } from "@t3tools/contracts";
+import { RunId, RuntimeRequestId, type ScopedThreadRef } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { RegistryContext } from "@effect/atom-react";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, vi } from "vite-plus/test";
 
+import "../index.css";
 import { act, render } from "../../test/render";
 import { Route } from "../routes/_chat.index";
-import { environmentThreadDetails, threadEnvironment } from "../state/threads";
+import { environmentThreadDetails } from "../state/threads";
 import {
   backgroundWait,
   fixtureTime,
@@ -29,17 +37,24 @@ import {
 } from "./fixtures.test-support";
 import { WorkspaceSpace } from "./WorkspaceDashboard";
 
+class RequestFixtureError extends Schema.TaggedError<
+  RequestFixtureError,
+  { readonly brand: unique symbol }
+>()("RequestFixtureError", { message: Schema.String }) {}
+
 const state = vi.hoisted(() => ({
   threads: [] as readonly EnvironmentThreadShell[],
   projects: [] as readonly EnvironmentProject[],
   approve: vi.fn(),
+  detailStream: vi.fn(),
   answer: vi.fn(),
   openDraft: vi.fn(),
 }));
 
+vi.mock("../env", () => ({ isElectron: true }));
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
-  useVisibleThreadShells: () => state.threads,
+  useQuietThreadShells: () => state.threads,
   useProjects: () => state.projects,
   useAllEnvironmentShellsBootstrapped: () => true,
   readProject: () => state.projects[0] ?? null,
@@ -51,11 +66,26 @@ vi.mock("../state/environments", async (original) => ({
 vi.mock("../state/session", async (original) => ({
   ...(await original<typeof import("../state/session")>()),
   useEnvironmentScope: () => true,
+  readEnvironmentScope: () => true,
 }));
-vi.mock("../state/use-orchestration-command", () => ({
-  useOrchestrationCommand: (command: unknown) =>
-    command === threadEnvironment.respondToApproval ? state.approve : state.answer,
-}));
+vi.mock("../state/threads", async (original) => {
+  const actual = await original<typeof import("../state/threads")>();
+  return {
+    ...actual,
+    environmentThreadStateAtom: state.detailStream,
+    threadEnvironment: {
+      ...actual.threadEnvironment,
+      respondToApproval: {
+        ...actual.threadEnvironment.respondToApproval,
+        run: (_registry: unknown, target: unknown) => state.approve(target),
+      },
+      respondToUserInput: {
+        ...actual.threadEnvironment.respondToUserInput,
+        run: (_registry: unknown, target: unknown) => state.answer(target),
+      },
+    },
+  };
+});
 vi.mock("../hooks/useHandleNewThread", () => ({ useNewThreadHandler: () => state.openDraft }));
 vi.mock("../hooks/useThreadActions", () => ({
   useThreadActions: () => ({ snoozeThread: vi.fn() }),
@@ -72,6 +102,8 @@ function setup(
   const subscribed = new Set<string>();
   const sources = new Map<string, Atom.Atom<PendingThreadRequests | null>>();
   const registry = AtomRegistry.make();
+  const unavailable = Atom.make(AsyncResult.success(EMPTY_ENVIRONMENT_THREAD_STATE));
+  state.detailStream.mockReset().mockReturnValue(unavailable);
   const detail = (ref: ScopedThreadRef) => {
     const key = threadKey(ref);
     let existing = atoms.get(key);
@@ -97,8 +129,8 @@ function setup(
       sources.set(key, source);
       return source;
     });
-  state.approve.mockReset().mockResolvedValue(AsyncResult.success(undefined));
-  state.answer.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  state.approve.mockReset().mockReturnValue(Effect.void);
+  state.answer.mockReset().mockReturnValue(Effect.void);
   state.openDraft.mockReset().mockResolvedValue({ draftId: "draft", threadId: "new" });
   return { detail, subscribed, registry, detailSubscription };
 }
@@ -255,7 +287,7 @@ it("attaches Finder file copies without pasting their name and reports an incomp
     .not.toBeInTheDocument();
 });
 
-it("keeps a failed approval actionable and resets sent state for the next request on the same thread", async () => {
+it("keeps a failed approval actionable and focuses only the current request on the same thread", async () => {
   const own = project("local");
   const ref = { environmentId: local, projectId: own.id };
   const thread = shell("Review command", own, {
@@ -274,11 +306,12 @@ it("keeps a failed approval actionable and resets sent state for the next reques
           { decision: "decline", label: "Do not run" },
         ],
       }),
+      approval("fallback"),
     ],
     userInputs: [],
   });
-  state.approve.mockResolvedValueOnce(
-    AsyncResult.failure(Cause.fail(new Error("Approval refused"))),
+  state.approve.mockReturnValueOnce(
+    Effect.fail(new RequestFixtureError({ message: "Approval refused" })),
   );
   const view = () => (
     <RegistryContext.Provider value={registry}>
@@ -296,9 +329,18 @@ it("keeps a failed approval actionable and resets sent state for the next reques
   await expect.element(screen.getByRole("alert")).toHaveTextContent("Approval refused");
   await once.click();
   await expect.element(screen.getByRole("status")).toHaveTextContent("Sent");
+  const card = screen.getByRole("article");
+  expect(card.all()).toHaveLength(1);
+  const firstAnchor = card.element().id;
+  await act(() => screen.router!.navigate({ hash: firstAnchor }));
+  await expect.element(card).toHaveFocus();
   expect(state.approve).toHaveBeenCalledWith({
     environmentId: local,
-    input: { threadId: thread.id, requestId: "specific", decision: "accept" },
+    input: expect.objectContaining({
+      threadId: thread.id,
+      requestId: "specific",
+      decision: "accept",
+    }),
   });
 
   await act(() => registry.set(atom, { approvals: [approval("fallback")], userInputs: [] }));
@@ -314,6 +356,11 @@ it("keeps a failed approval actionable and resets sent state for the next reques
   ];
   await screen.rerender(view());
   await expect.element(screen.getByRole("button", { name: "Approve", exact: true })).toBeEnabled();
+  const secondAnchor = card.element().id;
+  expect(secondAnchor).not.toBe(firstAnchor);
+  await expect.element(card).not.toHaveFocus();
+  await act(() => screen.router!.navigate({ hash: secondAnchor }));
+  await expect.element(card).toHaveFocus();
   await expect.element(screen.getByRole("status")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Always allow this session" }).all()).toHaveLength(0);
 });
@@ -362,7 +409,149 @@ it("submits provider option values and custom text together, then leaves a non-r
   await expect.element(screen.getByRole("status")).toHaveTextContent("Sent");
   expect(state.answer).toHaveBeenCalledExactlyOnceWith({
     environmentId: local,
-    input: { threadId: pending.id, requestId: "ask", answers: { editor: "zed", path: "./src" } },
+    input: {
+      threadId: pending.id,
+      requestId: "ask",
+      answers: { editor: "zed", path: "./src" },
+      commandId: expect.any(String),
+    },
+  });
+});
+
+it("shows detail loading and errors, retries the stream, then enables the real request", async () => {
+  const own = project("local");
+  const thread = shell("Review after syncing", own, {
+    pendingRuntimeRequest: summary("review", "command"),
+  });
+  const ref = { environmentId: local, threadId: thread.id };
+  const { registry, detail, detailSubscription } = setup([thread], [own]);
+  using _detail = detailSubscription;
+  using _context = homeRouteContext();
+  const stream = Atom.make<AsyncResult.AsyncResult<EnvironmentThreadState, Error>>(
+    AsyncResult.success(EMPTY_ENVIRONMENT_THREAD_STATE),
+  );
+  state.detailStream.mockReturnValue(stream);
+  using refresh = vi.spyOn(registry, "refresh");
+
+  await using screen = await render(
+    <RegistryContext.Provider value={registry}>
+      <Home />
+    </RegistryContext.Provider>,
+  );
+  const card = screen.getByRole("article");
+  await expect.element(card.getByRole("status")).toHaveTextContent("Loading…");
+  await expect.element(card.getByRole("link", { name: "Open chat" })).toBeVisible();
+  await expect
+    .element(card.getByRole("button", { name: "Approve", exact: true }))
+    .not.toBeInTheDocument();
+  await act(() =>
+    registry.set(
+      stream,
+      AsyncResult.success({
+        ...EMPTY_ENVIRONMENT_THREAD_STATE,
+        error: Option.some("The thread stream failed"),
+      }),
+    ),
+  );
+  await expect.element(card.getByRole("alert")).toHaveTextContent("Could not load this thread");
+  await act(() =>
+    registry.set(stream, AsyncResult.failure(Cause.fail(new Error("Stream setup failed")))),
+  );
+  await expect.element(card.getByRole("alert")).toHaveTextContent("Could not load this thread");
+  await card.getByRole("button", { name: "Retry", exact: true }).click();
+  expect(refresh).toHaveBeenCalledWith(stream);
+  await expect.element(card.getByRole("status")).toHaveTextContent("Loading…");
+
+  await act(() => {
+    registry.set(
+      stream,
+      AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, status: "live" }),
+    );
+    registry.set(detail(ref), { approvals: [], userInputs: [] });
+  });
+  await expect
+    .element(card.getByRole("alert"))
+    .toHaveTextContent("This request is no longer available.");
+  await expect.element(card.getByRole("status")).not.toBeInTheDocument();
+
+  await act(() => registry.set(detail(ref), { approvals: [approval("review")], userInputs: [] }));
+  await expect.element(card.getByRole("button", { name: "Approve", exact: true })).toBeEnabled();
+  await expect.element(card.getByRole("alert")).not.toBeInTheDocument();
+});
+
+it("recovers from a stalled approval using the same command identity and choice", async () => {
+  const own = project("local");
+  const thread = shell("Approve after a stall", own, {
+    pendingRuntimeRequest: summary("review", "command"),
+  });
+  const { registry, detail, detailSubscription } = setup([thread], [own]);
+  using _detail = detailSubscription;
+  using _context = homeRouteContext();
+  registry.set(detail({ environmentId: local, threadId: thread.id }), {
+    approvals: [approval("review")],
+    userInputs: [],
+  });
+  const deadline = new AbortController();
+  using timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal);
+  state.approve
+    .mockReturnValueOnce(Effect.never)
+    .mockReturnValueOnce(Effect.fail(new RequestFixtureError({ message: "Host is disconnected" })));
+
+  await using screen = await render(
+    <RegistryContext.Provider value={registry}>
+      <Home />
+    </RegistryContext.Provider>,
+  );
+  const card = screen.getByRole("article");
+  await card.getByRole("button", { name: "Approve", exact: true }).click();
+  expect(timeout).toHaveBeenCalledWith(15_000);
+  await expect.element(card.getByRole("status")).toHaveTextContent("Sending…");
+  await act(() => deadline.abort());
+  await expect.element(card.getByRole("alert")).toHaveTextContent("Couldn’t confirm the response.");
+  await expect.element(card.getByRole("button", { name: "Decline", exact: true })).toBeDisabled();
+  const retry = card.getByRole("button", { name: "Retry", exact: true });
+  await retry.click();
+  await expect.element(card.getByRole("alert")).toHaveTextContent("Couldn’t confirm the response.");
+  await retry.click();
+
+  expect(state.approve).toHaveBeenCalledTimes(3);
+  expect(state.approve.mock.calls[1]?.[0]).toEqual(state.approve.mock.calls[0]?.[0]);
+  expect(state.approve.mock.calls[2]?.[0]).toEqual(state.approve.mock.calls[0]?.[0]);
+  expect(state.approve.mock.calls[0]?.[0]).toEqual({
+    environmentId: local,
+    input: {
+      threadId: thread.id,
+      requestId: "review",
+      commandId: expect.any(String),
+      decision: "accept",
+    },
+  });
+  await expect.element(card.getByRole("status")).toHaveTextContent("Sent");
+  expect(timeout).toHaveBeenCalledTimes(3);
+});
+
+it("can send an empty response for an optional fixed choice", async () => {
+  const own = project("local");
+  const pending = shell("Choose an editor or skip", own, {
+    pendingRuntimeRequest: summary("ask", "user_input"),
+  });
+  const { registry, detail, detailSubscription } = setup([pending], [own]);
+  using _detail = detailSubscription;
+  using _context = homeRouteContext();
+  registry.set(detail({ environmentId: local, threadId: pending.id }), {
+    approvals: [],
+    userInputs: [{ ...question, questions: [{ ...question.questions[0]!, required: false }] }],
+  });
+  await using screen = await render(
+    <RegistryContext.Provider value={registry}>
+      <Home />
+    </RegistryContext.Provider>,
+  );
+  await expect.element(screen.getByRole("button", { name: "Zed" })).toBeEnabled();
+  await screen.getByRole("button", { name: "Send", exact: true }).click();
+  expect(state.answer).toHaveBeenCalledExactlyOnceWith({
+    environmentId: local,
+    input: { threadId: pending.id, requestId: "ask", commandId: expect.any(String), answers: {} },
   });
 });
 
@@ -386,7 +575,94 @@ it("hands off a single supported choice in one tap", async () => {
   await screen.getByRole("button", { name: "Zed" }).click();
   expect(state.answer).toHaveBeenCalledExactlyOnceWith({
     environmentId: local,
-    input: { threadId: pending.id, requestId: "ask", answers: { editor: "zed" } },
+    input: {
+      threadId: pending.id,
+      requestId: "ask",
+      answers: { editor: "zed" },
+      commandId: expect.any(String),
+    },
   });
   expect(screen.getByRole("button", { name: "Send", exact: true }).all()).toHaveLength(0);
+});
+
+it("omits an unknown account name, links to running chats and targets a real project", async () => {
+  const own = project("work");
+  const scratch = {
+    ...project("internal"),
+    isScratch: true as const,
+    updatedAt: "2026-04-01T14:10:00Z",
+  };
+  const running = shell("Build preview", own, {
+    status: "running",
+    latestRunId: RunId.make("active"),
+  });
+  const { registry, detailSubscription } = setup([running], [scratch, own]);
+  using _detail = detailSubscription;
+  using _context = homeRouteContext();
+  await using screen = await render(
+    <RegistryContext.Provider value={registry}>
+      <Home />
+    </RegistryContext.Provider>,
+  );
+  const title = screen.getByRole("heading", { level: 1 });
+  await expect.element(title).toBeVisible();
+  const heading = title.element();
+  expect(heading.textContent?.trim()).toMatch(/^Good (morning|afternoon|evening)$/);
+  expect(heading.querySelector("span")).toBeNull();
+  const link = screen.getByRole("link", { name: /Build preview/ });
+  expect(link.element().getAttribute("href")).toContain(encodeURIComponent(running.id));
+  await screen.getByRole("textbox", { name: "Ask Friday anything…" }).fill("Check the build");
+  await screen.getByRole("button", { name: "Open Friday draft" }).click();
+  expect(state.openDraft).toHaveBeenCalledWith(
+    { environmentId: own.environmentId, projectId: own.id },
+    { prompt: "Check the build" },
+  );
+});
+
+it("clears the prompt and file when navigating between Spaces with the same id on different machines", async () => {
+  const first = project("shared", local);
+  const second = project("shared", remote);
+  const { registry, detailSubscription } = setup([], [first, second]);
+  using _detail = detailSubscription;
+  const space = (p: typeof first) => (
+    <RegistryContext.Provider value={registry}>
+      <WorkspaceSpace projectRef={{ environmentId: p.environmentId, projectId: p.id }} />
+    </RegistryContext.Provider>
+  );
+  await using screen = await render(space(first));
+  const editor = screen.getByRole("textbox");
+  await editor.fill("First machine only");
+  const payload = new DataTransfer();
+  payload.items.add(new File(["draft"], "first.txt", { type: "text/plain" }));
+  await act(async () => {
+    editor
+      .element()
+      .dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData: payload, bubbles: true, cancelable: true }),
+      );
+  });
+  await expect.element(screen.getByRole("button", { name: "Remove first.txt" })).toBeVisible();
+  await screen.rerender(space(second));
+  await expect.element(editor).toHaveValue("");
+  await expect
+    .element(screen.getByRole("button", { name: "Remove first.txt" }))
+    .not.toBeInTheDocument();
+});
+
+it("keeps a draggable desktop titlebar on Home without the navigation rail", async () => {
+  const { registry, detailSubscription } = setup([], [project("work")]);
+  using _detail = detailSubscription;
+  using _context = homeRouteContext();
+  await using screen = await render(
+    <RegistryContext.Provider value={registry}>
+      <Home />
+    </RegistryContext.Provider>,
+  );
+  await expect.element(screen.getByRole("heading", { level: 1 })).toBeVisible();
+  const header = screen.container.querySelector<HTMLElement>(
+    "[data-workspace-home-canvas] > header",
+  );
+  expect(header).not.toBeNull();
+  expect(getComputedStyle(header!).getPropertyValue("-webkit-app-region")).toBe("drag");
+  expect(header!.getBoundingClientRect().height).toBeGreaterThan(0);
 });
