@@ -90,6 +90,10 @@ vi.mock("../hooks/useHandleNewThread", () => ({ useNewThreadHandler: () => state
 vi.mock("../hooks/useThreadActions", () => ({
   useThreadActions: () => ({ snoozeThread: vi.fn() }),
 }));
+vi.mock("../components/ui/sidebar", async (original) => ({
+  ...(await original<typeof import("../components/ui/sidebar")>()),
+  useSidebar: () => ({ setOpenMobile: vi.fn() }),
+}));
 vi.mock("../components/ProjectFavicon", () => ({ ProjectFavicon: () => null }));
 vi.mock("../components/NoProjectsHero", () => ({ NoProjectsHero: () => null }));
 vi.mock("../components/HostedEmptyState", () => ({ HostedEmptyState: () => null }));

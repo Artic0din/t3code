@@ -39,6 +39,8 @@ type RequestNominee = WorkspaceThread & {
 };
 
 export interface Space {
+  /** T3's key for the project group, which names its settings page. */
+  readonly key: string;
   readonly ref: ScopedProjectRef;
   readonly project: EnvironmentProject;
   /** Every machine's copy of the project, `project` included. */
@@ -247,7 +249,7 @@ export function deriveWorkspace(
     else waitingBySpace.set(owner, [request]);
   }
 
-  const spaces = groups.map(({ representative: project, copies, pinned }): Space => {
+  const spaces = groups.map(({ key: groupKey, representative: project, copies, pinned }): Space => {
     const key = projectKey(projectRef(project));
     const threads = rowsBySpace.get(key) ?? [];
     const requests = waitingBySpace.get(key) ?? [];
@@ -290,6 +292,7 @@ export function deriveWorkspace(
         : latestCopy;
 
     return {
+      key: groupKey,
       ref: projectRef(project),
       project,
       copies,

@@ -736,6 +736,14 @@
   width: 22px;
   height: 22px;
 }
+[data-space-title] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+[data-space-actions] {
+  display: flex;
+}
 [data-space-chips] {
   display: flex;
   flex-wrap: wrap;
