@@ -9,6 +9,12 @@
   font-size: 13px;
   line-height: 18px;
 }
+@media (min-width: 768px) {
+  [data-workspace-home][data-sidebar-state="expanded"]:has([data-home-rail-brand])
+    > [data-sidebar-control] {
+    display: none;
+  }
+}
 [data-home-rail-brand],
 [data-home-rail-quick] {
   display: flex;

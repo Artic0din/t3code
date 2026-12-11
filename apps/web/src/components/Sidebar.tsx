@@ -168,6 +168,7 @@ import { environmentProjects } from "../state/projects";
 import { threadKey as threadEntityKey } from "@t3tools/client-runtime/state/entities";
 import { threadEnvironment } from "../state/threads";
 import { pendingSidebarRemovalKeysAtom } from "../workspaceDashboard/pendingSidebarRemovals";
+import { hidePendingSidebarRemovals } from "../workspaceDashboard/sidebarThreadVisibility";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
 import { useThreadSearch } from "../state/queries";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
@@ -721,8 +722,11 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
   const inboxObservation = inboxReturns.observe(workingShelfEnabled ? threads : null);
   // Availability gates dragging only; sorting stays consistent across clients.
   const partition = partitionThreadList({
-    pendingRemovalKeys: input.pendingRemovalKeys,
-    threads,
+    threads: hidePendingSidebarRemovals(
+      threads,
+      { scopedProjectKeys, delegatedUnderParent },
+      input.pendingRemovalKeys,
+    ),
     now: preciseNow,
     scopedProjectKeys,
     delegatedUnderParent,
