@@ -1,0 +1,277 @@
+// N: the sidebar.
+import { PROMPTS } from "../fake-agent.ts";
+import { appCheck, assert, type Tools } from "../harness.ts";
+import * as find from "../selectors.ts";
+import type { Thread } from "../backend.ts";
+
+const AGE = /\b(now|just now|\d+\s?(s|m|h|d|sec|min|hr|minutes?|hours?|days?))\b/;
+
+appCheck("sidebar/four-menu-items", async (t) => {
+  await t.open();
+  const { page } = t;
+  const nav = find.workspaceNav(page);
+  const names = await find.controlNames(nav);
+  assert(names.join() === "Home,Spaces,Pulse,Skills", `the menu shows ${names.join(", ")}`);
+  for (const name of ["Spaces", "Pulse"]) {
+    await t.click(nav.getByRole("link", { name }), name);
+    await t.see(find.main(page).getByRole("heading", { name, level: 1 }), `the ${name} page`);
+  }
+  await t.click(nav.getByRole("link", { name: "Home" }), "Home");
+  await t.see(find.main(page).getByRole("heading", { name: /^Good / }), "Home's greeting");
+  await t.click(nav.getByText("Skills", { exact: true }), "Skills");
+  await t.see(find.chatComposer(page).filter({ hasText: "$" }), "a draft that lists skills");
+});
+
+appCheck("sidebar/named-assistant", async (t) => {
+  await t.open();
+  await t.click(
+    find
+      .sidebar(t.page)
+      .getByRole("button", { name: "Friday" })
+      .or(find.sidebar(t.page).getByRole("link", { name: "Friday" })),
+    "Friday",
+  );
+  await t.see(find.chatComposer(t.page), "Friday's own chat");
+});
+
+appCheck("sidebar/needs-me-list", async (t) => {
+  await t.open();
+  const section = find.sidebarSection(t.page, "Needs me");
+  const { command, file, question } = t.world.threads;
+  for (const [thread, reason] of [
+    [command, /ok|approv|permission/i],
+    [file, /ok|approv|permission/i],
+    [question, /question/i],
+  ] as const) {
+    const item = find.needsMeItem(t.page, thread.title);
+    await t.see(item, `${thread.title} under Needs me`);
+    const text = await item.first().innerText();
+    assert(reason.test(text), `"${thread.title}" does not say why it waits`);
+    assert(AGE.test(text), `"${thread.title}" does not say since when it waits`);
+  }
+  const items = await section.getByRole("link").count();
+  await t.see(section.getByText(String(items), { exact: true }), `the count ${items}`);
+});
+
+appCheck("sidebar/handed-off-then-clears", async (t) => {
+  const thread = await t.thread(
+    t.world.projects.dune,
+    "Check the lamp",
+    `${PROMPTS.command}, then ${PROMPTS.brief}`,
+    "asking",
+  );
+  await t.open();
+  const item = find.needsMeItem(t.page, thread.title);
+  await t.see(item, "the item under Needs me");
+  await t.click(
+    find.card(t.page, thread.title).getByRole("button", { name: "Approve" }),
+    "Approve on the card",
+  );
+  await t.see(item.filter({ hasText: /\bsent\b|handed off/i }), "the item as handed off");
+  await t.gone(item, "the item, after the agent finished", 30_000);
+});
+
+appCheck("sidebar/question-opens-thread", async (t) => {
+  const { question } = t.world.threads;
+  await t.open();
+  await t.click(find.needsMeItem(t.page, question.title), "the question");
+  await t.page.waitForURL(`**${t.threadPath(question)}`);
+  await t.see(find.chatComposer(t.page), "the question's chat");
+});
+
+appCheck("sidebar/item-opens-space-card", async (t) => {
+  const { command } = t.world.threads;
+  await t.open();
+  await t.click(find.needsMeItem(t.page, command.title), "the approval");
+  await t.page.waitForURL((url) => url.pathname === t.spacePath(t.world.projects.atlas));
+  const card = find.card(t.page, command.title);
+  await t.see(card, "the card in its Space");
+  await t.eventually(
+    () => card.evaluate((node) => node.contains(document.activeElement)),
+    "the card is not in focus",
+  );
+});
+
+appCheck("sidebar/no-canned-prompt", async (t) => {
+  const { command, question } = t.world.threads;
+  await t.open();
+  await t.click(find.needsMeItem(t.page, question.title), "the question");
+  await t.see(find.chatComposer(t.page), "the question's chat");
+  await t.pause(500);
+  const typed = (await find.chatComposer(t.page).innerText()).trim();
+  assert(typed === "", `the chat's composer holds "${typed}"`);
+  await t.click(find.needsMeItem(t.page, command.title), "the approval");
+  await t.see(find.composer(t.page), "the Space's composer");
+  const prompt = await find.composer(t.page).inputValue();
+  assert(prompt === "", `the Space's composer holds "${prompt}"`);
+});
+
+appCheck("sidebar/work-and-personal", async (t) => {
+  await t.open();
+  const section = find.sidebarSection(t.page, "Spaces");
+  await t.see(section.getByText("Work", { exact: true }), "a Work group of Spaces");
+  await t.see(section.getByText("Personal", { exact: true }), "a Personal group of Spaces");
+});
+
+appCheck("sidebar/space-opens-lead", async (t) => {
+  await t.open();
+  await t.click(find.spaceRow(t.page, "Atlas"), "the Atlas Space");
+  await t.page.waitForURL(`**${t.threadPath(t.world.threads.atlasLead)}`);
+  await t.see(find.chatComposer(t.page), "the lead's chat");
+});
+
+appCheck("sidebar/hover-opens-overview", async (t) => {
+  await t.open();
+  const icon = find.sidebar(t.page).getByRole("link", { name: "Open Atlas overview" });
+  // It may not exist at all until the row is hovered.
+  const opacity = () =>
+    icon.evaluateAll(([node]) => {
+      if (!node) return 0;
+      let value = node.checkVisibility() ? 1 : 0;
+      for (let at: Element | null = node; at; at = at.parentElement) {
+        value *= Number(getComputedStyle(at).opacity);
+      }
+      return value;
+    });
+  await t.page.mouse.move(900, 500);
+  await t.eventually(async () => (await opacity()) < 0.1, "the icon shows without hovering");
+  await find.spaceRow(t.page, "Atlas").hover();
+  await t.eventually(async () => (await opacity()) > 0.9, "hovering shows no overview icon");
+  await t.click(icon, "the overview icon");
+  await t.page.waitForURL((url) => url.pathname === t.spacePath(t.world.projects.atlas));
+});
+
+appCheck("sidebar/recents-hide-leads", async (t) => {
+  await t.open();
+  await t.see(find.recentRow(t.page, "Check the icons"), "Recents");
+  for (const title of ["Atlas lead", "Borealis lead"]) {
+    const rows = await find.recentRow(t.page, title).count();
+    assert(rows === 0, `"${title}" is in Recents as well as under its Space`);
+  }
+});
+
+appCheck("sidebar/recents-are-titles", async (t) => {
+  await t.open();
+  const { plain, newer, failed, namedLead } = t.world.threads;
+  for (const { title } of [plain, newer, failed, namedLead].slice(0, 3)) {
+    const row = find.recentRow(t.page, title).first();
+    await t.see(row, `"${title}" in Recents`);
+    const shown = (await row.innerText()).trim();
+    assert(shown === title, `the row of "${title}" also says "${shown.replace(title, "").trim()}"`);
+  }
+  const search = await find.sidebar(t.page).getByRole("combobox").count();
+  assert(search === 0, "Recents has a search box");
+});
+
+appCheck("sidebar/settings-and-two-shortcuts", async (t) => {
+  await t.open();
+  const names = await find.controlNames(find.sidebarFooter(t.page));
+  assert(names.includes("Settings"), "there is no Settings button");
+  assert(names.length === 3, `Settings has ${names.length - 1} shortcuts beside it, not 2`);
+});
+
+const dispatches = (frame: Record<string, unknown> | undefined, type: string) =>
+  frame?.tag === "orchestration.dispatchCommand" &&
+  (frame.payload as { type?: string } | undefined)?.type === type;
+
+async function choose(t: Tools, thread: Thread, action: string) {
+  const row = find.recentRow(t.page, thread.title);
+  await t.see(row, "the chat's row");
+  await row.first().click({ button: "right" });
+  await t.click(
+    t.page
+      .getByRole("button", { name: action, exact: true })
+      .or(t.page.getByRole("menuitem", { name: action, exact: true })),
+    action,
+  );
+  // Deleting asks first.
+  const confirm = t.page.getByRole("alertdialog");
+  if (await confirm.first().isVisible()) {
+    await t.click(
+      confirm.getByRole("button", { name: /^(Delete|Archive|Confirm|OK|Continue)/ }),
+      "yes",
+    );
+  }
+  return row;
+}
+
+appCheck("sidebar/instant-archive-and-delete", async (t) => {
+  const archived = await t.thread(t.world.projects.dune, "Archive me", "Say hello");
+  const deleted = await t.thread(t.world.projects.dune, "Delete me", "Say hello");
+  let isServerDeaf = true;
+  await t.wire({
+    up: (frame) =>
+      isServerDeaf && (dispatches(frame, "thread.archive") || dispatches(frame, "thread.delete"))
+        ? null
+        : frame,
+  });
+  const removeBoth = async () => {
+    await t.open();
+    await t.gone(await choose(t, archived, "Archive thread"), "the archived chat", 1_500);
+    await t.gone(await choose(t, deleted, "Delete"), "the deleted chat", 1_500);
+  };
+  // The server never hears of it, so only an instant change can show.
+  await removeBoth();
+
+  isServerDeaf = false;
+  await removeBoth();
+  await t.eventually(async () => {
+    const kept = await t.backend.shellOf(archived.threadId);
+    const lost = await t.backend.shellOf(deleted.threadId);
+    return (!kept || kept.archivedAt) && (!lost || lost.deletedAt);
+  }, "the server never heard of the archive and the delete");
+  await t.open();
+  await t.see(find.recentRow(t.page, "Check the icons"), "Recents");
+  // The page first shows what it remembers, then what the server says.
+  await t.pause(1_000);
+  for (const { title } of [archived, deleted]) {
+    await t.gone(find.recentRow(t.page, title), `"${title}", after a reload`);
+  }
+  await t.page.goto(`${t.stack.origin}/settings/archived`);
+  await t.click(t.page.getByRole("button", { name: `Unarchive ${archived.title}` }), "Unarchive");
+  await t.eventually(
+    async () => (await t.backend.shellOf(archived.threadId))?.archivedAt === null,
+    "Unarchive does nothing",
+  );
+  await t.open();
+  await t.see(find.recentRow(t.page, archived.title), "the chat that was unarchived");
+});
+
+appCheck("sidebar/rolls-back-on-refusal", async (t) => {
+  const refused = await t.thread(t.world.projects.dune, "Keep me", "Say hello");
+  const lost = await t.thread(t.world.projects.dune, "Lose my reply", "Say hello");
+  let lostReplies = 0;
+  await t.wire({
+    up: (frame) => {
+      const payload = frame.payload as { threadId?: string } | undefined;
+      if (!dispatches(frame, "thread.archive") || payload?.threadId !== refused.threadId)
+        return frame;
+      return { ...frame, payload: { ...payload, threadId: "no-such-chat" } };
+    },
+    down: (frame, request) => {
+      const payload = request?.payload as { threadId?: string } | undefined;
+      if (!dispatches(request, "thread.archive") || payload?.threadId !== lost.threadId)
+        return frame;
+      lostReplies++;
+      void t.loseConnection(3_000);
+      return null;
+    },
+  });
+  await t.open();
+  const lostRow = await choose(t, lost, "Archive thread");
+  await t.eventually(() => lostReplies > 0, "the archive never reached the server");
+  // Nobody refused: the chat must not come back, neither before nor after the page reconnects.
+  const failure = t.page.getByText(/failed to archive/i);
+  for (let waited = 0; waited < 8_000; waited += 100) {
+    assert(!(await failure.first().isVisible()), "an archive that worked is reported as failed");
+    assert(
+      !(await lostRow.first().isVisible()),
+      "an archived chat comes back when its reply is lost (#70)",
+    );
+    await t.pause(100);
+  }
+
+  const refusedRow = await choose(t, refused, "Archive thread");
+  await t.see(failure, "that the archive was refused");
+  await t.see(refusedRow, "the refused chat, back in the list");
+});

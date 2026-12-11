@@ -44,7 +44,7 @@ function session(
   };
 }
 
-it("keeps same-named devices on separate hosts and prefers the assigned id after a boot", () => {
+it("U4: keeps same-named devices on separate hosts and prefers the assigned id after a boot", () => {
   const owner = session("one", "instance", "first", "pool");
   const temporary = session("two", "not-yet-in-inventory", "second", "pool");
   const missing = session("one", "gone", "third");
@@ -60,7 +60,7 @@ it("keeps same-named devices on separate hosts and prefers the assigned id after
   expect(result.map((entry) => entry.missing)).toEqual([[missing], []]);
 });
 
-it("keeps distinct booted serials visible and excludes a physical phone and its claims", () => {
+it("U4: keeps distinct booted serials visible and excludes a physical phone and its claims", () => {
   const a = session("one", "emulator-5554", "a", "pool");
   const b = session("one", "emulator-5556", "b", "pool");
   const phone = { ...device("one", "pixel"), physical: true };
