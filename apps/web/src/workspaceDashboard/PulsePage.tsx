@@ -576,6 +576,8 @@ export function PulsePage() {
   const services = section("services");
   const gateway = section("gateway");
   const queued = ledger?.filter((slot) => slot.state !== "recent").length;
+  // The feed sends an empty ledger while no agent has reported, which says nothing about devices.
+  const ledgerCount = ledger?.length ? queued : undefined;
   const modelCount = usage.selectedEnvironments.some((env) => hasUsageSource(env.summary))
     ? usage.merged.models.length
     : undefined;
@@ -594,7 +596,7 @@ export function PulsePage() {
   };
   const counts: Record<Exclude<PulseTab, "all">, number | undefined> = {
     machines: environments.length,
-    devices: queued ?? simulators ?? (phone ? 1 : undefined),
+    devices: ledgerCount ?? simulators ?? (phone ? 1 : undefined),
     usage: gateway?.length ?? modelCount,
     wallets: subscriptions?.length,
     analytics: sites?.length,

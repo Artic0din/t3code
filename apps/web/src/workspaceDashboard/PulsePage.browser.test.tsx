@@ -543,6 +543,60 @@ it("U5: links to the simulator holder on its owning machine", async () => {
     .toHaveAttribute("href", "/fixture-machine/fixture-holder");
 });
 
+it("U5: counts T3's simulators when the ledger is empty because no agent has reported", async () => {
+  setup();
+  scenario.environments = [
+    {
+      environmentId: EnvironmentId.make("fixture-machine"),
+      label: "Fixture machine",
+      connection: { phase: "connected" },
+      serverConfig: null,
+    },
+  ];
+  scenario.deviceState = {
+    hostStatus: "ready",
+    hosts: [
+      {
+        id: "local",
+        kind: "local",
+        label: "Local",
+        platforms: [{ platform: "ios", available: true }],
+        hubInstalled: true,
+        agentDeviceInstalled: true,
+      },
+    ],
+    devices: [
+      {
+        id: "sim",
+        hostId: "local",
+        name: "Fixture simulator",
+        booted: true,
+        version: "19",
+        physical: false,
+        platform: "ios",
+      },
+    ],
+    sessions: [],
+    hostStatuses: {},
+    onboardingCompleted: true,
+    agentAccessEnabled: true,
+    hubBasePath: "/api/device-hub",
+    revision: 1,
+  };
+  scenario.report = { version: 1 };
+  await using screen = await render(<PulsePage />);
+  const all = screen.getByRole("button", { name: "All", exact: true });
+  const devices = screen.getByRole("button", { name: "Devices", exact: true });
+  await expect.element(devices).toHaveAttribute("aria-description", "1");
+  const total = all.element().getAttribute("aria-description");
+  // The server now sends an empty ledger rather than none.
+  scenario.report = { version: 1, ledger: [] };
+  await screen.rerender(<PulsePage />);
+  await expect.element(screen.getByText("No test slots")).toBeVisible();
+  await expect.element(devices).toHaveAttribute("aria-description", "1");
+  await expect.element(all).toHaveAttribute("aria-description", total);
+});
+
 it.each(["light", "dark"] as const)(
   "U1: draws every focus ring at 3:1 against what sits behind it in %s",
   async (mode) => {
