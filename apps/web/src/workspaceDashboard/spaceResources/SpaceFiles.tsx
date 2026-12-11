@@ -382,7 +382,7 @@ export function SpaceFiles({
           Retry files
         </Button>
       ) : null}
-      {entries.length > 0 ? (
+      {entries.length > 0 && resources.status !== "loading" ? (
         <FilesGallery key={JSON.stringify([environmentId, projectId])} files={entries} />
       ) : !loadingFiles && !retryFiles ? (
         <p className="text-sm text-muted-foreground">

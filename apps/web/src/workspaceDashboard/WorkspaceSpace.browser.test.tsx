@@ -30,6 +30,7 @@ const { WorkspaceSpace } = await import("./WorkspaceSpace");
 const { olderSettledThreads, threadEnvironment } = await import("../state/threads");
 const { environmentShell } = await import("../state/shell");
 const { serverEnvironment } = await import("../state/server");
+const { environmentPresentations } = await import("../state/presentation");
 
 it("S9: clears the prompt and file when navigating between Spaces with the same id on different machines", async () => {
   const first = project("shared", local);
@@ -377,6 +378,8 @@ it("shows an automation count once the scoped task list is known", async () => {
     AsyncResult.initial(true),
   );
   using _tasks = vi.spyOn(serverEnvironment, "scheduledTasksLive").mockReturnValue(tasks);
+  const phase = Atom.make<"connected" | "offline">("connected");
+  using _phase = vi.spyOn(environmentPresentations, "connectionPhaseAtom").mockReturnValue(phase);
   await using screen = await render(
     <RegistryContext.Provider value={registry}>
       <WorkspaceSpace projectRef={{ environmentId: owner.environmentId, projectId: owner.id }} />
@@ -409,8 +412,15 @@ it("shows an automation count once the scoped task list is known", async () => {
   } satisfies ScheduledTaskListResult["tasks"][number];
   registry.set(
     tasks,
-    AsyncResult.success({ tasks: [task, { ...task, projectId: project("unrelated").id }] }),
+    AsyncResult.success(
+      { tasks: [task, { ...task, projectId: project("unrelated").id }] },
+      { waiting: true },
+    ),
   );
   await screen.getByRole("button", { name: "Automations 1" }).click();
+  registry.set(phase, "offline");
+  await expect
+    .element(screen.getByRole("button", { name: "Automations", exact: true }))
+    .toBeVisible();
   await expect.element(screen.getByRole("link", { name: "Release reminder" })).toBeVisible();
 });

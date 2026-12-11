@@ -5,6 +5,7 @@ import { parseProjectKey, projectKey } from "@t3tools/client-runtime/state/entit
 import { Link } from "@tanstack/react-router";
 import { AsyncResult, Atom } from "effect/reactivity";
 
+import { environmentPresentations } from "../state/presentation";
 import { serverEnvironment } from "../state/server";
 
 const projectTasksAtom = Atom.family((key: string) =>
@@ -18,12 +19,18 @@ const projectTasksAtom = Atom.family((key: string) =>
         }),
       );
       const data = AsyncResult.getOrElse(result, () => null);
+      const phase = get(environmentPresentations.connectionPhaseAtom(project.environmentId));
       return {
         key,
         project,
         tasks: data?.tasks.filter((task) => task.projectId === project.projectId) ?? [],
-        loading: result.waiting || result._tag === "Initial",
-        unavailable: result._tag === "Failure",
+        loading:
+          phase === "connecting" ||
+          phase === "reconnecting" ||
+          (phase === "connected" && result._tag === "Initial"),
+        unavailable:
+          result._tag === "Failure" ||
+          (phase !== "connected" && phase !== "connecting" && phase !== "reconnecting"),
       };
     }),
   ),
