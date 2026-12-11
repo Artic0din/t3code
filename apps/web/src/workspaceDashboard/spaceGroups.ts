@@ -34,6 +34,8 @@ const local = Schema.Struct({ base: stored, edits: Schema.Array(edit) });
 export type SpaceGroup = typeof group.Type;
 type Change = typeof change.Type;
 type Local = typeof local.Type;
+/** "again": could not be reached. "refused": said no. "off": this app has no feed. */
+type Outcome = "done" | "again" | "refused" | "off";
 
 const EMPTY: Local = { base: { version: 1, revision: 0, groups: [] }, edits: [] };
 const STORAGE_KEY = "t3code:workspace-space-groups:v1";
@@ -82,7 +84,8 @@ export function createSpaceGroups(deps: {
   const listeners = new Set<() => void>();
   let state = load();
   let groups = derive();
-  let syncing: Promise<"done" | "again"> | undefined;
+  let syncing: Promise<Outcome> | undefined;
+  let outcome: Outcome = "again";
 
   function load(): Local {
     return Option.getOrElse(decodeLocal(deps.storage.getItem(STORAGE_KEY)), () => EMPTY);
@@ -99,6 +102,9 @@ export function createSpaceGroups(deps: {
       // Storage is full or blocked: the groups still work until the app closes.
     }
     groups = derive();
+    notify();
+  }
+  function notify() {
     for (const listener of listeners) listener();
   }
   function add(change: Change) {
@@ -121,32 +127,44 @@ export function createSpaceGroups(deps: {
     const value: unknown = await response.json().catch(() => null);
     return { status: response.status, value };
   }
-  const worthRetrying = (status: number) => status === 408 || status === 429 || status >= 500;
+  const failure = (status: number) =>
+    status === 408 || status === 429 || status >= 500 ? "again" : "refused";
 
-  async function run(): Promise<"done" | "again"> {
+  /** A feed behind the saved list was reset or restored, so the saved groups go back on it. */
+  function take(found: typeof stored.Type) {
+    update((current) => {
+      const { base } = current;
+      if (found.revision >= base.revision) return { ...current, base: found };
+      const added = found.groups.filter(({ id }) => base.groups.every((group) => group.id !== id));
+      return { ...current, base: { ...base, groups: [...base.groups, ...added] } };
+    });
+  }
+
+  async function run(): Promise<Outcome> {
     try {
       const read = await send();
+      if (read.status === 404 || (read.status === 200 && read.value === null)) return "off";
       const found = read.status === 200 ? Option.getOrNull(decodeStored(read.value)) : null;
-      if (!found) return worthRetrying(read.status) ? "again" : "done";
-      update((current) => ({ ...current, base: found }));
+      if (!found) return failure(read.status);
+      let { revision } = found;
+      take(found);
+      const unsent = () => state.edits.length > 0 || revision < state.base.revision;
       // Each conflict is another machine's edit landing first, so a few settle it.
-      for (let turn = 0; turn < 5 && state.edits.length > 0; turn += 1) {
+      for (let turn = 0; turn < 5 && unsent(); turn += 1) {
         const sent = new Set(state.edits.map(({ id }) => id));
-        const write = await send(JSON.stringify({ ...state.base, groups }));
-        const base =
-          write.status === 200
-            ? Option.getOrNull(decodeStored(write.value))
-            : write.status === 409
-              ? (Option.getOrNull(decodeConflict(write.value))?.current ?? null)
-              : null;
-        if (!base) return worthRetrying(write.status) ? "again" : "done";
-        update((current) => ({
-          base,
-          edits:
-            write.status === 200 ? current.edits.filter(({ id }) => !sent.has(id)) : current.edits,
-        }));
+        const write = await send(JSON.stringify({ ...state.base, revision, groups }));
+        const saved = write.status === 200 ? Option.getOrNull(decodeStored(write.value)) : null;
+        const conflict =
+          write.status === 409 ? Option.getOrNull(decodeConflict(write.value)) : null;
+        if (saved) {
+          update(({ edits }) => ({ base: saved, edits: edits.filter(({ id }) => !sent.has(id)) }));
+          ({ revision } = saved);
+        } else if (conflict) {
+          take(conflict.current);
+          ({ revision } = conflict.current);
+        } else return failure(write.status);
       }
-      return state.edits.length > 0 ? "again" : "done";
+      return unsent() ? "again" : "done";
     } catch {
       return "again";
     }
@@ -154,8 +172,11 @@ export function createSpaceGroups(deps: {
 
   return {
     read: () => groups,
-    /** Edits the server has not taken yet. */
-    pending: () => state.edits.length,
+    /** Why some edits are only here so far, or null once the server has them all. */
+    unsent: () => {
+      if (state.edits.length === 0) return null;
+      return outcome === "done" ? "again" : outcome;
+    },
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => void listeners.delete(listener);
@@ -164,12 +185,14 @@ export function createSpaceGroups(deps: {
     reload: () => {
       state = load();
       groups = derive();
-      for (const listener of listeners) listener();
+      notify();
     },
-    /** Matches the server. "again" means it could not be reached and is worth another try. */
     sync: () =>
-      (syncing ??= run().finally(() => {
+      (syncing ??= run().then((result) => {
         syncing = undefined;
+        outcome = result;
+        notify();
+        return result;
       })),
     create(name: string) {
       if (!name.trim()) return null;

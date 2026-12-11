@@ -126,11 +126,13 @@ it("keeps edits made offline, on screen and after a restart, and sends them late
   here.create("Garden");
   await here.sync();
   expect(here.shown()).toEqual([["Garden"]]);
+  expect(here.unsent()).toBe("again");
   expect(server.groups).toEqual([]);
 
   const restarted = machine(here.saved);
   expect(restarted.shown()).toEqual([["Garden"]]);
   await restarted.sync();
+  expect(restarted.unsent()).toBeNull();
   expect(names(server.groups)).toEqual(["Garden"]);
 });
 
@@ -157,6 +159,42 @@ it("keeps both machines' edits when they conflict", async () => {
   await laptop.sync();
   expect(laptop.shown()).toEqual(both);
   expect(server.revision).toBe(3);
+});
+
+it("puts the groups back on a feed that was reset or restored", async () => {
+  const { server, machine } = world();
+  const here = machine();
+  here.assign(["repo/a"], here.create("Garden"));
+  await here.sync();
+  server.revision = 8;
+  await here.sync();
+
+  Object.assign(server, { revision: 0, groups: [] });
+  server.faults.push("none", "offline");
+  expect(await here.sync()).toBe("again");
+  const restarted = machine(here.saved);
+  expect(restarted.shown()).toEqual([["Garden", "repo/a"]]);
+  expect(await restarted.sync()).toBe("done");
+  expect(restarted.shown()).toEqual([["Garden", "repo/a"]]);
+  expect(names(server.groups)).toEqual(["Garden"]);
+  expect(server.revision).toBe(1);
+});
+
+it("ends with one list when two machines put their groups back at once", async () => {
+  const { server, machine } = world();
+  const [desk, laptop] = [machine(), machine()];
+  desk.create("Garden");
+  await desk.sync();
+  await laptop.sync();
+  laptop.create("Boats");
+  await laptop.sync();
+
+  Object.assign(server, { revision: 0, groups: [] });
+  await Promise.all([desk.sync(), laptop.sync()]);
+  await Promise.all([desk.sync(), laptop.sync()]);
+  expect(names(server.groups).toSorted()).toEqual(["Boats", "Garden"]);
+  expect(desk.read()).toEqual(server.groups);
+  expect(laptop.read()).toEqual(server.groups);
 });
 
 it("drops an edit to a group another machine deleted", async () => {
@@ -197,7 +235,7 @@ it("does not repeat an edit whose reply was lost", async () => {
   expect(await here.sync()).toBe("done");
   expect(server.writes).toBe(1);
   expect(here.shown()).toEqual([["Garden"]]);
-  expect(here.pending()).toBe(0);
+  expect(here.unsent()).toBeNull();
 });
 
 it.each([[408], [503], ["none", 429], ["none", 500], ["none", "offline"]] as const)(
@@ -213,18 +251,26 @@ it.each([[408], [503], ["none", 429], ["none", 500], ["none", "offline"]] as con
   },
 );
 
-it.each([[401], [404], ["none", 400], ["none", 403], ["none", 413], ["none", 415]] as const)(
-  "keeps the edit here after %s %s",
-  async (...faults) => {
-    const { server, machine } = world();
-    const here = machine();
-    here.create("Garden");
-    server.faults.push(...faults);
-    expect(await here.sync()).toBe("done");
-    expect(here.shown()).toEqual([["Garden"]]);
-    expect(here.pending()).toBe(1);
-  },
-);
+it.each([
+  { faults: [401], found: "refused" },
+  { faults: [404], found: "off" },
+  { faults: ["none", 400], found: "refused" },
+  { faults: ["none", 403], found: "refused" },
+  { faults: ["none", 404], found: "refused" },
+  { faults: ["none", 413], found: "refused" },
+] as const)("keeps the edit here, and says so, after $faults", async ({ faults, found }) => {
+  const { server, machine } = world();
+  const here = machine();
+  here.create("Garden");
+  const seen: unknown[] = [];
+  here.subscribe(() => seen.push(here.unsent()));
+  server.faults.push(...faults);
+  expect(await here.sync()).toBe(found);
+  expect(here.shown()).toEqual([["Garden"]]);
+  expect(seen.at(-1)).toBe(found);
+  await here.sync();
+  expect(seen.at(-1)).toBeNull();
+});
 
 it("keeps an edit made while another is on its way", async () => {
   const { server, machine } = world();
@@ -248,6 +294,7 @@ it("starts empty from damaged storage or an answer that is not groups", async ()
     newId: () => "id",
   });
   expect(here.read()).toEqual([]);
-  await here.sync();
+  // An app with no feed answers with its own page.
+  expect(await here.sync()).toBe("off");
   expect(here.read()).toEqual([]);
 });
