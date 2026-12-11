@@ -20,17 +20,19 @@ import { projectKey } from "@t3tools/client-runtime/state/entities";
 
 import { Link, useLocation } from "@tanstack/react-router";
 
-import { ArrowRightIcon, PinIcon, PinOffIcon, SettingsIcon } from "lucide-react";
+import { ArrowRightIcon, ChevronRightIcon, PinIcon, PinOffIcon, SettingsIcon } from "lucide-react";
 
 import { useState } from "react";
 import { EnvironmentMachineIcon } from "../components/EnvironmentMachineIcon";
 import { PullRequestGlyph } from "../components/pullRequest/pullRequestIcons";
 import { Button } from "../components/ui/button";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../components/ui/collapsible";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { useEnvironments } from "../state/environments";
 import { buildThreadRouteParams } from "../threadRoutes";
 
 import { RequestQueue } from "./RequestQueue";
+import { useSpaceHistory } from "./useSpaceHistory";
 import { useWorkspace } from "./useWorkspace";
 import { SpaceMark, SectionHeading } from "./WorkspaceRows";
 
@@ -43,11 +45,9 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
   const focusedRequest = useLocation({ select: (location) => location.hash });
   const key = projectKey(projectRef);
   const tab = selected.key === key && selected.hash === focusedRequest ? selected.tab : "overview";
-  const { workspace, bootstrapped, spaceHistory } = useWorkspace(
-    projectRef,
-    tab === "files" || tab === "chats" || tab === "prs",
-  );
+  const { workspace, bootstrapped } = useWorkspace();
   const space = workspace.spaces.find((candidate) => spaceHolds(candidate, projectRef));
+  const history = useSpaceHistory(space, tab === "files" || tab === "chats" || tab === "prs");
   const lead = space?.lead;
   const copies = space?.copies.map((copy) => {
     const repository = copy.repositoryIdentity?.canonicalKey;
@@ -77,28 +77,16 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
   const machineLabel = (id: EnvironmentId) =>
     environments.find(({ environmentId }) => environmentId === id)?.label;
   const decisions = useWorkspaceDecisions(space ? [space] : []);
-  const inventory = useSpaceInventory(
-    space,
-    spaceHistory.history,
-    tab === "overview" ? (lead?.ref ?? null) : null,
-    tab === "files",
-  );
+  const inventory = useSpaceInventory(space, tab === "files");
   const automations = useSpaceAutomations(copies ?? []);
   const feedFiles = resources.status === "ready" ? resources.data.files : [];
   const files = distinctSpaceFiles([...feedFiles, ...inventory.files]);
-  const loadingHistory = spaceHistory.history.some(({ loading }) => loading);
-  const historyIncomplete = spaceHistory.history.some(({ hasUnloaded }) => hasUnloaded);
-  const failedHistory = spaceHistory.history.filter(({ unavailable }) => unavailable);
   const filesKnown =
-    inventory.known &&
-    !inventory.loading &&
-    !inventory.offline.length &&
-    !inventory.unavailable.length &&
-    !historyIncomplete &&
-    !failedHistory.length &&
+    inventory.complete &&
+    history.ready &&
     (resources.status === "disconnected" ||
       (resources.status === "ready" && !resources.trouble && !resources.refreshing));
-  const fileMachineLabels = (ids: readonly EnvironmentId[]) => [
+  const machineLabels = (ids: readonly EnvironmentId[]) => [
     ...new Set(ids.map((id) => machineLabel(id) ?? "another machine")),
   ];
 
@@ -110,8 +98,8 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
   const openDecisions = decisions.filter((row) => row.card.status === "open").length;
   const counts: Readonly<Record<string, number | undefined>> = {
     overview: (space?.waiting.length ?? 0) + openDecisions,
-    chats: historyIncomplete || failedHistory.length ? undefined : chats.length,
-    prs: historyIncomplete || failedHistory.length ? undefined : pullRequests.length,
+    chats: history.ready ? chats.length : undefined,
+    prs: history.ready ? pullRequests.length : undefined,
     files: filesKnown ? files.length : undefined,
     automations: automations.every((row) => !row.loading && !row.unavailable)
       ? automations.reduce((sum, row) => sum + row.tasks.length, 0)
@@ -158,7 +146,7 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
                   {machine.label}
                 </small>
               ))}
-              {pullRequests.length > 0 && (
+              {history.ready && pullRequests.length > 0 && (
                 <small>
                   {pullRequests.length} {pullRequests.length === 1 ? "PR" : "PRs"}
                 </small>
@@ -198,15 +186,13 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
           <SpaceFiles
             resources={resources}
             files={files}
-            loading={inventory.loading || loadingHistory}
-            offline={fileMachineLabels(inventory.offline)}
-            unavailable={fileMachineLabels([
-              ...inventory.unavailable,
-              ...failedHistory.map(({ scope }) => scope.environmentId),
-            ])}
+            loading={inventory.loading || history.loading}
+            older={inventory.older}
+            offline={machineLabels([...inventory.offline, ...history.offline])}
+            unavailable={machineLabels([...inventory.unavailable, ...history.unavailable])}
             retry={() => {
               inventory.retry();
-              spaceHistory.retry();
+              history.retry();
             }}
           />
         )}
@@ -217,21 +203,26 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
             machineLabel={(id) => machines.find((machine) => machine.environmentId === id)?.label}
           />
         )}
-        {(tab === "chats" || tab === "prs") && loadingHistory && (
-          <p role="status">Loading older chats…</p>
+        {(tab === "chats" || tab === "prs") && (
+          <>
+            {history.loading && <p role="status">Loading older chats…</p>}
+            {history.offline.length > 0 && (
+              <p role="status">
+                {`Older chats are offline on ${machineLabels(history.offline).join(", ")}.`}
+              </p>
+            )}
+            {history.unavailable.length > 0 && (
+              <div>
+                <p role="status">Older chats are unavailable.</p>
+                <Button variant="ghost" size="sm" onClick={history.retry}>
+                  Retry older chats
+                </Button>
+              </div>
+            )}
+          </>
         )}
-        {(tab === "chats" || tab === "prs") && failedHistory.length > 0 && (
-          <div>
-            <p role="status">Older chats are unavailable.</p>
-            <Button variant="ghost" size="sm" onClick={spaceHistory.retry}>
-              Retry older chats
-            </Button>
-          </div>
-        )}
-        {tab === "chats" && chats.length === 0 && !loadingHistory && !failedHistory.length && (
-          <p>No active chats</p>
-        )}
-        {tab === "prs" && pullRequests.length === 0 && !loadingHistory && !failedHistory.length && (
+        {tab === "chats" && chats.length === 0 && history.ready && <p>No active chats</p>}
+        {tab === "prs" && pullRequests.length === 0 && history.ready && (
           <p>No open pull requests</p>
         )}
         {tab === "overview" && space && (space.waiting.length > 0 || decisions.length > 0) ? (
@@ -255,7 +246,7 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
         ) : null}
         {(tab === "overview" || tab === "chats") && chats.length > 0 ? (
           <section>
-            <SectionHeading count={chats.length}>
+            <SectionHeading count={history.ready ? chats.length : 0}>
               Chats
               {tab === "overview" ? (
                 <button
@@ -270,9 +261,22 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
             <ThreadRows rows={tab === "overview" ? chats.slice(0, 5) : chats} lead={lead} />
           </section>
         ) : null}
+        {tab === "chats" && space && space.retiredLeads.length > 0 ? (
+          <Collapsible render={<section />}>
+            <CollapsibleTrigger className="group flex items-center gap-1 py-1 text-sm text-muted-foreground">
+              <ChevronRightIcon aria-hidden className="size-4 group-aria-expanded:rotate-90" />
+              Earlier leads <small>{space.retiredLeads.length}</small>
+            </CollapsibleTrigger>
+            <CollapsiblePanel>
+              <ThreadRows rows={space.retiredLeads} />
+            </CollapsiblePanel>
+          </Collapsible>
+        ) : null}
         {(tab === "overview" || tab === "prs") && pullRequests.length > 0 ? (
           <section>
-            <SectionHeading count={pullRequests.length}>Open PRs</SectionHeading>
+            <SectionHeading count={history.ready ? pullRequests.length : 0}>
+              Open PRs
+            </SectionHeading>
             <ul data-space-rows="">
               {pullRequests.map(({ projectRef, link }) => (
                 <li key={link.url}>

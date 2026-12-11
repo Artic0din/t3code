@@ -47,6 +47,8 @@ export interface Space {
   readonly copies: readonly EnvironmentProject[];
   readonly pinned: boolean;
   readonly lead: WorkspaceThread | null;
+  /** Leads that `lead` replaced. */
+  readonly retiredLeads: readonly WorkspaceThread[];
   readonly threads: readonly WorkspaceThread[];
   readonly leadChildren: readonly WorkspaceThread[];
   readonly otherChats: readonly WorkspaceThread[];
@@ -79,6 +81,18 @@ function parentRef(thread: EnvironmentThreadShell): ScopedThreadRef | null {
   const parentId =
     thread.forkedFrom?.type === "run" ? thread.forkedFrom.threadId : thread.lineage.parentThreadId;
   return parentId === null ? null : scopeThreadRef(thread.environmentId, parentId);
+}
+
+function plainName(title: string) {
+  return title.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+}
+
+function isOpen(thread: EnvironmentThreadShell, clock: Parameters<typeof effectiveSnoozed>[1]) {
+  return (
+    thread.settledAt === null &&
+    thread.settledOverride !== "settled" &&
+    !effectiveSnoozed(thread, clock)
+  );
 }
 
 function newestFirst(left: WorkspaceThread, right: WorkspaceThread) {
@@ -186,89 +200,57 @@ export function deriveWorkspace(
     }),
   );
   const leadsByProject = new Map<string, WorkspaceThread>();
+  const retiredByProject = new Map<string, WorkspaceThread[]>();
   const leadOwners = new Map<string, string>();
   const pinned = sortPinnedThreadsByOrderKey(
     rows.filter((row) => row.thread.pinnedAt !== null).map((row) => row.thread),
+  ).flatMap(
+    (thread) => rowsByKey.get(threadKey(scopeThreadRef(thread.environmentId, thread.id))) ?? [],
   );
-  for (const thread of pinned) {
-    const refKey = threadKey(scopeThreadRef(thread.environmentId, thread.id));
-    const row = rowsByKey.get(refKey);
-    if (!row || row.project.isScratch) continue;
-    const key = projectKey(projectRef(row.project));
-    if (leadsByProject.has(key)) continue;
-    leadsByProject.set(key, row);
-    leadOwners.set(refKey, key);
+  for (const { representative, copies } of groups) {
+    const key = projectKey(projectRef(representative));
+    const isHere = (row: WorkspaceThread) => row.project === representative;
+    const names = new Set(["lead", ...copies.map((copy) => plainName(copy.title + " lead"))]);
+    const topLevel = rows
+      .filter((row) => isHere(row) && parentRef(row.thread) === null)
+      .sort((left, right) => right.thread.createdAt.localeCompare(left.thread.createdAt));
+    const lead =
+      pinned.find(isHere) ??
+      topLevel.find(({ thread }) => names.has(plainName(thread.title)) && isOpen(thread, clock));
+    if (!lead) continue;
+    names.add(plainName(lead.thread.title));
+    const retired = rows.filter(
+      (row) =>
+        row !== lead &&
+        isHere(row) &&
+        row.thread.pinnedAt === null &&
+        (previousLeads.has(threadKey(row.ref)) ||
+          (topLevel.includes(row) &&
+            row.thread.createdAt < lead.thread.createdAt &&
+            names.has(plainName(row.thread.title)))),
+    );
+    leadsByProject.set(key, lead);
+    retiredByProject.set(key, retired);
+    for (const row of [lead, ...retired]) leadOwners.set(threadKey(row.ref), key);
   }
 
-  const inactive = (row: WorkspaceThread) =>
-    row.thread.settledAt !== null ||
-    row.thread.settledOverride === "settled" ||
-    effectiveSnoozed(row.thread, clock);
-  const named = rows.filter(
-    (row) =>
-      !row.project.isScratch &&
-      row.thread.title.trim().toLowerCase() === `${row.project.title.trim().toLowerCase()} lead`,
-  );
-  for (const row of named) {
-    if (inactive(row)) continue;
-    const key = projectKey(projectRef(row.project));
-    const lead = leadsByProject.get(key);
-    if (
-      lead?.thread.pinnedAt != null ||
-      (lead &&
-        (lead.thread.createdAt > row.thread.createdAt ||
-          (lead.thread.createdAt === row.thread.createdAt &&
-            threadKey(lead.ref) < threadKey(row.ref))))
-    )
-      continue;
-    leadsByProject.set(key, row);
-  }
-  for (const [key, lead] of leadsByProject) leadOwners.set(threadKey(lead.ref), key);
-
-  const parents = new Set(parentsByKey.values());
-  const formerLeads = new Set<WorkspaceThread>();
-  const namedCandidates = new Set(named);
-  for (const row of rows) {
-    const key = projectKey(projectRef(row.project));
-    const lead = leadsByProject.get(key);
-    if (row === lead) continue;
-    const knownLead = previousLeads.has(threadKey(row.ref));
-    const historicalLead =
-      namedCandidates.has(row) &&
-      parents.has(row) &&
-      parentRef(row.thread) === null &&
-      (inactive(row) || (lead && row.thread.createdAt < lead.thread.createdAt));
-    if (knownLead || historicalLead) {
-      formerLeads.add(row);
-      leadOwners.set(threadKey(row.ref), key);
-    }
-  }
-
-  const leadRoots = new Set([...leadsByProject.values(), ...formerLeads]);
-  const rootsByThread = new Map<WorkspaceThread, WorkspaceThread | null>();
-  function leadRoot(row: WorkspaceThread) {
-    const visited = new Set<WorkspaceThread>();
-    let ancestor: WorkspaceThread | undefined = row;
-    let root = null;
-    while (ancestor && !visited.has(ancestor)) {
-      if (leadRoots.has(ancestor)) {
-        root = ancestor;
-        break;
-      }
-      if (rootsByThread.has(ancestor)) {
-        root = rootsByThread.get(ancestor) ?? null;
-        break;
-      }
-      visited.add(ancestor);
-      ancestor = parentsByKey.get(threadKey(ancestor.ref));
-    }
-    for (const entry of visited) rootsByThread.set(entry, root);
-    return root;
-  }
-
+  const resolvedLeadOwners = new Map<string, string | null>(leadOwners);
   function leadOwner(row: WorkspaceThread) {
-    const root = leadRoot(row);
-    return root ? leadOwners.get(threadKey(root.ref)) : undefined;
+    const visited = new Set<string>();
+    let ancestor: WorkspaceThread | undefined = row;
+    let owner = null;
+    while (ancestor) {
+      const key = threadKey(ancestor.ref);
+      if (resolvedLeadOwners.has(key)) {
+        owner = resolvedLeadOwners.get(key) ?? null;
+        break;
+      }
+      if (visited.has(key)) break;
+      visited.add(key);
+      ancestor = parentsByKey.get(key);
+    }
+    for (const key of visited) resolvedLeadOwners.set(key, owner);
+    return owner;
   }
 
   const rowsBySpace = new Map<string, WorkspaceThread[]>();
@@ -308,6 +290,7 @@ export function deriveWorkspace(
     const threads = rowsBySpace.get(key) ?? [];
     const requests = waitingBySpace.get(key) ?? [];
     const lead = leadsByProject.get(key) ?? null;
+    const retiredLeads = retiredByProject.get(key) ?? [];
     const leadChildren: WorkspaceThread[] = [];
     const otherChats: WorkspaceThread[] = [];
     const openPullRequests = new Map<string, Space["openPullRequests"][number]>();
@@ -317,18 +300,12 @@ export function deriveWorkspace(
       const { thread } = row;
       const isWorking = working.has(row);
       if (isWorking) workingCount += 1;
-      const isActive = isWorking || !inactive(row);
-      if (isActive) active = true;
-      if (row !== lead) {
-        if (formerLeads.has(row)) {
-          if (isWorking || thread.hasPendingApprovals || thread.hasPendingUserInput)
-            otherChats.push(row);
-        } else if (leadOwner(row) === key) {
-          const root = leadRoot(row);
-          if (isActive || (root && formerLeads.has(root))) leadChildren.push(row);
-        } else if (isActive) {
-          otherChats.push(row);
-        }
+      const isActive = isWorking || isOpen(thread, clock);
+      const isRetired = retiredLeads.includes(row);
+      if (isActive && !isRetired) active = true;
+      if (row !== lead && !isRetired) {
+        if (leadOwner(row) === key) leadChildren.push(row);
+        else if (isActive) otherChats.push(row);
       }
       for (const link of visibleThreadPullRequests(thread.pullRequests)) {
         if (link.snapshot?.state === "open" && !openPullRequests.has(link.url)) {
@@ -355,6 +332,7 @@ export function deriveWorkspace(
       copies,
       pinned,
       lead,
+      retiredLeads,
       threads,
       leadChildren,
       otherChats,

@@ -1,11 +1,20 @@
 import { setup } from "./workspaceDashboard.browser-fixtures";
-import { RegistryContext } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import {
+  AVAILABLE_CONNECTION_STATE,
+  PrimaryConnectionTarget,
+  type EnvironmentConnectionPhase,
+  type PreparedConnection,
+  type SupervisorConnectionState,
+} from "@t3tools/client-runtime/connection";
 import {
   GitRefName,
   MessageId,
+  OrchestrationV2ThreadBoundedSnapshot,
   RunId,
   ScheduledTaskId,
   ThreadId,
+  type OrchestrationV2Run,
   type ScheduledTaskListResult,
 } from "@t3tools/contracts";
 import {
@@ -17,20 +26,130 @@ import type { OlderSettledPages } from "@t3tools/client-runtime/state/threads";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as Schema from "effect/Schema";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../test/render";
 
-import { fixtureTime, local, project, remote, shell } from "./fixtures.test-support";
+import { fixtureTime, local, project, remote, shell, summary } from "./fixtures.test-support";
 
 import { makeThreadProjectionFixture } from "../test-fixtures";
 
 const { WorkspaceSpace } = await import("./WorkspaceSpace");
-const { olderSettledThreads, threadEnvironment } = await import("../state/threads");
+const { environmentThreadShells, olderSettledThreads, threadEnvironment, threadFamilies } =
+  await import("../state/threads");
 const { environmentShell } = await import("../state/shell");
+const { environmentSession } = await import("../state/session");
+const { environmentCatalog } = await import("../connection/catalog");
 const { serverEnvironment } = await import("../state/server");
 const { environmentPresentations } = await import("../state/presentation");
+
+/** A Space over T3's own thread list and chat reader, given what its one machine's server sends. */
+function connectedSpace(
+  owner: ReturnType<typeof project>,
+  threads: readonly ReturnType<typeof shell>[],
+  {
+    generation = 1,
+    older = 0,
+    phase = "connected",
+  }: { generation?: number; older?: number; phase?: SupervisorConnectionState["phase"] } = {},
+) {
+  const { state, detailSubscription } = setup([], [owner]);
+  state.useThreads.mockImplementation(function useThreads() {
+    return useAtomValue(environmentThreadShells.quietThreadShellsAtom);
+  });
+  const target = new PrimaryConnectionTarget({
+    environmentId: local,
+    label: "Local",
+    httpBaseUrl: window.location.origin,
+    wsBaseUrl: window.location.origin.replace(/^http/, "ws"),
+  });
+  const prepared: PreparedConnection = {
+    environmentId: local,
+    label: target.label,
+    httpBaseUrl: target.httpBaseUrl,
+    socketUrl: target.wsBaseUrl,
+    httpAuthorization: null,
+    target,
+  };
+  const entries = new Map([[local, { target, profile: Option.none(), enabled: true }]]);
+  const shellState: EnvironmentShellState = {
+    ...EMPTY_SHELL_STATE,
+    status: generation === 0 ? "cached" : "live",
+    generation,
+    snapshot: Option.some({
+      schemaVersion: 1,
+      snapshotSequence: 42,
+      projects: [],
+      threads: threads.map(({ source }) => source),
+      archivedThreads: [],
+      olderSettled: {
+        before: fixtureTime,
+        asOfSequence: 42,
+        counts: [{ projectId: owner.id, count: older }],
+      },
+    }),
+  };
+  const connection: SupervisorConnectionState = { ...AVAILABLE_CONNECTION_STATE, phase };
+  // Each is a stream from the machine. Everything T3 derives from them runs for real.
+  const streams: [Atom.Atom<unknown>, unknown][] = [
+    [environmentCatalog.catalogAtom, { isReady: true, entries }],
+    [environmentCatalog.stateAtom(local), connection],
+    [environmentSession.preparedConnectionAtom(local), Option.some(prepared)],
+    [environmentShell.stateAtom(local), shellState],
+  ];
+  const registry = AtomRegistry.make({
+    initialValues: streams.map(([atom, value]) => [
+      atom,
+      AsyncResult.success(value),
+      { skipInitialRun: true },
+    ]),
+  });
+  for (const [atom] of streams) registry.mount(atom);
+  const ui = (
+    <RegistryContext.Provider value={registry}>
+      <WorkspaceSpace projectRef={{ environmentId: owner.environmentId, projectId: owner.id }} />
+    </RegistryContext.Provider>
+  );
+  return { registry, ui, detailSubscription };
+}
+
+const encodeSnapshot = Schema.encodeSync(OrchestrationV2ThreadBoundedSnapshot);
+
+/** What the server sends for a chat whose newest turns hold one attachment. */
+function boundedSnapshot(threadId: ThreadId, name: string) {
+  const when = DateTime.makeUnsafe(fixtureTime);
+  const projection = makeThreadProjectionFixture();
+  return encodeSnapshot({
+    snapshotSequence: 42,
+    projection: {
+      ...projection,
+      thread: { ...projection.thread, id: threadId },
+      messages: [
+        {
+          id: MessageId.make(`${threadId}-prompt`),
+          threadId,
+          runId: null,
+          nodeId: null,
+          role: "user",
+          createdBy: "user",
+          creationSource: "web",
+          text: "",
+          attachments: [
+            { type: "file", id: threadId, name, mimeType: "application/pdf", sizeBytes: 12 },
+          ],
+          streaming: false,
+          createdAt: when,
+          updatedAt: when,
+        },
+      ],
+    },
+    historyCursor: "older",
+    hasMoreHistory: true,
+    latestLocalTurnOrdinal: 11,
+  });
+}
 
 it("S9: clears the prompt and file when navigating between Spaces with the same id on different machines", async () => {
   const first = project("shared", local);
@@ -66,7 +185,10 @@ it.each(["cached", "paged"] as const)(
   "S5: shows the named lead's last reply from %s detail and reads only that lead",
   async (source) => {
     const owner = project("atlas", local, "Atlas");
-    const lead = shell("Atlas lead", owner, { latestVisibleMessage: null });
+    const lead = shell("Atlas lead", owner, {
+      status: "running",
+      latestRunId: RunId.make("current"),
+    });
     const peer = shell("Update the logo", owner);
     const { registry, detailSubscription, state } = setup([lead, peer], [owner]);
     using _detail = detailSubscription;
@@ -74,7 +196,7 @@ it.each(["cached", "paged"] as const)(
     const message = {
       id: MessageId.make("reply"),
       threadId: lead.id,
-      runId: null,
+      runId: RunId.make(source === "cached" ? "done" : "before-this-snapshot"),
       nodeId: null,
       role: "assistant" as const,
       createdBy: "agent" as const,
@@ -85,7 +207,31 @@ it.each(["cached", "paged"] as const)(
       createdAt: when,
       updatedAt: when,
     };
-    const projection = makeThreadProjectionFixture();
+    const run = (id: string, status: OrchestrationV2Run["status"]): OrchestrationV2Run => ({
+      id: RunId.make(id),
+      threadId: lead.id,
+      ordinal: 1,
+      providerInstanceId: lead.source.providerInstanceId,
+      modelSelection: lead.source.modelSelection,
+      providerThreadId: null,
+      userMessageId: MessageId.make("prompt"),
+      rootNodeId: null,
+      activeAttemptId: null,
+      status,
+      requestedAt: when,
+      startedAt: when,
+      completedAt: null,
+      checkpointId: null,
+      contextHandoffId: null,
+    });
+    const projection = {
+      ...makeThreadProjectionFixture(),
+      runs: [run("done", "completed"), run("stopped", "interrupted"), run("current", "running")],
+    };
+    const unfinished = [
+      { ...message, id: MessageId.make("stopped"), runId: RunId.make("stopped") },
+      { ...message, id: MessageId.make("note"), runId: RunId.make("current") },
+    ].map((entry) => ({ ...entry, text: "Unfinished reply" }));
     const prompt = {
       ...message,
       role: "user" as const,
@@ -103,17 +249,7 @@ it.each(["cached", "paged"] as const)(
       status: source === "cached" ? "cached" : "live",
       data: Option.some({
         ...projection,
-        messages: [
-          message,
-          prompt,
-          inherited,
-          {
-            ...message,
-            id: MessageId.make("streaming"),
-            text: "Unfinished reply",
-            streaming: true,
-          },
-        ],
+        messages: [message, prompt, inherited, ...unfinished],
       }),
     };
     const initial: EnvironmentThreadState =
@@ -123,16 +259,7 @@ it.each(["cached", "paged"] as const)(
             ...known,
             data: Option.some({
               ...projection,
-              messages: [
-                prompt,
-                inherited,
-                {
-                  ...message,
-                  id: MessageId.make("streaming"),
-                  text: "Unfinished reply",
-                  streaming: true,
-                },
-              ],
+              messages: [prompt, inherited, ...unfinished],
             }),
             history: { ...known.history, historyCursor: "one-page", hasMoreHistory: true },
           };
@@ -157,6 +284,7 @@ it.each(["cached", "paged"] as const)(
       .element(screen.getByText(/The release is ready[\s\S]*CI passed[\s\S]*Ready to roll out/))
       .toBeVisible();
     await expect.element(screen.getByText("Unfinished reply")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Working", { exact: true })).toBeVisible();
     await expect
       .element(screen.getByRole("link", { name: "Open lead chat" }))
       .toHaveAttribute("href", `/${local}/Atlas%20lead`);
@@ -189,7 +317,7 @@ it("S4: withholds counts for resources whose state is unknown", async () => {
     .toBeVisible();
 });
 
-it("S14: keeps the retired lead's indexed file, PR and settled child after a real rollover", async () => {
+it("S14: keeps a replaced lead's files, PRs and finished chats across a reload", async () => {
   const owner = project("rollover", local, "Atlas");
   const when = DateTime.makeUnsafe(fixtureTime);
   const later = DateTime.makeUnsafe("2026-02-01T00:00:00.000Z");
@@ -219,153 +347,181 @@ it("S14: keeps the retired lead's indexed file, PR and settled child after a rea
       },
     ],
   });
+  {
+    const { ui, detailSubscription } = connectedSpace(owner, [lead]);
+    using _detail = detailSubscription;
+    await using screen = await render(ui);
+    await expect
+      .element(screen.getByRole("link", { name: "Open lead chat" }))
+      .toHaveAttribute("href", `/${local}/retiring-lead`);
+  }
+
+  // The machine now sends only the new lead, and leaves out the settled one and its idle subagent.
+  const next = shell("Atlas lead", owner, { id: ThreadId.make("new-lead"), createdAt: later });
+  const retired = { ...lead.source, pinnedAt: null, settledAt: later, updatedAt: later };
   const child = shell("Prepare the handoff", owner, {
-    settledAt: when,
-    forkedFrom: { type: "run", threadId: lead.id, runId: RunId.make("fork-source") },
+    id: ThreadId.make("finished-child"),
+    latestUserMessageAt: when,
+    lineage: { rootThreadId: lead.id, parentThreadId: lead.id, relationshipToParent: "subagent" },
   });
-  const { registry, detailSubscription, state } = setup([lead, child], [owner]);
-  using _detail = detailSubscription;
-  const shellState = Atom.make(AsyncResult.success(EMPTY_SHELL_STATE));
-  using _shell = vi.spyOn(environmentShell, "stateAtom").mockReturnValue(shellState);
-  using _counts = vi
-    .spyOn(olderSettledThreads, "olderSettledAtom")
-    .mockReturnValue(Atom.make(null));
+  const family = { snapshotSequence: 42, threads: [retired, child.source] };
   const pages = Atom.make<OlderSettledPages>({ reads: [], frontier: null, status: "pending" });
   using older = vi.spyOn(olderSettledThreads, "pagesAtom").mockReturnValue(pages);
-  const projection = makeThreadProjectionFixture();
-  const attachment = {
-    id: MessageId.make("handoff"),
-    threadId: lead.id,
-    runId: null,
-    nodeId: null,
-    role: "user" as const,
-    createdBy: "user" as const,
-    creationSource: "web" as const,
-    text: "",
-    attachments: [
-      {
-        type: "file" as const,
-        id: "handoff-doc",
-        name: "handoff.pdf",
-        mimeType: "application/pdf",
-        sizeBytes: 12,
-      },
-    ],
-    streaming: false,
-    createdAt: when,
-    updatedAt: when,
-  };
-  const detail = Atom.make(
-    AsyncResult.success<EnvironmentThreadState>({
-      ...EMPTY_ENVIRONMENT_THREAD_STATE,
-      status: "live",
-      data: Option.some({ ...projection, messages: [attachment] }),
-    }),
-  );
-  state.detailStream.mockReturnValue(detail);
-  const space = () => (
-    <RegistryContext.Provider value={registry}>
-      <WorkspaceSpace projectRef={{ environmentId: owner.environmentId, projectId: owner.id }} />
-    </RegistryContext.Provider>
-  );
-  await using screen = await render(space());
-  const openLead = screen.getByRole("link", { name: "Open lead chat" });
-  await expect.element(openLead).toHaveAttribute("href", `/${local}/retiring-lead`);
-  const next = shell("Atlas lead", owner, { id: ThreadId.make("new-lead"), createdAt: later });
-  const retired = shell(lead.title, owner, {
-    ...lead.source,
-    pinnedAt: null,
-    settledAt: later,
-    updatedAt: later,
+  using _rows = vi
+    .spyOn(olderSettledThreads, "pageRowsAtom")
+    .mockReturnValue(Atom.map(pages, ({ reads }) => reads));
+  using _family = vi
+    .spyOn(threadFamilies, "familyAtom")
+    .mockReturnValue(Atom.make(AsyncResult.success(family)));
+  using _mount = vi
+    .spyOn(threadFamilies, "mount")
+    .mockImplementation((registry, environmentId, threadId) =>
+      threadFamilies.mountRows(
+        registry,
+        environmentId,
+        threadId,
+        Atom.make(threadId === lead.id ? [family] : []),
+      ),
+    );
+  using read = vi.spyOn(window, "fetch").mockImplementation(async (input) => {
+    const url = new URL(String(input), window.location.origin);
+    if (!/\/threads\/[^/]+\/bounded$/.test(url.pathname))
+      return new Response(null, { status: 404 });
+    const threadId = url.pathname.includes(child.id) ? child.id : lead.id;
+    return Response.json(
+      boundedSnapshot(threadId, threadId === child.id ? "handoff.pdf" : "plan.pdf"),
+    );
   });
-  state.threads = [child, next];
-  registry.set(
-    shellState,
-    AsyncResult.success<EnvironmentShellState>({
-      ...EMPTY_SHELL_STATE,
-      status: "live",
-      generation: 1,
-      snapshot: Option.some({
-        snapshotSequence: 42,
-        schemaVersion: 1,
-        threads: [child.source, next.source],
-        archivedThreads: [],
-        projects: [],
-        olderSettled: {
-          before: DateTime.formatIso(later),
-          asOfSequence: 42,
-          counts: [{ projectId: owner.id, count: 1 }],
-        },
-      }),
-    }),
-  );
-  registry.set(
-    detail,
-    AsyncResult.success({
-      ...EMPTY_ENVIRONMENT_THREAD_STATE,
-      status: "live",
-      data: Option.some(projection),
-    }),
-  );
-  await screen.rerender(space());
-  await expect.element(openLead).toHaveAttribute("href", `/${local}/new-lead`);
+  const reads = () =>
+    read.mock.calls.filter(([input]) => String(input).includes("/bounded")).length;
+  using _full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+  });
+  const { registry, ui, detailSubscription } = connectedSpace(owner, [next], {
+    generation: 2,
+    older: 1,
+  });
+  using _detail = detailSubscription;
+  await using screen = await render(ui);
+  await expect
+    .element(screen.getByRole("link", { name: "Open lead chat" }))
+    .toHaveAttribute("href", `/${local}/new-lead`);
   expect(older).not.toHaveBeenCalled();
-  await screen.getByRole("button", { name: "Files", exact: true }).click();
+
+  const files = screen.getByRole("button", { name: "Files", exact: true });
+  await files.click();
   await expect.element(screen.getByText("Loading files…")).toBeVisible();
-  expect(older).toHaveBeenCalledWith(
-    { environmentId: local, projectIds: [owner.id] },
-    expect.any(Number),
-  );
   registry.set(pages, {
-    reads: [{ threads: [retired.source], snapshotSequence: 42 }],
+    reads: [{ threads: [retired], snapshotSequence: 42 }],
     frontier: null,
     status: "ready",
   });
   await expect.element(screen.getByRole("button", { name: "handoff.pdf" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "plan.pdf" })).toBeVisible();
+  await expect.element(screen.getByText("Older files aren't listed.")).toBeVisible();
+  await expect.element(files).toBeVisible();
+  expect(reads()).toBe(2);
+
   await screen.getByRole("button", { name: /^PRs/ }).click();
   await expect
     .element(screen.getByRole("link", { name: /Publish the handoff.*Checks pending/ }))
     .toBeVisible();
   await screen.getByRole("button", { name: /^Chats/ }).click();
   await expect.element(screen.getByRole("link", { name: /Prepare the handoff/ })).toBeVisible();
+  await screen.getByRole("button", { name: /^Earlier leads/ }).click();
+  await expect.element(screen.getByRole("link", { name: /Release planning/ })).toBeVisible();
+
+  await files.click();
+  await expect.element(screen.getByRole("button", { name: "handoff.pdf" })).toBeVisible();
+  expect(reads()).toBe(2);
 });
 
 it.each([
-  ["cached", null, "Lead history is offline."],
-  ["live", null, "The lead has not replied yet."],
-  ["live", "Failed to load", "Lead history is unavailable."],
+  ["connected", "Loading files…", "Loading older chats…"],
+  [
+    "offline",
+    "Files are offline on another machine.",
+    "Older chats are offline on another machine.",
+  ],
 ] as const)(
-  "explains missing catch-up for %s detail with error %s",
-  async (status, error, label) => {
+  "reports older chats it has not read on a machine that is %s",
+  async (phase, files, chats) => {
+    const owner = project("older", local, "Older");
+    const { ui, detailSubscription } = connectedSpace(owner, [], {
+      generation: 0,
+      older: 2,
+      phase,
+    });
+    using _detail = detailSubscription;
+    await using screen = await render(ui);
+    for (const [tab, notice, none] of [
+      ["Files", files, "No files yet."],
+      ["Chats", chats, "No active chats"],
+      ["PRs", chats, "No open pull requests"],
+    ] as const) {
+      await screen.getByRole("button", { name: tab, exact: true }).click();
+      await expect.element(screen.getByText(notice)).toBeVisible();
+      await expect.element(screen.getByText(none)).not.toBeInTheDocument();
+    }
+  },
+);
+
+it.each([
+  ["live", "connected", null, "running", "The lead has not replied yet.", "Working"],
+  ["live", "connected", null, "waiting", "The lead has not replied yet.", "Waiting on you"],
+  ["synchronizing", "connected", null, "completed", "Loading lead history…", null],
+  ["live", "connected", "Failed to load", "failed", "Lead history is unavailable.", "Failed"],
+  ["cached", "error", null, "completed", "Lead history is offline.", "Offline"],
+] as const)(
+  "explains missing catch-up for %s detail while %s with error %s and a %s lead",
+  async (status, phase, error, leadStatus, label, badge) => {
     const owner = project("catch-up", local, "Catch-up");
-    const lead = shell("Catch-up lead", owner);
+    const lead = shell("Catch-up lead", owner, {
+      status: leadStatus,
+      latestRunId: RunId.make("run"),
+      ...(leadStatus === "waiting"
+        ? { pendingRuntimeRequest: summary("question", "user_input") }
+        : {}),
+    });
     const { registry, detailSubscription, state } = setup([lead], [owner]);
     using _detail = detailSubscription;
+    using _phase = vi
+      .spyOn(environmentPresentations, "connectionPhaseAtom")
+      .mockReturnValue(Atom.make<EnvironmentConnectionPhase>(phase));
+    // T3's thread feed never ends, so its result stays `waiting` for as long as it is open.
     state.detailStream.mockReturnValue(
       Atom.make(
-        AsyncResult.success<EnvironmentThreadState>({
-          ...EMPTY_ENVIRONMENT_THREAD_STATE,
-          status,
-          history: {
-            ...EMPTY_ENVIRONMENT_THREAD_STATE.history,
-            error,
-            historyCursor: error ? "next" : null,
+        AsyncResult.success<EnvironmentThreadState>(
+          {
+            ...EMPTY_ENVIRONMENT_THREAD_STATE,
+            status,
+            history: {
+              ...EMPTY_ENVIRONMENT_THREAD_STATE.history,
+              error,
+              historyCursor: error ? "next" : null,
+            },
           },
-        }),
+          { waiting: true },
+        ),
       ),
     );
-    using retry = vi
+    using loadEarlier = vi
       .spyOn(threadEnvironment.loadEarlierHistory, "run")
       .mockReturnValue(Effect.succeed({ _tag: "loaded" }));
+    using reconnect = vi.spyOn(environmentCatalog.retryNow, "run").mockReturnValue(Effect.void);
     await using screen = await render(
       <RegistryContext.Provider value={registry}>
         <WorkspaceSpace projectRef={{ environmentId: owner.environmentId, projectId: owner.id }} />
       </RegistryContext.Provider>,
     );
     await expect.element(screen.getByText(label)).toBeVisible();
-    if (error) {
-      await screen.getByRole("button", { name: "Retry catch-up" }).click();
-      expect(retry).toHaveBeenCalledOnce();
+    if (badge) await expect.element(screen.getByText(badge, { exact: true })).toBeVisible();
+    const retry = screen.getByRole("button", { name: "Retry catch-up" });
+    if (error || phase === "error") {
+      await retry.click();
+      expect(error ? loadEarlier : reconnect).toHaveBeenCalledOnce();
+    } else {
+      await expect.element(retry).not.toBeInTheDocument();
     }
   },
 );

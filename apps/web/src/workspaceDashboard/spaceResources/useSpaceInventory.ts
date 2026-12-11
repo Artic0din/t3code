@@ -1,51 +1,34 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { ThreadSnapshotLoader } from "@t3tools/client-runtime/state/threads";
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Semaphore from "effect/Semaphore";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { useContext, useEffect, useState } from "react";
+import { useContext } from "react";
 
 import { connectionAtomRuntime } from "~/connection/runtime";
 import { environmentPresentations } from "~/state/presentation";
 import { environmentSession } from "~/state/session";
-import { environmentThreadStateAtom } from "~/state/threads";
 
 import type { Space, WorkspaceThread } from "../model";
-import type { useSpaceHistory } from "../useSpaceHistory";
 import { describeFile, type SpaceFile } from "./model";
-import {
-  distinctSpaceFiles,
-  filesFromThread,
-  mergeFileIndex,
-  readFileIndex,
-  saveFileIndex,
-} from "./spaceInventory";
+import { filesFromThread } from "./spaceInventory";
 
 type SnapshotKey = readonly [thread: string, lastPrompt: string | null, lastFinish: string | null];
 type Snapshot =
-  | { readonly status: "ready"; readonly files: readonly SpaceFile[] }
-  | { readonly status: "loading" | "offline" | "unavailable" | "missing" };
+  | { readonly status: "ready"; readonly files: readonly SpaceFile[]; readonly older: boolean }
+  | { readonly status: "loading" | "offline" | "unavailable" };
+
+try {
+  // An earlier build kept a growing file index here, in the storage T3's unsent drafts share.
+  window.localStorage.removeItem("t3-workspace-space-files-v1");
+} catch {
+  // Storage is disabled, so nothing was kept.
+}
 
 const requests = Semaphore.makeUnsafe(4);
-const noFiles: readonly SpaceFile[] = [];
-const noLead = Atom.make(noFiles);
-
-const observedLeadFiles = Atom.family((key: string) => {
-  const ref = parseThreadKey(key);
-  let previous = noFiles;
-  return Atom.make((get) => {
-    const result = get(environmentThreadStateAtom(ref.environmentId, ref.threadId));
-    const state = AsyncResult.getOrElse(result, () => undefined);
-    const projection = state && Option.getOrUndefined(state.data);
-    const files = projection ? filesFromThread(ref, projection) : noFiles;
-    if (JSON.stringify(files) !== JSON.stringify(previous)) previous = files;
-    return previous;
-  });
-});
 
 const threadFilesAtom = Atom.family((key: string) => {
   const [thread] = JSON.parse(key) as SnapshotKey;
@@ -66,15 +49,19 @@ const threadFilesAtom = Atom.family((key: string) => {
         );
         switch (result._tag) {
           case "present":
-            return { status: "ready", files: filesFromThread(ref, result.snapshot.projection) };
+            return {
+              status: "ready",
+              files: filesFromThread(ref, result.snapshot.projection),
+              older: result.history?.hasMoreHistory === true,
+            };
           case "missing":
-            return { status: "missing" };
+            return { status: "ready", files: [], older: false };
           case "unavailable":
             return { status: "unavailable" };
         }
       });
     })
-    .pipe(Atom.setIdleTTL(0));
+    .pipe(Atom.setIdleTTL("5 minutes"));
 });
 
 const inventoryAtom = Atom.family((key: string) =>
@@ -82,27 +69,16 @@ const inventoryAtom = Atom.family((key: string) =>
     const entries = JSON.parse(key) as readonly string[];
     return entries.map((snapshot) => {
       const result = get(threadFilesAtom(snapshot));
-      const value = result.waiting
-        ? ({ status: "loading" } as const)
-        : AsyncResult.getOrElse(
-            result,
-            () =>
-              ({
-                status: result._tag === "Failure" ? "unavailable" : "loading",
-              }) as const,
-          );
+      const value: Snapshot = result.waiting
+        ? { status: "loading" }
+        : AsyncResult.getOrElse(result, () => ({
+            status: result._tag === "Failure" ? "unavailable" : "loading",
+          }));
       const [id] = JSON.parse(snapshot) as SnapshotKey;
       return { id, snapshot, value };
     });
   }),
 );
-
-function withThread(file: SpaceFile, { ref, thread }: WorkspaceThread): SpaceFile {
-  return {
-    ...file,
-    thread: { ref, projectId: thread.projectId, title: thread.title },
-  };
-}
 
 function snapshotKey({ ref, thread }: WorkspaceThread) {
   const shell = thread.source;
@@ -116,85 +92,44 @@ function snapshotKey({ ref, thread }: WorkspaceThread) {
   ];
 }
 
-export function useSpaceInventory(
-  space: Space | undefined,
-  history: ReturnType<typeof useSpaceHistory>["history"],
-  lead: ScopedThreadRef | null,
-  showFiles: boolean,
-) {
-  const threads = space?.threads ?? [];
-  const keys = showFiles ? threads.flatMap(snapshotKey).sort() : [];
-  const reads = useAtomValue(inventoryAtom(JSON.stringify(keys)));
-  const leadFiles = useAtomValue(lead ? observedLeadFiles(threadKey(lead)) : noLead);
+export function useSpaceInventory(space: Space | undefined, showFiles: boolean) {
   const registry = useContext(RegistryContext);
-  const [index, setIndex] = useState(readFileIndex);
+  const threads = space?.threads ?? [];
+  const keys = threads.flatMap(snapshotKey).sort();
+  const reads = useAtomValue(inventoryAtom(JSON.stringify(showFiles ? keys : [])));
 
   const byKey = new Map(threads.map((row) => [threadKey(row.ref), row]));
-  const observations = reads.flatMap(({ id, value }) => {
+  const files = reads.flatMap(({ id, value }): SpaceFile[] => {
     const row = byKey.get(id);
-    return row && value.status === "ready"
-      ? [
-          {
-            ref: row.ref,
-            files: value.files.map((file) => withThread(file, row)),
-          },
-        ]
-      : [];
-  });
-  if (lead && leadFiles.length > 0) {
-    const row = byKey.get(threadKey(lead));
-    if (row)
-      observations.push({ ref: lead, files: leadFiles.map((file) => withThread(file, row)) });
-  }
-  const removed = reads.flatMap(({ id, value }) => (value.status === "missing" ? [id] : []));
-  for (const [key, files] of Object.entries(index)) {
-    if (byKey.has(key)) continue;
-    const thread = files[0]?.thread;
-    if (!thread) continue;
-    const source = history.find(({ scope }) => scope.environmentId === thread.ref.environmentId);
-    if (
-      source?.removed?.has(thread.ref.threadId) ||
-      (source?.complete &&
-        source.scope.projectIds.includes(thread.projectId) &&
-        !source.known.has(thread.ref.threadId))
-    ) {
-      removed.push(key);
-    }
-  }
-
-  const next = mergeFileIndex(index, observations, removed);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keep file metadata across bounded snapshots and page reloads.
-  useEffect(() => {
-    if (next !== index) {
-      saveFileIndex(next);
-      // oxlint-disable-next-line react/set-state-in-effect -- Reflect the device index just written, including when storage is disabled.
-      setIndex(next);
-    }
-  }, [index, next]);
-
-  const files = (showFiles ? threads : []).flatMap((row) =>
-    (next[threadKey(row.ref)] ?? noFiles).map((file) => ({
-      ...withThread(file, row),
-      ...(row.thread.pinnedAt !== null && file.asset && describeFile(file).category === "docs"
+    if (!row || value.status !== "ready") return [];
+    const { ref, thread } = row;
+    return value.files.map((file) => ({
+      ...file,
+      thread: { ref, projectId: thread.projectId, title: thread.title },
+      ...(thread.pinnedAt !== null && file.asset && describeFile(file).category === "docs"
         ? { pinned: true }
         : {}),
-    })),
-  );
-  const affected = (status: Snapshot["status"]) => [
-    ...new Set<EnvironmentId>(
+    }));
+  });
+  const machinesThatAre = (status: Snapshot["status"]) => [
+    ...new Set(
       reads.flatMap(({ id, value }) =>
         value.status === status ? [parseThreadKey(id).environmentId] : [],
       ),
     ),
   ];
-  const offline = affected("offline");
-  const unavailable = affected("unavailable");
+  const older = reads.some(({ value }) => value.status === "ready" && value.older);
   return {
-    files: distinctSpaceFiles(files),
+    files,
+    /** Whether `files` is every file, rather than what could be read so far. */
+    complete:
+      !older &&
+      (showFiles || keys.length === 0) &&
+      reads.every(({ value }) => value.status === "ready"),
+    older,
     loading: reads.some(({ value }) => value.status === "loading"),
-    offline,
-    unavailable,
-    known: showFiles || !threads.some((row) => snapshotKey(row).length > 0),
+    offline: machinesThatAre("offline"),
+    unavailable: machinesThatAre("unavailable"),
     retry: () => {
       for (const { snapshot, value } of reads) {
         if (value.status === "unavailable" || value.status === "offline")

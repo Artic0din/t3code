@@ -1,5 +1,3 @@
-import { threadKey } from "@t3tools/client-runtime/state/entities";
-
 import {
   CheckpointId,
   CheckpointRef,
@@ -14,9 +12,9 @@ import { expect, it } from "vite-plus/test";
 
 import { makeThreadProjectionFixture } from "../../test-fixtures";
 import { fixtureTime, local } from "../fixtures.test-support";
-import { filesFromThread, mergeFileIndex } from "./spaceInventory";
+import { filesFromThread } from "./spaceInventory";
 
-it("S19: indexes stored attachments and links the newest checkpoint's changed file to its turn", () => {
+it("S19: lists stored attachments and links the newest checkpoint's changed file to its turn", () => {
   const threadId = ThreadId.make("release");
   const runId = RunId.make("verification");
   const timestamp = DateTime.makeUnsafe(fixtureTime);
@@ -80,23 +78,4 @@ it("S19: indexes stored attachments and links the newest checkpoint's changed fi
       change: { ref: { environmentId: local, threadId }, runId, path: "notes/changes.md" },
     }),
   ]);
-});
-
-it("retains the older file after the bounded snapshot moves on and prunes only removed chats", () => {
-  const ref = { environmentId: local, threadId: ThreadId.make("lead") };
-  const peer = { environmentId: local, threadId: ThreadId.make("peer") };
-  const first = { id: "archive", name: "archive.csv", updatedAt: fixtureTime };
-  const next = { id: "recent", name: "recent.csv", updatedAt: "2026-02-01T00:00:00.000Z" };
-  const index = mergeFileIndex(
-    {},
-    [
-      { ref, files: [first] },
-      { ref: peer, files: [next] },
-    ],
-    [],
-  );
-  const after = mergeFileIndex(index, [{ ref, files: [next] }], []);
-  expect(after[threadKey(ref)]).toEqual([next, first]);
-  expect(mergeFileIndex(after, [{ ref, files: [] }], [])).toBe(after);
-  expect(mergeFileIndex(after, [], [threadKey(ref)])).toEqual({ [threadKey(peer)]: [next] });
 });

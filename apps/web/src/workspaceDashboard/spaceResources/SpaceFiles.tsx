@@ -146,7 +146,13 @@ function FileTile({
   );
 }
 
-function FilesGallery({ files }: { readonly files: readonly SpaceFile[] }) {
+function FilesGallery({
+  files,
+  counted,
+}: {
+  readonly files: readonly SpaceFile[];
+  readonly counted: boolean;
+}) {
   const [filter, setFilter] = useState<FileFilter>("all");
   const [galleryLimit, setGalleryLimit] = useState(galleryPageSize);
   const [changesLimit, setChangesLimit] = useState(changesPageSize);
@@ -228,9 +234,11 @@ function FilesGallery({ files }: { readonly files: readonly SpaceFile[] }) {
         <section>
           <h2 className="mb-2 flex items-baseline gap-2 text-sm font-semibold">
             Media &amp; files{" "}
-            <span className="text-xs font-normal tabular-nums text-muted-foreground">
-              {gallery.length + recent.length}
-            </span>
+            {counted ? (
+              <span className="text-xs font-normal tabular-nums text-muted-foreground">
+                {gallery.length + recent.length}
+              </span>
+            ) : null}
           </h2>
           <div
             role="group"
@@ -257,7 +265,7 @@ function FilesGallery({ files }: { readonly files: readonly SpaceFile[] }) {
                   }
                 }}
               >
-                {filters[value]} <span className="tabular-nums">{count}</span>
+                {filters[value]} {counted ? <span className="tabular-nums">{count}</span> : null}
               </button>
             ))}
           </div>
@@ -333,6 +341,7 @@ export function SpaceFiles({
   resources,
   files,
   loading = false,
+  older = false,
   offline = [],
   unavailable = [],
   retry,
@@ -340,6 +349,8 @@ export function SpaceFiles({
   readonly resources: SpaceResourceState;
   readonly files?: readonly SpaceFile[];
   readonly loading?: boolean;
+  /** Whether chats hold older files than `files` lists. */
+  readonly older?: boolean;
   readonly offline?: readonly string[];
   readonly unavailable?: readonly string[];
   readonly retry?: () => void;
@@ -383,14 +394,19 @@ export function SpaceFiles({
         </Button>
       ) : null}
       {entries.length > 0 && resources.status !== "loading" ? (
-        <FilesGallery key={JSON.stringify([environmentId, projectId])} files={entries} />
-      ) : !loadingFiles && !retryFiles ? (
+        <FilesGallery
+          key={JSON.stringify([environmentId, projectId])}
+          files={entries}
+          counted={!older}
+        />
+      ) : !loadingFiles && !retryFiles && !older ? (
         <p className="text-sm text-muted-foreground">
           {resources.status === "ready" && resources.data.notConnected?.includes("files")
             ? "Not connected"
             : "No files yet."}
         </p>
       ) : null}
+      {older ? <p className="text-sm text-muted-foreground">Older files aren't listed.</p> : null}
     </>
   );
 }

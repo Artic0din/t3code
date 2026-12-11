@@ -1,4 +1,5 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { GitRefName, RunId, ThreadId, type ThreadPullRequestLink } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { expect, it } from "vite-plus/test";
@@ -274,6 +275,49 @@ it("merges one repository's checkouts on several machines into one Space", () =>
   ).toBe(true);
 });
 
+it("retires a remembered lead only once it is unpinned and replaced", () => {
+  const owner = project("app", local, "My App");
+  const old = shell("Release planning", owner, { createdAt: later, settledAt: later });
+  const remembered = new Set([threadKey({ environmentId: local, threadId: old.id })]);
+  const lead = shell("My App lead", owner, { createdAt: date });
+  const child = shell("Settled child", owner, {
+    settledAt: date,
+    lineage: { rootThreadId: lead.id, parentThreadId: lead.id, relationshipToParent: "subagent" },
+  });
+  const listed = (threads: readonly (typeof old)[]) => {
+    const [space] = deriveWorkspace(
+      [owner],
+      threads,
+      now,
+      undefined,
+      undefined,
+      null,
+      remembered,
+    ).spaces;
+    return {
+      lead: space?.lead?.thread.id,
+      retired: space?.retiredLeads.map((row) => row.thread.id),
+      children: space?.leadChildren.map((row) => row.thread.id),
+      others: space?.otherChats.map((row) => row.thread.id),
+    };
+  };
+  expect(listed([old, lead, child])).toEqual({
+    lead: lead.id,
+    retired: [old.id],
+    children: [child.id],
+    others: [],
+  });
+  const open = { ...old, settledAt: null };
+  expect(listed([open])).toEqual({ lead: undefined, retired: [], children: [], others: [old.id] });
+  const pinned = { ...lead, pinnedAt: fixtureTime, pinOrderKey: "a0" };
+  expect(listed([pinned, { ...open, pinnedAt: fixtureTime, pinOrderKey: "a1" }])).toEqual({
+    lead: lead.id,
+    retired: [],
+    children: [],
+    others: [old.id],
+  });
+});
+
 it("drops only the dismissed request from a thread and its Space", () => {
   const own = project("own");
   const asking = shell("Asking", own, { pendingRuntimeRequest: summary("first", "user_input") });
@@ -291,47 +335,76 @@ it("drops only the dismissed request from a thread and its Space", () => {
   expect(deriveWorkspace([own], [askingAgain], now, isHidden).waiting).toHaveLength(1);
 });
 
-it("chooses the newest-created eligible named lead and lets an explicit pin win", () => {
-  const owner = project("atlas", local, "Atlas");
-  const named = (id: string, overrides: Parameters<typeof shell>[2]) =>
-    shell("Atlas lead", owner, { id: ThreadId.make(id), ...overrides });
-  const old = named("old", { createdAt: date, updatedAt: later });
-  const next = named("next", { createdAt: DateTime.makeUnsafe(now), updatedAt: date });
-  const settled = named("settled", { createdAt: later, updatedAt: later, settledAt: later });
-  const snoozed = named("snoozed", { createdAt: later, snoozedAt: date, snoozedUntil: later });
-  const archived = named("archived", { createdAt: later, archivedAt: date });
-  const rows = [old, next, settled, snoozed, archived];
-  const result = deriveWorkspace([owner], rows, now).spaces[0];
-  expect(result?.lead?.thread.id).toBe(next.id);
-  expect(result?.otherChats.map(({ thread }) => thread.id)).toContain(old.id);
-  const pin = shell("Manual lead", owner, { pinnedAt: date, settledAt: later });
-  const sameTitle = shell(pin.title, owner, { id: ThreadId.make("same-title") });
-  const pinned = deriveWorkspace([owner], [...rows, pin, sameTitle], now).spaces[0];
-  expect(pinned?.lead?.thread.id).toBe(pin.id);
-  expect(pinned?.otherChats.map(({ thread }) => thread.id)).toContain(sameTitle.id);
+const early = DateTime.makeUnsafe("2025-12-30T00:00:00.000Z");
+const recent = DateTime.makeUnsafe("2025-12-31T00:00:00.000Z");
+const leadsOf = (threads: ReturnType<typeof shell>[], owner = project("app", local, "My App")) => {
+  const [space] = deriveWorkspace([owner], threads, now).spaces;
+  return {
+    lead: space?.lead?.thread.id,
+    retired: space?.retiredLeads.map((row) => row.thread.id),
+    chats: space?.otherChats.map((row) => row.thread.id),
+  };
+};
+
+it("takes a Space's lead from its name when nothing is pinned", () => {
+  const owner = project("app", local, "My App");
+  const named = shell("my-app Lead", owner, { createdAt: early });
+  const plain = shell("Lead generation form", owner, { createdAt: recent });
+  expect(leadsOf([plain, named])).toEqual({ lead: named.id, retired: [], chats: [plain.id] });
+
+  const pinned = shell("Anything", owner, { pinnedAt: date, createdAt: early });
+  expect(leadsOf([named, pinned]).lead).toBe(pinned.id);
+
+  const helper = shell("Lead", owner, {
+    lineage: { rootThreadId: plain.id, parentThreadId: plain.id, relationshipToParent: "subagent" },
+  });
+  expect(leadsOf([plain, helper]).lead).toBeUndefined();
 });
 
-it("keeps settled descendants of a retired lead and excludes inactive unrelated forks", () => {
-  const owner = project("atlas", local, "Atlas");
-  const retired = shell("Atlas lead", owner, {
-    settledAt: later,
+it("lists only the new lead after a rollover", () => {
+  const owner = project("app", local, "My App");
+  const name = "My App lead";
+  const old = { id: ThreadId.make("old"), createdAt: early };
+  const next = { id: ThreadId.make("next"), createdAt: recent };
+  const rolledOver = { lead: next.id, retired: [old.id], chats: [] };
+
+  expect(leadsOf([shell(name, owner, old), shell(name, owner, next)])).toEqual(rolledOver);
+  // Settling the old one changes it last, which must not bring it back.
+  const settled = {
+    ...old,
+    settledAt: date,
+    settledOverride: "settled" as const,
     updatedAt: later,
-    createdAt: date,
+  };
+  expect(leadsOf([shell(name, owner, settled), shell(name, owner, next)])).toEqual(rolledOver);
+  expect(
+    leadsOf([shell("Captain", owner, old), shell("Captain", owner, { ...next, pinnedAt: date })]),
+  ).toEqual(rolledOver);
+  // Until the pin moves, it holds, and the new chat stays in reach.
+  expect(
+    leadsOf([shell(name, owner, { ...old, pinnedAt: date }), shell(name, owner, next)]),
+  ).toEqual({ lead: old.id, retired: [], chats: [next.id] });
+  // Once the new one is put away, the one it replaced is the lead again.
+  const away = { ...next, settledAt: date, settledOverride: "settled" as const };
+  expect(leadsOf([shell(name, owner, old), shell(name, owner, away)])).toEqual({
+    lead: old.id,
+    retired: [],
+    chats: [],
   });
-  const next = shell("Atlas lead", owner, { id: ThreadId.make("next"), createdAt: later });
-  const peer = shell("Independent", owner);
-  const fork = (title: string, parent: typeof peer, state: Parameters<typeof shell>[2]) =>
-    shell(title, owner, {
-      forkedFrom: { type: "run", threadId: parent.id, runId: RunId.make("fork-source") },
-      ...state,
-    });
-  const child = fork("Retired lead child", retired, { settledAt: later });
-  const settled = fork("Ordinary settled fork", peer, { settledAt: later });
-  const snoozed = fork("Ordinary snoozed fork", peer, { snoozedAt: date, snoozedUntil: later });
-  const space = deriveWorkspace([owner], [retired, next, peer, child, settled, snoozed], now)
-    .spaces[0];
-  expect(space?.lead?.thread.id).toBe(next.id);
-  expect(space?.leadChildren.map(({ thread }) => thread.id)).toEqual([child.id]);
-  expect(space?.otherChats.map(({ thread }) => thread.id)).toEqual([peer.id]);
-  expect(space?.threads.map(({ thread }) => thread.id)).toContain(retired.id);
+});
+
+it("keeps a replaced lead's work and requests", () => {
+  const owner = project("app", local, "My App");
+  const old = shell("Lead", owner, {
+    id: ThreadId.make("old"),
+    createdAt: early,
+    pendingRuntimeRequest: summary("ask", "user_input"),
+  });
+  const child = shell("Child", owner, {
+    lineage: { rootThreadId: old.id, parentThreadId: old.id, relationshipToParent: "subagent" },
+  });
+  const next = shell("Lead", owner, { id: ThreadId.make("next"), createdAt: recent });
+  const [space] = deriveWorkspace([owner], [old, child, next], now).spaces;
+  expect(space?.leadChildren.map((row) => row.thread.id)).toEqual([child.id]);
+  expect(space?.waiting.map((row) => row.thread.id)).toEqual([old.id]);
 });

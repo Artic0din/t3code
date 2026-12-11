@@ -1,100 +1,121 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { useContext } from "react";
-import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { parseProjectKey, projectKey } from "@t3tools/client-runtime/state/entities";
-import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
-import * as Option from "effect/Option";
+import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
+import { threadFamilyRead, type ThreadFamilyRead } from "@t3tools/client-runtime/state/threads";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { useContext, useEffect } from "react";
 
+import { environmentPresentations } from "../state/presentation";
 import { environmentShell } from "../state/shell";
-import { olderSettledThreads } from "../state/threads";
+import { olderSettledThreads, threadFamilies } from "../state/threads";
 import type { Space } from "./model";
+
+type Scope = { readonly environmentId: EnvironmentId; readonly projectIds: readonly ProjectId[] };
 
 // The native reader stops at the end of the shelf, including short pages and read failures.
 const allPages = Number.MAX_SAFE_INTEGER;
 
-function projectScopes(keys: readonly string[]) {
-  const grouped = new Map<EnvironmentId, ProjectId[]>();
-  for (const key of keys) {
-    const { environmentId, projectId } = parseProjectKey(key);
-    const ids = grouped.get(environmentId);
-    if (ids) ids.push(projectId);
-    else grouped.set(environmentId, [projectId]);
-  }
-  return [...grouped].map(([environmentId, projectIds]) => ({
-    environmentId,
-    projectIds,
-  }));
-}
-
-const historyAtom = Atom.family((key: string) => {
-  const [keys, enabled] = JSON.parse(key) as readonly [readonly string[], boolean];
-  const scopes = projectScopes(keys);
+const machinesAtom = Atom.family((key: string) => {
+  const [scopes, leads, showOlder] = JSON.parse(key) as [Scope[], string[], boolean];
   return Atom.make((get) =>
     scopes.map((scope) => {
       const { environmentId, projectIds } = scope;
-      const state = AsyncResult.getOrElse(
-        get(environmentShell.stateAtom(environmentId)),
-        () => null,
-      );
-      const snapshot = state && Option.getOrNull(state.snapshot);
-      const cut = snapshot?.olderSettled;
-      const older = enabled ? get(olderSettledThreads.olderSettledAtom(environmentId)) : null;
-      const hasOlder = older
-        ? projectIds.some((projectId) => (older.counts.get(projectId) ?? 0) > 0)
-        : cut?.counts.some(({ projectId, count }) => count > 0 && projectIds.includes(projectId));
-      const pages =
-        enabled && hasOlder ? get(olderSettledThreads.pagesAtom(scope, allPages)) : undefined;
-      const known = new Set<ThreadId>();
-      for (const thread of snapshot?.threads ?? []) {
-        if (projectIds.includes(thread.projectId)) known.add(thread.id);
+      const reads = leads
+        .map(parseThreadKey)
+        .filter((lead) => lead.environmentId === environmentId)
+        .map(({ threadId }): ThreadFamilyRead =>
+          threadFamilyRead(get(threadFamilies.familyAtom(environmentId, threadId))),
+        );
+      const older = get(olderSettledThreads.olderSettledAtom(environmentId));
+      const hasOlder = projectIds.some((id) => (older?.counts.get(id) ?? 0) > 0);
+      if (hasOlder) {
+        const shell = AsyncResult.getOrElse(
+          get(environmentShell.stateAtom(environmentId)),
+          () => null,
+        );
+        // Until this session's first snapshot, T3 reports its pages as ready with no more to read.
+        const pages =
+          showOlder && shell?.generation
+            ? get(olderSettledThreads.pagesAtom(scope, allPages)).status
+            : "pending";
+        reads.push(pages === "ready" ? "settled" : pages);
       }
-      const baseIds = new Set(snapshot?.threads.map(({ id }) => id));
-      const threads = (pages?.reads ?? []).flatMap((page) => {
-        if (page.snapshotSequence < (cut?.asOfSequence ?? 0)) return [];
-        return page.threads.flatMap((thread) => {
-          if (
-            baseIds.has(thread.id) ||
-            (state?.removedAt.get(thread.id) ?? -1) > page.snapshotSequence
-          )
-            return [];
-          known.add(thread.id);
-          baseIds.add(thread.id);
-          return presentThreadShell(environmentId, thread);
-        });
-      });
-      return {
-        scope,
-        known,
-        removed: state?.removedAt,
-        threads,
-        loading: pages?.status === "pending",
-        unavailable: pages?.status === "failed",
-        hasUnloaded: hasOlder === true && (pages?.status !== "ready" || pages.frontier !== null),
-        complete:
-          state?.status === "live" &&
-          (!hasOlder || (pages?.status === "ready" && pages.frontier === null)),
-      };
+      const phase = get(environmentPresentations.connectionPhaseAtom(environmentId));
+      const reachable = phase === "connected" || phase === "connecting" || phase === "reconnecting";
+      const status = reads.every((read) => read === "settled")
+        ? "ready"
+        : !reachable
+          ? "offline"
+          : reads.includes("pending")
+            ? "loading"
+            : "unavailable";
+      return { scope, hasOlder, status } as const;
     }),
   );
 });
 
-export function useSpaceHistory(space: Space | undefined, enabled: boolean) {
-  const keys = (space?.copies ?? [])
-    .map((copy) =>
-      projectKey({
-        environmentId: copy.environmentId,
-        projectId: copy.id,
-      }),
-    )
-    .sort();
-  const history = useAtomValue(historyAtom(JSON.stringify([keys, enabled])));
+/**
+ * Loads the chats T3's thread list leaves out: the idle subagents of a Space's leads and, when
+ * `showOlder` is set, its older settled chats. They arrive through the list like any other chat.
+ */
+export function useSpaceHistory(space: Space | undefined, showOlder: boolean) {
   const registry = useContext(RegistryContext);
+  const copies = space?.copies ?? [];
+  const scopes = [...new Set(copies.map((copy) => copy.environmentId))].map(
+    (environmentId): Scope => ({
+      environmentId,
+      projectIds: copies.flatMap((copy) => (copy.environmentId === environmentId ? copy.id : [])),
+    }),
+  );
+  const leads = [...(space?.lead ? [space.lead] : []), ...(space?.retiredLeads ?? [])]
+    .map(({ ref }) => threadKey(ref))
+    .sort();
+  const machines = useAtomValue(machinesAtom(JSON.stringify([scopes, leads, showOlder])));
+
+  const leadsKey = JSON.stringify(leads);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts the leads' families into T3's thread list while the Space is open
+  useEffect(() => {
+    const releases = (JSON.parse(leadsKey) as string[])
+      .map(parseThreadKey)
+      .map(({ environmentId, threadId }) =>
+        threadFamilies.mount(registry, environmentId, threadId),
+      );
+    return () => {
+      for (const release of releases) release();
+    };
+  }, [registry, leadsKey]);
+
+  const olderKey = JSON.stringify(
+    machines.flatMap(({ hasOlder, scope }) => (showOlder && hasOlder ? [scope] : [])),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts older settled chats into T3's thread list while they are shown
+  useEffect(() => {
+    const releases = (JSON.parse(olderKey) as Scope[]).map((scope) =>
+      threadFamilies.mountRows(
+        registry,
+        scope.environmentId,
+        olderSettledThreads.rowsKey(scope, allPages),
+        olderSettledThreads.pageRowsAtom(scope, allPages),
+      ),
+    );
+    return () => {
+      for (const release of releases) release();
+    };
+  }, [registry, olderKey]);
+
+  const machinesThatAre = (status: (typeof machines)[number]["status"]) =>
+    machines.flatMap((machine) => (machine.status === status ? [machine.scope.environmentId] : []));
   return {
-    history,
+    ready: machines.every(({ status }) => status === "ready"),
+    loading: machines.some(({ status }) => status === "loading"),
+    offline: machinesThatAre("offline"),
+    unavailable: machinesThatAre("unavailable"),
     retry: () => {
-      for (const { scope, unavailable } of history) {
-        if (unavailable) olderSettledThreads.retryPages(registry, scope, allPages);
+      for (const { scope, status } of machines) {
+        if (status === "unavailable") olderSettledThreads.retryPages(registry, scope, allPages);
+      }
+      for (const { environmentId, threadId } of leads.map(parseThreadKey)) {
+        threadFamilies.refresh(registry, environmentId, threadId);
       }
     },
   };

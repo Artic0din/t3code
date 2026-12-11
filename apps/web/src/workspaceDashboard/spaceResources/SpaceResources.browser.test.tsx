@@ -1,13 +1,19 @@
-import { RunId, ThreadId, type ScopedProjectRef } from "@t3tools/contracts";
+import { MessageId, RunId, ThreadId, type ScopedProjectRef } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, fakeTimers, render } from "../../../test/render";
 import { fixtureProject, fixtureResources, otherEnvironment } from "./fixtures.test-support";
+import { makeThreadProjectionFixture } from "../../test-fixtures";
 import { SpaceFiles, SpaceMeetings, useSpaceResources, type SpaceResourceData } from "./index";
+import { filesFromThread } from "./spaceInventory";
 
 const asset = vi.hoisted(() => ({ url: "" }));
 vi.mock("/src/assets/assetUrls.ts", () => ({
-  useAssetUrlState: () => ({ _tag: "Success", url: asset.url }),
+  useAssetUrlState: (_environmentId: unknown, resource: { readonly disposition?: string }) => ({
+    _tag: "Success",
+    url: asset.url + (resource.disposition ? `/${resource.disposition}` : ""),
+  }),
 }));
 
 function Panels({
@@ -344,6 +350,61 @@ it("rejects an attachment whose response type disagrees with its file type", asy
   await screen.getByRole("button", { name: file.name }).click();
   await expect.element(screen.getByText("Preview unavailable.")).toBeVisible();
   await expect.element(screen.getByRole("cell", { name: "Ready" })).not.toBeInTheDocument();
+});
+
+it.each([
+  ["checklist.html", "text/html", "<h1>Release checklist</h1><script>alert(1)</script>"],
+  [
+    "diagram.svg",
+    "image/svg+xml",
+    '<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>',
+  ],
+])("previews a chat's %s attachment without running it", async (name, mimeType, body) => {
+  const threadId = ThreadId.make("release");
+  const when = DateTime.makeUnsafe("2026-11-03T10:00:00.000Z");
+  const files = filesFromThread(
+    { environmentId: fixtureProject.environmentId, threadId },
+    {
+      ...makeThreadProjectionFixture(),
+      messages: [
+        {
+          id: MessageId.make("prompt"),
+          threadId,
+          runId: null,
+          nodeId: null,
+          role: "user",
+          createdBy: "user",
+          creationSource: "web",
+          text: "",
+          attachments: [{ type: "file", id: name, name, mimeType, sizeBytes: body.length }],
+          streaming: false,
+          createdAt: when,
+          updatedAt: when,
+        },
+      ],
+    },
+  );
+  // T3's server sends a script-capable type as a download unless it was asked for inline.
+  asset.url = "/__attachment";
+  using _fetch = vi.spyOn(window, "fetch").mockImplementation(async (input) => {
+    const type = String(input).endsWith("/inline") ? mimeType : "application/octet-stream";
+    return new Response(body, { headers: { "content-type": type } });
+  });
+  await using screen = await render(
+    <SpaceFiles resources={{ status: "disconnected", project: fixtureProject }} files={files} />,
+  );
+  await screen.getByRole("button", { name }).click();
+  const preview = screen.getByRole("region", { name: "File preview" });
+  if (mimeType === "text/html") {
+    await vi.waitFor(() => {
+      const frame = preview.element().querySelector("iframe");
+      expect(frame?.srcdoc).toContain("<h1>Release checklist</h1>");
+      expect(frame?.srcdoc).not.toContain("<script");
+      expect(frame?.getAttribute("sandbox")).toBe("");
+    });
+  } else {
+    await expect.element(preview.getByRole("img", { name })).toBeVisible();
+  }
 });
 
 it("S19: labels each diff by file and chat and pages back through recent changes", async () => {
