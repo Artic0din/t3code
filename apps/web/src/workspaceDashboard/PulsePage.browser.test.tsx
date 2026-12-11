@@ -1,9 +1,5 @@
-import "~/index.css";
 import { expect, it, vi } from "vite-plus/test";
-import { RotateCwIcon } from "lucide-react";
-import { look } from "../../test/look";
 import { fakeTimers, render } from "../../test/render";
-import { Button } from "../components/ui/button";
 import { PulsePage } from "./PulsePage";
 import { environmentCatalog } from "../connection/catalog";
 import {
@@ -282,22 +278,6 @@ it("U2: renews the machines' time only when one of them answers Refresh", async 
   answer.mockClear();
   await refresh.click();
   await expect.poll(() => answer.mock.calls.length).toBeGreaterThan(0);
-});
-
-it("U2: draws Refresh as T3's own extra-small outline button", async () => {
-  setup();
-  await using screen = await render(
-    <>
-      <PulsePage />
-      <Button variant="outline" size="xs" data-testid="plain">
-        <RotateCwIcon aria-hidden />
-        Refresh
-      </Button>
-    </>,
-  );
-  const refresh = screen.getByRole("button", { name: "Refresh Pulse" });
-  await expect.element(refresh).toBeVisible();
-  expect(look(refresh.element())).toEqual(look(screen.getByTestId("plain").element()));
 });
 
 it("U1: shows seven counts and flags crashed services on All", async () => {

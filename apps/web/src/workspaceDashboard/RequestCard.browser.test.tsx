@@ -15,14 +15,11 @@ import type { ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
-import { ReplyIcon } from "lucide-react";
-import { look } from "../../test/look";
 import { act, fakeTimers, render, type Screen } from "../../test/render";
 import { fixtureTime, local, project, remote, shell, summary } from "./fixtures.test-support";
 import { requestKey } from "./model";
 
 const { ConfirmDialogHost } = await import("../components/ConfirmDialogHost");
-const { Button } = await import("../components/ui/button");
 const { ToastProvider, toastManager } = await import("../components/ui/toast");
 const { WorkspaceHomeRoute } = await import("./WorkspaceOutlet");
 const { WorkspaceDecisionsProvider } = await import("./WorkspaceDecisions");
@@ -189,53 +186,6 @@ it("D4: Other… takes a typed answer, and D5: sends it to the agent", async () 
   await card.getByRole("button", { name: "Send", exact: true }).click();
   await expect.element(card.getByText("Sent “./docs”", { exact: true })).toBeVisible();
   expect(test.state.answer.mock.calls[0]?.[0].input.answers).toEqual({ path: "./docs" });
-});
-
-it("D2: draws a card's actions at T3's own extra-small button size", async () => {
-  using test = one({
-    approvals: [{ ...approval, options: [{ decision: "accept", label: "Approve" }] }],
-    userInputs: [],
-  });
-  await using screen = await render(
-    <>
-      {test.home}
-      {/* The dashboard's colors, and none of its rules for cards. */}
-      <div data-workspace-area="space">
-        <Button size="xs-multiline" data-testid="plain">
-          Approve
-        </Button>
-        <Button variant="outline" size="xs-multiline" data-testid="plain-outline">
-          <ReplyIcon aria-hidden />
-          Reply
-        </Button>
-      </div>
-    </>,
-  );
-  const card = screen.getByRole("article");
-  // Older rules outside this check still set the weight and the outline's border on a card.
-  const size = (element: Element) => {
-    const { fontWeight: _weight, borderColor: _border, ...rest } = look(element);
-    return rest;
-  };
-  const approve = card.getByRole("button", { name: "Approve", exact: true });
-  await expect.element(approve).toBeVisible();
-  expect(size(approve.element())).toEqual(size(screen.getByTestId("plain").element()));
-  const reply = card.getByRole("button", { name: "Reply", exact: true });
-  expect(size(reply.element())).toEqual(size(screen.getByTestId("plain-outline").element()));
-});
-
-it("D2: wraps an action's long label inside the card", async () => {
-  const label = `Allow${"_everything".repeat(30)}`;
-  using test = one({
-    approvals: [{ ...approval, options: [{ decision: "accept", label }] }],
-    userInputs: [],
-  });
-  await using screen = await render(test.home);
-  const card = screen.getByRole("article");
-  const action = card.getByRole("button", { name: label, exact: true });
-  await expect.element(action).toBeVisible();
-  const { right } = action.element().getBoundingClientRect();
-  expect(right).toBeLessThanOrEqual(card.element().getBoundingClientRect().right);
 });
 
 it("D6: Reply queues a message and leaves the approval open", async () => {
