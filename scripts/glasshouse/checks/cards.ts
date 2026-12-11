@@ -1,6 +1,6 @@
 // D1-D10: cards for live questions and approvals.
 import { appCheck, assert, type Tools } from "../harness.ts";
-import { CHOICES, COMMAND, FILE, QUESTION } from "../fake-agent.ts";
+import { CHOICES, COMMAND, FILE, PROMPTS, QUESTION } from "../fake-agent.ts";
 import * as find from "../selectors.ts";
 
 const press = (t: Tools, title: string, name: string | RegExp) =>
@@ -90,8 +90,11 @@ appCheck("cards/answers-reach-agent", async (t) => {
 });
 
 appCheck("cards/reply-is-a-message", async (t) => {
-  const thread = await t.asks(t.world.projects.dune, "Reply to me");
-  const reply = "Use the smaller simulator";
+  const thread = await t.thread(t.world.projects.dune, "Reply to me", PROMPTS.command, "asking");
+  const reply = `Use the smaller simulator for ${thread.title}`;
+  const received = () =>
+    t.backend.agentLog().filter((entry) => entry.type === "prompt" && entry.prompt.includes(reply))
+      .length;
   await t.open();
   await press(t, thread.title, /^Reply/);
   const card = find.card(t.page, thread.title);
@@ -100,9 +103,18 @@ appCheck("cards/reply-is-a-message", async (t) => {
     .getByRole("button", { name: /send|reply/i })
     .last()
     .click();
+  // T3 declines a request when an ordinary message arrives.
   await t.pause(1_500);
-  const answers = JSON.stringify(t.answers(thread));
-  assert(!/reject|cancel/.test(answers), "a reply refuses what the agent asked for");
+  const shell = await t.backend.shellOf(thread.threadId);
+  assert(
+    shell?.pendingRuntimeRequest && t.answers(thread).length === 0,
+    "a reply answers what the agent asked for",
+  );
+  await t.open();
+  await press(t, thread.title, "Approve");
+  await t.eventually(() => received() > 0, "the reply did not reach the agent", 10_000);
+  await t.pause(1_500);
+  assert(received() === 1, `the reply reached the agent ${received()} times`);
   await t.open(t.threadPath(thread));
   await t.see(t.page.getByText(reply), "the reply in the chat, like any other message");
 });

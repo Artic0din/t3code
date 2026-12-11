@@ -95,9 +95,10 @@ feedCheck("pulse/phone", async (t) => {
 
 const LOCAL = "local";
 const REMOTE = "bench";
+export const SIMULATOR = "Pocket One";
 
 /** Two machines' simulators, one of which a chat is using. */
-function devices(t: Tools): Wire {
+export function devices(t: Tools): Wire {
   const { plain } = t.world.threads;
   const device = (hostId: string, id: string, platform: string, name: string, booted: boolean) => ({
     hostId,
@@ -124,7 +125,7 @@ function devices(t: Tools): Wire {
           { ...host, id: REMOTE, kind: "ssh", label: "Bench Mac" },
         ],
         devices: [
-          device(LOCAL, "sim-1", "ios", "Pocket One", true),
+          device(LOCAL, "sim-1", "ios", SIMULATOR, true),
           device(LOCAL, "sim-2", "android", "Pocket Two", false),
           device(REMOTE, "sim-3", "ios", "Bench Tablet", true),
         ],
@@ -146,7 +147,7 @@ function devices(t: Tools): Wire {
 appCheck("pulse/simulators-across-machines", async (t) => {
   await t.wire(devices(t));
   await openPulse(t, "Devices");
-  for (const text of ["Pocket One", "Pocket Two", "Bench Mac", "Bench Tablet"]) {
+  for (const text of [SIMULATOR, "Pocket Two", "Bench Mac", "Bench Tablet"]) {
     await t.see(main(t).getByText(text), `"${text}"`);
   }
 });
@@ -156,7 +157,7 @@ appCheck("pulse/holder-opens-thread", async (t) => {
   await t.wire(devices(t));
   await openPulse(t, "Devices");
   await t.click(
-    part(t, "Pocket One", plain.title).getByRole("link", { name: plain.title }),
+    part(t, SIMULATOR, plain.title).getByRole("link", { name: plain.title }),
     "the chat that uses the simulator",
   );
   await t.page.waitForURL(`**${t.threadPath(plain)}`);

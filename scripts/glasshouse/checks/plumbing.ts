@@ -1,7 +1,9 @@
 // L: how the dashboard plugs into T3.
 import { appCheck, assert, recordCheck, sourceCheck } from "../harness.ts";
+import { CHANGED_FILE } from "../fake-agent.ts";
 import * as find from "../selectors.ts";
 import { changedStockFiles, git, STOCK_COMMIT } from "../stack.ts";
+import { devices, SIMULATOR } from "./pulse.ts";
 
 const DASHBOARD = "apps/web/src/workspaceDashboard/";
 const lines = (text: string) => text.split("\n").filter(Boolean);
@@ -96,15 +98,23 @@ recordCheck("plumbing/private-https-feeds", ({ feedsConfigured }) => {
 });
 
 appCheck("plumbing/feedless-says-offline", async (t) => {
+  const main = find.main(t.page);
   t.withoutFeeds();
+  await t.wire(devices(t));
   await t.open();
   await t.see(find.card(t.page, t.world.threads.command.title), "Home's cards without a feed");
-  await t.open(t.spacePath(t.world.projects.atlas));
+  await t.open(t.spacePath(t.world.projects.borealis));
   await t.click(find.spaceTab(t.page, "Files"), "the Files tab");
-  await t.see(find.main(t.page).getByText(/unavailable|offline/i), "that files are offline");
+  // Without a feed there are still the files an agent changed.
+  await t.see(
+    main.getByText(CHANGED_FILE).or(main.getByText(/unavailable|offline|not connected/i)),
+    "files, or that they are offline",
+  );
   await t.open("/pulse");
   for (const tab of ["Devices", "Wallets", "Analytics"]) {
     await t.click(find.pulseTab(t.page, tab), `Pulse's ${tab} tab`);
-    await t.see(find.main(t.page).getByText(/offline/i), `that ${tab} is offline`);
+    await t.see(main.getByText(/offline|not connected/i), `that ${tab} is offline`);
   }
+  await t.click(find.pulseTab(t.page, "Devices"), "Pulse's Devices tab");
+  await t.see(main.getByText(SIMULATOR), "the simulators, which need no feed");
 });

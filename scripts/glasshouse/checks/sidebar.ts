@@ -123,8 +123,10 @@ appCheck("sidebar/space-opens-lead", async (t) => {
 appCheck("sidebar/hover-opens-overview", async (t) => {
   await t.open();
   const icon = find.sidebar(t.page).getByRole("link", { name: "Open Atlas overview" });
+  // It may not exist at all until the row is hovered.
   const opacity = () =>
-    icon.evaluate((node) => {
+    icon.evaluateAll(([node]) => {
+      if (!node) return 0;
       let value = node.checkVisibility() ? 1 : 0;
       for (let at: Element | null = node; at; at = at.parentElement) {
         value *= Number(getComputedStyle(at).opacity);
@@ -196,14 +198,43 @@ async function choose(t: Tools, thread: Thread, action: string) {
 appCheck("sidebar/instant-archive-and-delete", async (t) => {
   const archived = await t.thread(t.world.projects.dune, "Archive me", "Say hello");
   const deleted = await t.thread(t.world.projects.dune, "Delete me", "Say hello");
-  // The server never hears of it, so only an instant change can show.
+  let isServerDeaf = true;
   await t.wire({
     up: (frame) =>
-      dispatches(frame, "thread.archive") || dispatches(frame, "thread.delete") ? null : frame,
+      isServerDeaf && (dispatches(frame, "thread.archive") || dispatches(frame, "thread.delete"))
+        ? null
+        : frame,
   });
+  const removeBoth = async () => {
+    await t.open();
+    await t.gone(await choose(t, archived, "Archive thread"), "the archived chat", 1_500);
+    await t.gone(await choose(t, deleted, "Delete"), "the deleted chat", 1_500);
+  };
+  // The server never hears of it, so only an instant change can show.
+  await removeBoth();
+
+  isServerDeaf = false;
+  await removeBoth();
+  await t.eventually(async () => {
+    const kept = await t.backend.shellOf(archived.threadId);
+    const lost = await t.backend.shellOf(deleted.threadId);
+    return (!kept || kept.archivedAt) && (!lost || lost.deletedAt);
+  }, "the server never heard of the archive and the delete");
   await t.open();
-  await t.gone(await choose(t, archived, "Archive thread"), "the archived chat", 1_500);
-  await t.gone(await choose(t, deleted, "Delete"), "the deleted chat", 1_500);
+  await t.see(find.recentRow(t.page, "Check the icons"), "Recents");
+  // The page first shows what it remembers, then what the server says.
+  await t.pause(1_000);
+  for (const { title } of [archived, deleted]) {
+    await t.gone(find.recentRow(t.page, title), `"${title}", after a reload`);
+  }
+  await t.page.goto(`${t.stack.origin}/settings/archived`);
+  await t.click(t.page.getByRole("button", { name: `Unarchive ${archived.title}` }), "Unarchive");
+  await t.eventually(
+    async () => (await t.backend.shellOf(archived.threadId))?.archivedAt === null,
+    "Unarchive does nothing",
+  );
+  await t.open();
+  await t.see(find.recentRow(t.page, archived.title), "the chat that was unarchived");
 });
 
 appCheck("sidebar/rolls-back-on-refusal", async (t) => {

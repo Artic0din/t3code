@@ -1,9 +1,9 @@
 // S: Spaces.
-import type { Project } from "../backend.ts";
-import { CHANGED_FILE } from "../fake-agent.ts";
-import { CATCH_UP, FILES, MEETING, spaceFeed } from "../feeds.ts";
+import type { Project, Thread } from "../backend.ts";
+import { CHANGED_FILE, PROMPTS } from "../fake-agent.ts";
+import { CATCH_UP, FILES, MEETING, PDF_WORDS, spaceFeed } from "../feeds.ts";
 import { appCheck, assert, feedCheck, type Tools } from "../harness.ts";
-import { AUTOMATION, OLD_PULL_REQUEST, PULL_REQUEST } from "../seed.ts";
+import { AUTOMATION, PULL_REQUEST } from "../seed.ts";
 import * as find from "../selectors.ts";
 
 const AGE = /just now|\bnow\b|\d+\s?(s|m|h|d|sec|min|hr)\b|ago/i;
@@ -249,11 +249,51 @@ appCheck("spaces/upload-pipeline", async (t) => {
 });
 
 appCheck("spaces/survives-rollover", async (t) => {
-  const { retiredChild } = t.world.threads;
-  await openSpace(t, t.world.projects.borealis, "PRs");
-  await t.see(row(t, OLD_PULL_REQUEST.title), "the pull request of the lead that retired");
-  await t.click(find.spaceTab(t.page, "Chats"), "Chats");
-  await t.see(row(t, retiredChild.title), "the thread of the lead that retired");
+  const { dune } = t.world.projects;
+  const { backend } = t;
+  const pin = (thread: Thread) =>
+    backend.dispatch({ type: "thread.pin", threadId: thread.threadId, orderKey: "a2" });
+  serveSpace(t, dune);
+  const first = await t.thread(dune, "Dune lead", PROMPTS.change);
+  await pin(first);
+  const child = await backend.fork(first, "Write the dune notes");
+  t.adopt(child);
+  const pull = { number: 51, title: "Dune map", additions: 3, deletions: 1 };
+  await backend.linkPullRequest(first, pull);
+
+  const contents = {
+    Files: async () =>
+      (await find.main(t.page).innerText()).match(/[\w -]+\.(md|svg|csv|html|wav|pdf)\b/g) ?? [],
+    PRs: () => chatOrder(t, [pull.title]),
+    Chats: () => chatOrder(t, [child.title]),
+  };
+  const tabs = Object.entries(contents);
+  const read = async (list: () => Promise<ReadonlyArray<string>>) =>
+    [...new Set(await list())].toSorted().join(", ");
+  await openSpace(t, dune);
+  const before = new Map<string, string>();
+  for (const [tab, list] of tabs) {
+    await t.click(find.spaceTab(t.page, tab), tab);
+    await t.eventually(async () => {
+      before.set(tab, await read(list));
+      return before.get(tab);
+    }, `the Space has no ${tab} of its first lead`);
+  }
+
+  const next = await t.thread(dune, "Dune lead", "Take over");
+  await backend.dispatch({ type: "thread.unpin", threadId: first.threadId });
+  await pin(next);
+  const badge = (thread: Thread) => row(t, thread.title).getByText("Lead", { exact: true });
+  await t.see(badge(next), "the new lead");
+  await t.gone(badge(first), "the first lead as the lead");
+  for (const [tab, list] of tabs) {
+    await t.click(find.spaceTab(t.page, tab), tab);
+    let after = "";
+    await t
+      .eventually(async () => (after = await read(list)) === before.get(tab), "")
+      .catch(() => undefined);
+    assert(after === before.get(tab), `${tab} was "${before.get(tab)}", and is "${after}" now`);
+  }
 });
 
 appCheck("spaces/old-lead-leaves", async (t) => {
@@ -341,8 +381,14 @@ feedCheck("spaces/inline-previews", async (t) => {
   await t.see(preview.frameLocator("iframe").getByText("Preview heading"), "the HTML page");
   await open(FILES.audio);
   await t.see(preview.locator("audio, [aria-label*=lay]"), "the audio player");
+  const audio = preview.locator("audio").first();
+  await audio.evaluate((node) => (node as HTMLAudioElement).play().catch(() => undefined));
+  await t.eventually(
+    () => audio.evaluate((node) => (node as HTMLAudioElement).currentTime > 0),
+    "the audio does not play",
+  );
   await open(FILES.pdf);
-  await t.see(preview.locator("iframe, embed, object, canvas"), "the PDF", 8_000);
+  await t.see(preview.getByText(PDF_WORDS), "the PDF's words", 8_000);
 });
 
 feedCheck("spaces/type-filter", async (t) => {

@@ -95,11 +95,27 @@ export const FILES = {
   video: "walkthrough.mp4",
 };
 
-/** One silent 8-bit sample: the smallest WAV a browser accepts. */
-const WAV = Buffer.from("UklGRiUAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQEAAACA", "base64");
-const PDF = Buffer.from(
-  "%PDF-1.1\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 72 72]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF",
+/** Two seconds of silence: 8-bit samples, 8,000 a second. */
+const SAMPLES = Buffer.alloc(16_000, 128);
+const WAV_HEAD = Buffer.from(
+  "UklGRgAAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=",
+  "base64",
 );
+WAV_HEAD.writeUInt32LE(36 + SAMPLES.length, 4);
+WAV_HEAD.writeUInt32LE(SAMPLES.length, 40);
+const WAV = Buffer.concat([WAV_HEAD, SAMPLES]);
+export const PDF_WORDS = "Signed by the whole team";
+const PDF_PAGE = `BT /F1 14 Tf 20 100 Td (${PDF_WORDS}) Tj ET`;
+const PDF = Buffer.from(`%PDF-1.1
+1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj
+3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]/Resources<</Font<</F1 5 0 R>>>>/Contents 4 0 R>>endobj
+4 0 obj<</Length ${PDF_PAGE.length}>>stream
+${PDF_PAGE}
+endstream endobj
+5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj
+trailer<</Root 1 0 R>>
+%%EOF`);
 export const FEED_MEDIA: Readonly<
   Record<string, { readonly type: string; readonly body: Buffer }>
 > = {
