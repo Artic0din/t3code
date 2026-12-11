@@ -158,7 +158,7 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
         {tab === "chats" && chats.length === 0 && <p>No active chats</p>}
         {tab === "prs" && pullRequests.length === 0 && <p>No open pull requests</p>}
         {tab === "overview" && space ? (
-          <section>
+          <section className="empty:hidden">
             {space.waiting.length > 0 || decisions.length > 0 ? (
               <SectionHeading count={space.waiting.length + openDecisions}>
                 Waiting on you

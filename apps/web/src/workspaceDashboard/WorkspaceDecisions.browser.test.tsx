@@ -188,6 +188,32 @@ it("D8: a reply the host accepted but never acknowledged is one message after a 
   expect([...messages.values()]).toEqual(["Use the tall cover."]);
 });
 
+it("D8: an unsent reply outlasts its suggestion, until it is discarded", async () => {
+  const changes: Record<string, unknown> = {};
+  using test = home(changes);
+  test.state.reply.mockReturnValue(Effect.fail(new LostAnswer({ message: "Closed." })));
+  await using screen = await render(test.page);
+  const card = screen.getByRole("article", { name: "Which cover?" });
+  await card.getByRole("button", { name: "Other…" }).click();
+  await card.getByRole("textbox", { name: "Reply" }).fill("Use the tall cover.");
+  await card.getByRole("button", { name: "Review reply" }).click();
+  await card.getByRole("button", { name: "Confirm and send" }).click();
+  await expect.element(card.getByRole("alert")).toHaveTextContent("Couldn’t send message");
+  await screen.unmount();
+
+  changes.resolvedAt = Date.UTC(2100, 0);
+  await using reloaded = await render(test.page);
+  const unsent = reloaded.getByRole("article", { name: "Cover design" });
+  await expect.element(unsent.getByText("Use the tall cover.")).toBeVisible();
+  await expect
+    .element(unsent.getByRole("link", { name: "Open chat" }))
+    .toHaveAttribute("href", "/local/Cover%20design");
+  await expect.element(card).not.toBeInTheDocument();
+  await expect.element(reloaded.getByText("No pending requests")).not.toBeInTheDocument();
+  await unsent.getByRole("button", { name: "Discard reply" }).click();
+  await expect.element(reloaded.getByText("No pending requests")).toBeVisible();
+});
+
 it("D10: a suggestion dismissed with a reason and D11: a note can be undone", async () => {
   using test = home();
   await using screen = await render(test.page);

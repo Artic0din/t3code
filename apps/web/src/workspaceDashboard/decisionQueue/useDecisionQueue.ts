@@ -366,7 +366,8 @@ export function useDecisionQueue({
         const current = checkAvailable(card);
         const { key, scope, title } = current;
         const revision = decisionRevision(current);
-        const clientRequestId = claimSend(key, { text, revision, seen });
+        const pending = claimSend(key, { text, scope, revision }, seen);
+        const { clientRequestId } = pending;
         await whileSending(inFlight.current, key, async () => {
           try {
             const result = await sendHandoff({ scope, cardId: key, clientRequestId, text });
@@ -375,9 +376,7 @@ export function useDecisionQueue({
             }
             record(current, { type: "sent", messageId: result.messageId, title }, clientRequestId);
           } catch (failure) {
-            if (isRefused(failure)) {
-              writePendingSend(key, { clientRequestId, text, revision, refused: true });
-            }
+            if (isRefused(failure)) writePendingSend(key, { ...pending, refused: true });
             throw failure;
           }
           // Without its receipt, a reload would offer the card again, and only this ID stops a repeat.
@@ -389,6 +388,8 @@ export function useDecisionQueue({
     },
   };
   return {
+    /** False until the feed has been read once. */
+    loaded: feed?.path === feedPath,
     cards,
     history,
     actions,

@@ -5,6 +5,7 @@ export {
   type DecisionQueueActions,
   type UseDecisionQueueOptions,
 } from "./useDecisionQueue";
+export { usePendingSends, writePendingSend, type PendingSend } from "./pendingSend";
 export {
   decisionAnchor,
   dismissReasons,

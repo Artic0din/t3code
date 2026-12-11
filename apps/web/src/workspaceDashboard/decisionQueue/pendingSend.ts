@@ -12,11 +12,19 @@ const pendingSend = Schema.Struct({
   clientRequestId: Schema.String,
   text: Schema.String,
   at: Schema.Number,
+  scope: Schema.optionalKey(
+    Schema.Struct({
+      environmentId: Schema.String,
+      projectId: Schema.String,
+      threadId: Schema.String,
+    }),
+  ),
   /** The chat, and the version of its decision, the reply was written for. */
   revision: Schema.optionalKey(Schema.String),
   /** The host turned this ID down, so the reply needs a new one. */
   refused: Schema.optionalKey(Schema.Boolean),
 });
+export type PendingSend = typeof pendingSend.Type;
 const sends = Schema.Record(Schema.String, pendingSend);
 const none: typeof sends.Type = {};
 
@@ -25,10 +33,7 @@ export function usePendingSends() {
   return useLocalStorage(storageKey, none, sends)[0];
 }
 
-export function writePendingSend(
-  cardKey: string,
-  send: Omit<typeof pendingSend.Type, "at"> | null,
-) {
+export function writePendingSend(cardKey: string, send: Omit<PendingSend, "at"> | null) {
   writeLocalStorageValue(
     storageKey,
     ({ [cardKey]: _, ...others }) =>
@@ -44,18 +49,20 @@ export function writePendingSend(
  */
 export function claimSend(
   cardKey: string,
-  { text, revision, seen }: { text: string; revision: string; seen: string | undefined },
-): string {
+  reply: Pick<PendingSend, "text" | "scope"> & { readonly revision: string },
+  seen: string | undefined,
+): Omit<PendingSend, "at"> {
   const read = () => readLocalStorageValue(storageKey, none, sends)[cardKey];
   const saved = read();
-  const same = saved?.text === text && saved.revision === revision;
+  const same = saved?.text === reply.text && saved.revision === reply.revision;
   if (saved && !same && saved.clientRequestId !== seen) {
     throw new Error("Another window has an unsent reply to this decision. Check that one first.");
   }
   const clientRequestId = same && !saved.refused ? saved.clientRequestId : randomUUID();
-  writePendingSend(cardKey, { clientRequestId, text, revision });
+  const send = { ...reply, clientRequestId };
+  writePendingSend(cardKey, send);
   if (read()?.clientRequestId !== clientRequestId) {
     throw new Error("Couldn’t save the reply on this device, so it wasn’t sent.");
   }
-  return clientRequestId;
+  return send;
 }

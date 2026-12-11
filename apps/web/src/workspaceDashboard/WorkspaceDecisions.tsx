@@ -22,10 +22,13 @@ import {
   DecisionFeedTrouble,
   HandoffRefused,
   useDecisionQueue,
+  usePendingSends,
+  writePendingSend,
   type DecisionHandoff,
   type DecisionCardView,
   type DecisionQueueActions,
   type OpenDecisionCard,
+  type PendingSend,
 } from "./decisionQueue";
 import { offerUndo } from "./dismissals";
 import { spaceHolds, type Space } from "./model";
@@ -115,6 +118,50 @@ export function useWorkspaceDecisions(spaces: readonly Space[]) {
         return [];
       return [{ card, space, thread, actions: queue.actions }];
     }) ?? []
+  );
+}
+
+/** Replies that may not have arrived, by the key of a card that is no longer shown. */
+export function useUnsentDecisionReplies(shown: readonly { readonly card: DecisionCardView }[]) {
+  const queue = useContext(WorkspaceDecisions);
+  const sends = usePendingSends();
+  if (!queue?.loaded) return [];
+  const keys = new Set(shown.map(({ card }) => card.key));
+  return Object.entries(sends).filter(([key]) => !keys.has(key));
+}
+
+export function UnsentDecisionReply({
+  cardKey,
+  send: { text, scope, refused },
+}: {
+  readonly cardKey: string;
+  readonly send: PendingSend;
+}) {
+  const ref =
+    scope && scopeThreadRef(EnvironmentId.make(scope.environmentId), ThreadId.make(scope.threadId));
+  const title = (ref && readThreadShell(ref)?.title) ?? "Unsent reply";
+  return (
+    <article aria-label={title} data-decision-card="">
+      <header>
+        <h3>{title}</h3>
+      </header>
+      <div data-decision-body="">
+        <p role="alert">
+          {refused ? "Couldn’t send the reply." : "Couldn’t confirm the reply was sent."}
+        </p>
+        <p data-decision-draft="">{text}</p>
+        <div data-decision-actions="">
+          {ref && (
+            <Link to="/$environmentId/$threadId" params={buildThreadRouteParams(ref)}>
+              Open chat
+            </Link>
+          )}
+          <button type="button" onClick={() => writePendingSend(cardKey, null)}>
+            Discard reply
+          </button>
+        </div>
+      </div>
+    </article>
   );
 }
 

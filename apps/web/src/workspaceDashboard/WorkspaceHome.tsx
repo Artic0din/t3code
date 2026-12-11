@@ -2,8 +2,10 @@
 import { ThreadRows } from "./WorkspaceThreadRows";
 import {
   ProjectDecision,
+  UnsentDecisionReply,
   useDismissals,
   useHiddenDecisions,
+  useUnsentDecisionReplies,
   useWorkspaceDecisions,
   WorkspaceDecisionTrouble,
 } from "./WorkspaceDecisions";
@@ -55,6 +57,7 @@ export function WorkspaceHome() {
           ? "Good evening,"
           : "Good evening";
   const decisions = useWorkspaceDecisions(spaces);
+  const unsentReplies = useUnsentDecisionReplies(decisions);
   const openDecisions = decisions.filter((row) => row.card.status === "open");
   const requests = useHandledRequests(
     waiting,
@@ -158,9 +161,11 @@ export function WorkspaceHome() {
                   mark={<SpaceMark project={space.project} />}
                 />
               ))}
-              {index.length + requests.unsent.length + decisions.length === 0 && (
-                <p data-home-empty-requests="">No pending requests</p>
-              )}
+              {unsentReplies.map(([key, send]) => (
+                <UnsentDecisionReply key={key} cardKey={key} send={send} />
+              ))}
+              {index.length + requests.unsent.length + decisions.length + unsentReplies.length ===
+                0 && <p data-home-empty-requests="">No pending requests</p>}
               {hiddenCount > 0 ? (
                 <button
                   type="button"

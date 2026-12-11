@@ -84,7 +84,9 @@ export function RequestReceipt({
     <RequestOutcomeCard outcome={outcome} anchor={anchor} focused={focused}>
       <div data-workspace-request-receipt="">
         {undelivered ? (
-          <p role="alert">{`Couldn’t confirm the agent got ${label || "your answer"}.`}</p>
+          <p role="alert" className="text-destructive-foreground">
+            {`Couldn’t confirm the agent got ${label || "your answer"}.`}
+          </p>
         ) : outcome.status === "sent" ? (
           <p role="status">
             <CheckIcon aria-hidden />
