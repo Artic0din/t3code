@@ -678,7 +678,7 @@ export function PulsePage() {
                 <span> · Pulse feed · {feedStatus}</span>
               )}
             </div>
-            <Button variant="outline" size="sm" aria-label="Refresh Pulse" onClick={refresh}>
+            <Button variant="outline" size="xs" aria-label="Refresh Pulse" onClick={refresh}>
               <RotateCwIcon aria-hidden />
               Refresh
             </Button>

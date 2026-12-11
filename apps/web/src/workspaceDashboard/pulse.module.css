@@ -40,6 +40,7 @@ header + .pulse-canvas > .pulse-content {
 .pulse-intro {
   justify-content: space-between;
   gap: 12px;
+  min-height: 28px;
   margin: 1px 0 13px;
   font-size: 14.5px;
   color: var(--pulse-muted);
@@ -76,20 +77,6 @@ header + .pulse-canvas > .pulse-content {
   width: 12px;
   height: 12px;
   flex-shrink: 0;
-}
-.pulse-intro button svg {
-  width: 14px;
-  height: 14px;
-}
-.pulse-intro button {
-  height: 28px;
-  border-radius: 8px;
-  margin-block: -3px 3px;
-  padding-inline: 11px;
-  border-color: var(--pulse-rule);
-  font-size: 12.5px;
-  font-weight: 400;
-  box-shadow: none;
 }
 .pulse-nav {
   width: fit-content;
