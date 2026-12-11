@@ -14,6 +14,7 @@ import { ProjectDecision, useHiddenDecisions, useWorkspaceDecisions } from "./Wo
 import { decisionAnchor } from "./decisionQueue";
 import { SpaceCatchUp, SpaceFiles, SpaceMeetings, useSpaceResources } from "./spaceResources";
 import { SpaceAutomations } from "./SpaceAutomations";
+import { useSpaceMenu } from "./useSpaceMenu";
 import { scopedThreadKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
@@ -30,8 +31,11 @@ import {
   ChevronDownIcon,
   HouseIcon,
   LayoutGridIcon,
+  PinIcon,
+  PinOffIcon,
   PlusIcon,
   SearchIcon,
+  SettingsIcon,
   SquarePenIcon,
   ZapIcon,
 } from "lucide-react";
@@ -48,6 +52,8 @@ import { EnvironmentMachineIcon } from "../components/EnvironmentMachineIcon";
 import { WorkspacePageContainer } from "../components/WorkspacePageContainer";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { PullRequestGlyph } from "../components/pullRequest/pullRequestIcons";
+import { Button } from "../components/ui/button";
+import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { SidebarInset, SidebarTrigger } from "../components/ui/sidebar";
 import { isElectron } from "../env";
 import { useNowMinute } from "../hooks/useNowMinute";
@@ -147,6 +153,7 @@ function CompactSpaceLink({
 }) {
   const gt = useGT();
   const machine = useEnvironment(space.latestMachine);
+  const { menuProps } = useSpaceMenu(space);
   const details = (
     <>
       <SpaceMark project={space.project} />
@@ -169,7 +176,12 @@ function CompactSpaceLink({
   );
   if (showActivity || !space.lead) {
     return (
-      <Link data-home-space-row="" to="/spaces/$environmentId/$projectId" params={space.ref}>
+      <Link
+        data-home-space-row=""
+        to="/spaces/$environmentId/$projectId"
+        params={space.ref}
+        {...menuProps}
+      >
         {details}
         {!showActivity && space.waiting.length > 0 ? (
           <i data-home-attention-dot="" aria-label={gt`Needs me`} />
@@ -178,7 +190,7 @@ function CompactSpaceLink({
     );
   }
   return (
-    <div data-home-rail-space="">
+    <div data-home-rail-space="" {...menuProps}>
       <Link
         data-home-space-row=""
         to="/$environmentId/$threadId"
@@ -846,10 +858,13 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
     >
       <div data-space-detail="">
         <header data-space-heading="">
-          <h1>
-            {space && <SpaceMark project={space.project} />}
-            {title}
-          </h1>
+          <div data-space-title="">
+            <h1>
+              {space && <SpaceMark project={space.project} />}
+              {title}
+            </h1>
+            {space && <SpaceActions space={space} />}
+          </div>
           {space && (
             <p data-space-chips="">
               {space.pinned && (
@@ -1073,12 +1088,48 @@ function SectionHeading({
   );
 }
 
+function SpaceActions({ space }: { readonly space: Space }) {
+  const gt = useGT();
+  const { canPin, togglePin, openSettings } = useSpaceMenu(space);
+  const name = space.project.title;
+  const pinLabel = space.pinned ? gt`Unpin ${{ name }}` : gt`Pin ${{ name }}`;
+  const settingsLabel = gt`Project settings`;
+  return (
+    <div data-space-actions="">
+      {canPin && (
+        <SharedTooltipTrigger
+          label={pinLabel}
+          render={
+            <Button size="icon-sm" variant="ghost-muted" aria-label={pinLabel} onClick={togglePin}>
+              {space.pinned ? <PinOffIcon /> : <PinIcon />}
+            </Button>
+          }
+        />
+      )}
+      <SharedTooltipTrigger
+        label={settingsLabel}
+        render={
+          <Button
+            size="icon-sm"
+            variant="ghost-muted"
+            aria-label={settingsLabel}
+            onClick={openSettings}
+          >
+            <SettingsIcon />
+          </Button>
+        }
+      />
+    </div>
+  );
+}
+
 function SpaceRow({ space }: { readonly space: Space }) {
   const gt = useGT();
   const machine = useEnvironment(space.latestMachine);
+  const { menuProps } = useSpaceMenu(space);
   const open = space.openPullRequests.length;
   return (
-    <li>
+    <li {...menuProps}>
       <Link to="/spaces/$environmentId/$projectId" params={space.ref}>
         <span data-home-project-mark="">
           <SpaceMark project={space.project} />
