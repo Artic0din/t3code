@@ -46,6 +46,8 @@ import { dashboardApprovalOptions, ApprovalDetails } from "./RequestApproval";
 import { DismissRequest } from "./RequestDismiss";
 import {
   describeRequest,
+  isCurrent,
+  readOutcome,
   replyKey as keyOfReply,
   sendOnce,
   useRequestOutcomes,
@@ -147,12 +149,21 @@ export function RequestCard({
     draft && replySent && lastReply.at >= draft.at && lastText === draft.text.trim() ? null : draft;
   const replyDisabled = !canOperate || replyStatus === "sending" || replyStatus === "unconfirmed";
 
+  /** Whether another window has begun sending this answer. */
+  function isBeingSent() {
+    const stored = readOutcome(key);
+    if (stored?.status !== "sending" || !isCurrent(stored, Date.now())) return false;
+    // One that was cut off is drawn as unconfirmed.
+    return answerStatus !== "unconfirmed" || stored.at !== answer?.at;
+  }
+
   function setAside(status: "dismissed" | "handled") {
+    const previous = readOutcome(key);
     writeOutcome(key, { ...describeRequest(request), status });
     hide(key);
     offerUndo(status === "dismissed" ? "Dismissed" : "Marked handled", () => {
       hide(key, 0);
-      writeOutcome(key, null);
+      writeOutcome(key, previous ?? null);
       dismissals?.restore(new Set([requestCardId(request)]));
     });
   }
@@ -252,7 +263,10 @@ export function RequestCard({
           data-workspace-request-utility=""
           aria-label="Mark handled"
           disabled={answerStatus === "sending"}
-          onClick={() => setAside("handled")}
+          onClick={() => {
+            if (isBeingSent()) setDismissing(false);
+            else setAside("handled");
+          }}
         >
           <CheckIcon aria-hidden />
         </button>
@@ -261,6 +275,10 @@ export function RequestCard({
         {dismissing ? (
           <DismissRequest
             onDismiss={(reason, note) => {
+              if (isBeingSent()) {
+                setDismissing(false);
+                return;
+              }
               try {
                 dismissals?.dismiss(requestFeedCard(request), reason, note);
               } catch (error) {

@@ -49,6 +49,7 @@ export function useSendReply() {
               message: { messageId, role: "user", text, attachments: [] },
               runtimeMode: thread.runtimeMode,
               interactionMode: thread.interactionMode,
+              ...(thread.modelSelection ? { modelSelection: thread.modelSelection } : {}),
               // A message sent now would make T3 decline the approval, so it waits for the turn to end.
               dispatchMode: "queue",
             },

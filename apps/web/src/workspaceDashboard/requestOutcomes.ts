@@ -69,7 +69,7 @@ const UNSENT_MS = 86_400_000;
 
 const isDispatchError = Schema.is(OrchestrationV2DispatchCommandError);
 
-function isCurrent({ kind, status, at }: RequestOutcome, now: number) {
+export function isCurrent({ kind, status, at }: RequestOutcome, now: number) {
   const done = status === "sent" || status === "dismissed" || status === "handled";
   // The user's own words wait until they are sent or discarded.
   if (kind === "reply" && !done) return true;
@@ -85,15 +85,18 @@ export function readOutcome(key: string): RequestOutcome | undefined {
   return readLocalStorageValue(outcomesStorageKey, none, outcomes)[key];
 }
 
-export function writeOutcome(key: string, value: Omit<RequestOutcome, "at"> | null) {
+export function writeOutcome(
+  key: string,
+  value: (Omit<RequestOutcome, "at"> & { readonly at?: number }) | null,
+) {
   const now = Date.now();
   writeLocalStorageValue(
     outcomesStorageKey,
     ({ [key]: _, ...others }) =>
       Object.fromEntries(
-        Object.entries(value ? { ...others, [key]: { ...value, at: now } } : others).filter(
-          ([, entry]) => isCurrent(entry, now),
-        ),
+        Object.entries(
+          value ? { ...others, [key]: { ...value, at: value.at ?? now } } : others,
+        ).filter(([, entry]) => isCurrent(entry, now)),
       ),
     none,
     outcomes,
