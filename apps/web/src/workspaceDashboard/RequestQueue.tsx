@@ -14,7 +14,7 @@ function keyAnchor(key: string) {
   );
 }
 
-export function requestAnchor(request: RequestNominee) {
+export function requestAnchor(request: Parameters<typeof requestKey>[0]) {
   return keyAnchor(requestKey(request));
 }
 

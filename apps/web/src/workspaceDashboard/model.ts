@@ -65,6 +65,8 @@ export interface Space {
 
 export interface Workspace {
   readonly spaces: readonly Space[];
+  /** Every chat, including those in no Space. */
+  readonly threads: readonly WorkspaceThread[];
   readonly running: readonly WorkspaceThread[];
   readonly waiting: readonly RequestNominee[];
   readonly hidden: readonly RequestNominee[];
@@ -371,5 +373,5 @@ export function deriveWorkspace(
       projectKey(left.ref).localeCompare(projectKey(right.ref)),
   );
 
-  return { spaces, running: [...working], waiting, hidden };
+  return { spaces, threads: rows, running: [...working], waiting, hidden };
 }

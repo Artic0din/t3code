@@ -3,6 +3,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import {
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2GetShellSnapshotError,
+  RunId,
   RuntimeRequestId,
   ThreadId,
   type OrchestrationV2Command,
@@ -472,7 +473,7 @@ it.each([
   await vi.waitFor(() => expect(sent()).toHaveLength(2));
 });
 
-it("N4: clears what was answered from the list and the count at once, as Home does", async () => {
+it("N4: an answered item leaves the count at once, shows as handed off while its chat works, then goes", async () => {
   vi.stubEnv("VITE_WORKSPACE_DECISIONS_PATH", "/v1/decisions");
   const details = vi.spyOn(environmentThreadDetails, "pendingRequestsAtom").mockReturnValue(
     Atom.make({
@@ -493,7 +494,13 @@ it("N4: clears what was answered from the list and the count at once, as Home do
       pendingRuntimeRequest: summary("ok", "command"),
     });
     const cover = shell("Cover design", borealis, { id: ThreadId.make("cover") });
-    // The server goes on listing the request throughout.
+    const run = (requested: string) => ({
+      status: "running" as const,
+      latestRunId: RunId.make(requested),
+      latestRunRequestedAt: DateTime.makeUnsafe(requested),
+    });
+    const before = run("2026-01-01T00:00:00.000Z");
+    const after = run("2126-01-01T00:00:00.000Z");
     await using app = await openApp({
       threads: [answered, cover],
       decisions: [
@@ -520,14 +527,51 @@ it("N4: clears what was answered from the list and the count at once, as Home do
     await card("Ship it").getByRole("button", { name: "Approve" }).click();
     await expect.element(home.getByText("One thing is ready for you.")).toBeVisible();
     await expect.element(needsMe.getByText("1", { exact: true })).toBeVisible();
-    await expect.element(needsMe.getByRole("link")).toHaveTextContent("Which cover?Borealis");
+    // The server still lists the request.
+    const link = new RegExp(`^/spaces/${ENVIRONMENT_ID}/atlas#request-`);
+    const items = () =>
+      needsMe
+        .getByRole("link")
+        .elements()
+        .map((item) => item.textContent);
+    const handedOff = ["Ship itAtlas · Handed off", "Which cover?Borealis"];
+    expect(items()).toEqual(handedOff);
+    expect(app.hrefs("Needs me")[0]).toMatch(link);
+    expect(app.recents()).toEqual(["Cover design"]);
+    await serve([chat("Ship it", "answered", before), cover]);
+    expect(items()).toEqual(handedOff);
+    expect(app.hrefs("Needs me")[0]).toMatch(link);
+    await serve([chat("Ship it", "answered"), cover]);
+    expect(items()).toEqual(["Which cover?Borealis"]);
     expect(app.recents().toSorted()).toEqual(["Cover design", "Ship it"]);
+    // Work the user asks for later isn't the answer's.
+    await serve([chat("Ship it", "answered", after), cover]);
+    expect(items()).toEqual(["Which cover?Borealis"]);
 
     await card("Which cover?").getByRole("button", { name: "Short" }).click();
     await card("Which cover?").getByRole("button", { name: "Confirm and send" }).click();
     await expect.element(home.getByText("Zero things are ready for you.")).toBeVisible();
     await expect.element(needsMe.getByText("All caught up")).toBeVisible();
-    await expect.element(needsMe.getByRole("link")).not.toBeInTheDocument();
+    expect(items()).toEqual([]);
+    await serve([answered, shell("Cover design", borealis, { id: cover.id, ...before })]);
+    expect(items()).toEqual(["Ship itAtlas · Handed off", "Which cover?Borealis · Handed off"]);
+    await expect.element(needsMe.getByText("All caught up")).not.toBeInTheDocument();
+
+    await serve([chat("Ship it", "answered", before), cover]);
+    expect(items()).toEqual(["Ship itAtlas · Handed off"]);
+    const store = "t3code:workspace-request-outcomes:v1";
+    const [[key, outcome]] = Object.entries<{ at: number }>(
+      JSON.parse(localStorage.getItem(store)!),
+    ) as [[string, { at: number }]];
+    const keep = (changes: object) =>
+      act(() => {
+        localStorage.setItem(store, JSON.stringify({ [key]: { ...outcome, ...changes } }));
+        window.dispatchEvent(new StorageEvent("storage", { key: store }));
+      });
+    await keep({ at: outcome.at - 16 * 60_000 });
+    expect(items()).toEqual([]);
+    await keep({ status: "dismissed" });
+    expect(items()).toEqual([]);
   } finally {
     details.mockRestore();
     vi.unstubAllEnvs();

@@ -22,7 +22,7 @@ const keyOf = (thread: EnvironmentThreadShell) =>
 /** The chats the sidebar lists nowhere else, pinned ones first, then the latest. */
 export function useRecents(
   spaces: readonly Space[],
-  waiting: Space["waiting"],
+  waiting: readonly Pick<Space["waiting"][number], "ref">[],
   openKey: string | null,
 ) {
   const shells = useQuietThreadShells();
