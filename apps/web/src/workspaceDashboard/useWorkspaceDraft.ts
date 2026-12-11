@@ -1,4 +1,4 @@
-import type { EnvironmentId, ScopedProjectRef, ThreadId } from "@t3tools/contracts";
+import type { ScopedProjectRef } from "@t3tools/contracts";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { useRouter } from "@tanstack/react-router";
 import { sortScopedProjectsForSidebar } from "../components/Sidebar.logic";
@@ -28,13 +28,11 @@ export function useWorkspaceDraft(projectRef?: ScopedProjectRef) {
     (defaultProject && scopeProjectRef(defaultProject.environmentId, defaultProject.id));
 
   /** The draft's composer mounts after its route. A user who leaves first finds the files later. */
-  async function attachOnceShown(
-    environmentId: EnvironmentId,
-    { draftId, threadId }: { readonly draftId: DraftId; readonly threadId: ThreadId },
-    files: File[],
-  ) {
-    while (useComposerDraftStore.getState().getDraftSession(draftId)) {
-      if (composer?.current?.attachFilesToThread({ environmentId, threadId }, files)) return;
+  async function attachOnceShown(draftId: DraftId, files: File[]) {
+    for (;;) {
+      // Read on each try: the draft can move to another machine meanwhile.
+      const draft = useComposerDraftStore.getState().getDraftSession(draftId);
+      if (!draft || composer?.current?.attachFilesToThread(draft, files)) return;
       const shown = resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
       await new Promise<void>((resolve) => {
         if (shown?.kind === "draft" && shown.draftId === draftId) {
@@ -55,7 +53,7 @@ export function useWorkspaceDraft(projectRef?: ScopedProjectRef) {
       if (!destination) return null;
       const opened = await handleNewThread(destination, prompt ? { prompt } : undefined);
       if (opened && files.length > 0) {
-        void attachOnceShown(destination.environmentId, opened, files);
+        void attachOnceShown(opened.draftId, files);
       }
       return opened;
     },
