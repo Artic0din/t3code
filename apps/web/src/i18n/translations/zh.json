@@ -8306,7 +8306,6 @@
   "e1ee7933d7e81c9e": "错误报告",
   "dc51ec5b41e61ba0": "首页",
   "a1c2e064ead9e88d": "无法新建会话",
-  "c9f0735ef91f895b": "项目仍然可用，请再次尝试打开草稿。",
   "b3036052b23a9f21": "无法打开链接",
   "967eb96bfc72256f": ["请重新连接 ", ["label"], " 以设置其提供方。"],
   "e005ab50ede7a5e6": "连接一个环境以设置其提供方。",
@@ -21643,5 +21642,75 @@
   "ca834f7ebabb9f37": [["label"], "：", ["accounts"], " 个账号共已用 ", ["used"], "%"],
   "39b83a62239554fc": "将用量限制进度条方向重置为默认值",
   "1d28859f957f9a4b": "已用",
-  "4817dcff4ca87b3a": ["此时应已用 ", ["elapsed"], "%"]
+  "4817dcff4ca87b3a": ["此时应已用 ", ["elapsed"], "%"],
+  "057ad4362d640299": "无法发送回复。",
+  "338dc545ef7cc355": ["父聊天：", ["title"]],
+  "0aa918573f1177aa": "审批详情",
+  "35b1710c9efe3f04": ["第 ", ["index"], " 个问题，共 ", ["total"], " 个"],
+  "2809aeaf6482b9b8": "你的回答",
+  "13bf9789a6242ea3": "已发送",
+  "9c6425bfbbebf750": "其他回答…",
+  "8227a19bd72b9a2e": "空间不可用",
+  "e64e2987298bb3db": ["#", ["number"]],
+  "7e8e778d6aadb259": ["主聊天：", ["title"]],
+  "77b072c232cf7402": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " 个开放的 PR"],
+        "other": [["count"], " 个开放的 PR"]
+      }
+    ]
+  ],
+  "4f63b4353aab2c8a": "没有待处理的请求",
+  "400e30bd193fb0a4": "空间",
+  "c65c2a6cb7eb6951": "打开主聊天",
+  "8fb5dc6d2bdb7546": "固定一个聊天，将其设为主聊天。",
+  "b1ce6149856a7fd3": "等待你的回复",
+  "c3824ab403a3989c": "已委派的聊天",
+  "c77ec8f8b79b3143": "其他聊天",
+  "067814544a04f638": "Allow this request permanently?",
+  "fcbb2c39e07941fe": "Handed off",
+  "980089927b14a1ff": "Dismiss question",
+  "2afcab42fb6826b6": "Already handled",
+  "a0edf03e706fffa0": "Stale suggestion",
+  "d8d944d196bf409a": "Not relevant",
+  "840c1d1aa83924d4": "Wrong context",
+  "9a726dafca1759f6": "Reply",
+  "9dc5b64e394e84f7": "needs your ok",
+  "3743a6a52e3acd0e": "asked a question",
+  "8dd1af28f77c440a": "Reply",
+  "a9c096ca600e2fb7": "Decline and reply",
+  "16bd9797f65016f6": "Run command",
+  "54a82345015dbaf0": "Needs me",
+  "1e7d55155437069c": ["Open ", ["project"], " overview"],
+  "49c64943f2eb6c98": "Other spaces",
+  "a959d634705a5dc5": "New chat",
+  "bde9ba0497730f0f": "Start a chat in this space…",
+  "21ea6e1f8dfeffa0": "Ask Friday anything…",
+  "f8605d98204c6133": "Open Friday draft",
+  "896d3d7a4d026f01": "Good morning,",
+  "bc608a1f4cb0603c": "Good afternoon,",
+  "ebedb8d5a0f6dca3": "Good evening,",
+  "0ee1cd2cd6925ef6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thing is ready for you."],
+        "other": [["count"], " things are ready for you."]
+      }
+    ]
+  ],
+  "41f15351cf357553": "Spaces",
+  "7006db6a2ca8fefa": "Friday",
+  "006e3299244f11ec": "Pulse",
+  "4ebad3a0708124a9": "Skills",
+  "551606d5ad0445bf": "Needs me",
+  "8a135e63b19b5636": "Settings",
+  "33529dcec341c582": "Checked across your spaces.",
+  "2fce02603f83ae73": "Active spaces",
+  "75191250869b7065": "All spaces",
+  "fa4a1f4e549115e8": "粘贴的图片尚未复制完成。请稍后再粘贴一次。"
 }

@@ -1,3 +1,4 @@
+import { useSidebarPendingFileDropStore } from "~/sidebarPendingFileDropStore";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { ORCHESTRATION_V2_WS_METHODS, ThreadId, WS_METHODS } from "@t3tools/contracts";
@@ -137,6 +138,30 @@ it("a new draft does not load its reserved thread before the server lists it", a
     .filter((url) => url.includes(`/api/orchestration/threads/${threadId}/`));
   // A 404 here marks the thread deleted, and the view never loads it once the send creates it.
   expect(threadRequests).toEqual([]);
+});
+
+it("delivers Friday's queued photo to the native draft it belongs to", async () => {
+  using _environment = installFakeEnvironment([]);
+  using _uploads = acceptAttachmentUploads();
+  const draftId = DraftId.make("draft-photo-handoff");
+  const threadId = ThreadId.make("reserved-photo-thread");
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, threadId);
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, { threadId });
+  useSidebarPendingFileDropStore.getState().queuePendingFileDrop({
+    threadRef,
+    files: [new File([PNG], "friday-shot.png", { type: "image/png" })],
+  });
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+  await router.load();
+  await using screen = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(screen.getByRole("img", { name: "friday-shot.png" })).toBeVisible();
+  expect(
+    useSidebarPendingFileDropStore
+      .getState()
+      .pending.some((item) => item.threadRef.threadId === threadId),
+  ).toBe(false);
 });
 
 it.each(["image only", "text with an image"] as const)(
@@ -403,7 +428,7 @@ it("a draft opened with a pull request chip starts with the caret after the chip
     // AppRoot brings its own router.
     router: false,
   });
-  await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
+  expect(router.state.location.pathname).toBe("/");
 
   // Mirrors "Ask a question": open a new draft, then write the handoff once navigation resolves.
   const draftId = DraftId.make("draft-52584");

@@ -8499,7 +8499,6 @@
   "e1ee7933d7e81c9e": "오류 보고서",
   "dc51ec5b41e61ba0": "홈",
   "a1c2e064ead9e88d": "새 스레드를 시작할 수 없습니다",
-  "c9f0735ef91f895b": "프로젝트는 아직 사용할 수 있습니다. 초안을 다시 열어 보세요.",
   "b3036052b23a9f21": "링크를 열 수 없습니다",
   "967eb96bfc72256f": ["제공자를 설정하려면 ", ["label"], "을(를) 다시 연결하세요."],
   "e005ab50ede7a5e6": "제공자를 설정하려면 환경을 연결하세요.",
@@ -22018,5 +22017,75 @@
   "ca834f7ebabb9f37": [["label"], ": 계정 ", ["accounts"], "개에서 ", ["used"], "% 사용"],
   "39b83a62239554fc": "사용량 한도 막대 방향을 기본값으로 재설정",
   "1d28859f957f9a4b": "사용",
-  "4817dcff4ca87b3a": ["지금까지 ", ["elapsed"], "% 사용"]
+  "4817dcff4ca87b3a": ["지금까지 ", ["elapsed"], "% 사용"],
+  "057ad4362d640299": "응답을 보내지 못했습니다.",
+  "338dc545ef7cc355": ["상위 채팅: ", ["title"]],
+  "0aa918573f1177aa": "승인 세부 정보",
+  "35b1710c9efe3f04": ["질문 ", ["index"], " / ", ["total"]],
+  "2809aeaf6482b9b8": "내 답변",
+  "13bf9789a6242ea3": "보냄",
+  "9c6425bfbbebf750": "다른 답변…",
+  "8227a19bd72b9a2e": "스페이스를 사용할 수 없음",
+  "e64e2987298bb3db": ["#", ["number"]],
+  "7e8e778d6aadb259": ["기본 채팅: ", ["title"]],
+  "77b072c232cf7402": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], "개의 열린 PR"],
+        "other": [["count"], "개의 열린 PR"]
+      }
+    ]
+  ],
+  "4f63b4353aab2c8a": "대기 중인 요청이 없습니다",
+  "400e30bd193fb0a4": "스페이스",
+  "c65c2a6cb7eb6951": "기본 채팅 열기",
+  "8fb5dc6d2bdb7546": "채팅을 고정해 기본 채팅으로 설정하세요.",
+  "b1ce6149856a7fd3": "내 응답 대기 중",
+  "c3824ab403a3989c": "위임된 채팅",
+  "c77ec8f8b79b3143": "기타 채팅",
+  "067814544a04f638": "Allow this request permanently?",
+  "fcbb2c39e07941fe": "Handed off",
+  "980089927b14a1ff": "Dismiss question",
+  "2afcab42fb6826b6": "Already handled",
+  "a0edf03e706fffa0": "Stale suggestion",
+  "d8d944d196bf409a": "Not relevant",
+  "840c1d1aa83924d4": "Wrong context",
+  "9a726dafca1759f6": "Reply",
+  "9dc5b64e394e84f7": "needs your ok",
+  "3743a6a52e3acd0e": "asked a question",
+  "8dd1af28f77c440a": "Reply",
+  "a9c096ca600e2fb7": "Decline and reply",
+  "16bd9797f65016f6": "Run command",
+  "54a82345015dbaf0": "Needs me",
+  "1e7d55155437069c": ["Open ", ["project"], " overview"],
+  "49c64943f2eb6c98": "Other spaces",
+  "a959d634705a5dc5": "New chat",
+  "bde9ba0497730f0f": "Start a chat in this space…",
+  "21ea6e1f8dfeffa0": "Ask Friday anything…",
+  "f8605d98204c6133": "Open Friday draft",
+  "896d3d7a4d026f01": "Good morning,",
+  "bc608a1f4cb0603c": "Good afternoon,",
+  "ebedb8d5a0f6dca3": "Good evening,",
+  "0ee1cd2cd6925ef6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thing is ready for you."],
+        "other": [["count"], " things are ready for you."]
+      }
+    ]
+  ],
+  "41f15351cf357553": "Spaces",
+  "7006db6a2ca8fefa": "Friday",
+  "006e3299244f11ec": "Pulse",
+  "4ebad3a0708124a9": "Skills",
+  "551606d5ad0445bf": "Needs me",
+  "8a135e63b19b5636": "Settings",
+  "33529dcec341c582": "Checked across your spaces.",
+  "2fce02603f83ae73": "Active spaces",
+  "75191250869b7065": "All spaces",
+  "fa4a1f4e549115e8": "붙여넣은 이미지가 아직 복사되지 않았습니다. 잠시 후 다시 붙여넣으세요."
 }
