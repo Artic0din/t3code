@@ -1,0 +1,144 @@
+[data-workspace-home],
+[data-workspace-home-rail],
+[data-workspace-area="home"],
+[data-workspace-area="space"] {
+  --sidebar: var(--home-rail);
+  --sidebar-foreground: var(--contrast-foreground);
+  --sidebar-muted-foreground: var(--contrast-muted-foreground);
+  --sidebar-border: var(--contrast-border);
+  --sidebar-control-surface: var(--home-rail-button);
+  --sidebar-row-hover: var(--contrast-accent);
+  --sidebar-row-active: var(--home-rail-active);
+  --sidebar-row-selected: var(--home-rail-active);
+  --home-rail: light-dark(#f4f2f0, #1b1a1d);
+  --home-rail-button: light-dark(#fff, #202022);
+  --home-rail-active: light-dark(#e3e1dd, #2c2c2e);
+  --background: light-dark(#fdfbf9, #141316);
+  --card: light-dark(#fff, #1f1f21);
+  --dashboard-band: light-dark(#f1f0ec, #252527);
+  --dashboard-inset: light-dark(#fdfbf9, #141316);
+  --contrast-foreground: light-dark(#1b1a18, #f4f3f6);
+  --contrast-muted-foreground: light-dark(#66645e, #a6a5aa);
+  --contrast-accent: light-dark(#e3e1de, #2e2e31);
+  --contrast-border: color-mix(
+    in srgb,
+    light-dark(#e3e0dc, #333336),
+    var(--contrast-foreground) var(--appearance-contrast-border-boost, 0%)
+  );
+  --contrast-input: color-mix(in srgb, var(--contrast-border), var(--contrast-foreground) 10%);
+  --contrast-ring: light-dark(#645f59, #b4b0ac);
+  --contrast-placeholder: var(--contrast-muted-foreground);
+  --primary: var(--contrast-foreground);
+  --primary-foreground: var(--background);
+  --popover: var(--card);
+  --secondary: var(--contrast-accent);
+  --contrast-secondary-foreground: var(--contrast-foreground);
+  --warning: light-dark(#a94c09, #ff9e0c);
+  --warning-foreground: var(--warning);
+  --destructive-foreground: light-dark(#a12626, #ff9b94);
+  /* The raw tokens resolve at :root, so plain CSS here would keep the stock palette. */
+  --foreground: var(--contrast-foreground);
+  --muted-foreground: var(--contrast-muted-foreground);
+  --border: var(--contrast-border);
+  --input: var(--contrast-input);
+  --accent: var(--contrast-accent);
+  --ring: var(--contrast-ring);
+  --contrast-card-foreground: var(--contrast-foreground);
+  --contrast-popover-foreground: var(--contrast-foreground);
+  --contrast-accent-foreground: var(--contrast-foreground);
+}
+
+[data-workspace-home] {
+  background: var(--home-rail);
+}
+/* A font chosen in Settings is set inline on the root, and wins over these. */
+:root:not([style*="--font-sans"])
+  :is(
+    [data-workspace-home-rail],
+    [data-workspace-area="home"],
+    [data-workspace-area="space"],
+    [data-workspace-pulse]
+  ) {
+  font-family: "Commissioner Variable", var(--font-sans);
+}
+:is([data-workspace-home-overview], [data-space-heading], [data-spaces], [data-workspace-pulse])
+  h1 {
+  font-family: "Newsreader Variable", "Iowan Old Style", Georgia, serif;
+  font-variation-settings: "opsz" 28;
+  font-weight: 340;
+  letter-spacing: -0.04em;
+}
+[data-workspace-area="home"] time,
+[data-workspace-area="space"] time,
+[data-mono] {
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+[data-workspace-home]:has([data-workspace-home-rail]) [data-app-sidebar] {
+  border-inline-end-width: 0;
+}
+@media (min-width: 768px) {
+  [data-workspace-chat] {
+    --chat-canvas: var(--background);
+  }
+  [data-workspace-home] > [data-slot="sidebar-inset"]:where(:not([data-workspace-home-shell])),
+  [data-workspace-area="space"] {
+    margin: 8px 8px 8px 0;
+    height: calc(100dvh - 16px);
+    border: 1px solid var(--contrast-border);
+    border-radius: 12px;
+    background: var(--background);
+  }
+  [data-workspace-chat] [data-user-message-bubble] {
+    border-radius: 17px;
+    background: #087ffc;
+    color: white;
+    border-color: transparent;
+  }
+  [data-workspace-chat] [data-message-role="assistant"] [data-thread-find-text="true"] {
+    width: fit-content;
+    max-width: min(100%, 68ch);
+    position: relative;
+    background: light-dark(#e9e8ea, #29292d);
+    padding: 10px 14px;
+    border-radius: 17px;
+  }
+  [data-workspace-chat] [data-message-role="assistant"] [data-thread-find-text="true"]::before {
+    content: "";
+    position: absolute;
+    bottom: 0;
+    left: -6px;
+    width: 12px;
+    height: 12px;
+    background: radial-gradient(
+      circle at 0 0,
+      var(--chat-canvas) 8px,
+      light-dark(#e9e8ea, #29292d) 8.6px
+    );
+  }
+}
+
+@media (min-width: 768px) {
+  [data-workspace-home] {
+    --workspace-controls-top: calc(env(titlebar-area-y, 0px) + 9px);
+  }
+  [data-workspace-home] [data-workspace-titlebar-controls] {
+    margin-inline-end: 9px;
+  }
+  [data-workspace-chat] [data-user-message-bubble] {
+    position: relative;
+    margin-inline-end: 6px;
+    --muted-foreground: #f0f6ff;
+    --contrast-muted-foreground: #f0f6ff;
+  }
+  [data-workspace-chat] [data-user-message-bubble]::after {
+    content: "";
+    pointer-events: none;
+    position: absolute;
+    right: -6px;
+    bottom: 0;
+    width: 12px;
+    height: 12px;
+    background: radial-gradient(circle at 100% 0, var(--chat-canvas) 8px, #087ffc 8.6px);
+  }
+}

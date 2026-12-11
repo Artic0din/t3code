@@ -2,7 +2,7 @@ import ThreadSidebar from "../components/Sidebar";
 import type { SidebarRouteReveal } from "../components/sidebar/routeReveal";
 import { resolveSidebarRowLayout } from "../components/sidebar/sidebarRowLayout";
 import { useSidebar } from "../components/ui/sidebar";
-import { useWorkspaceRail } from "./WorkspaceDashboard";
+import { useWorkspaceRail } from "./WorkspaceRail";
 import { WorkspaceRailFooter } from "./WorkspaceRailFooter";
 
 // The rail lists chats as one-line titles.

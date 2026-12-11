@@ -4,7 +4,7 @@ import { createFileRoute, notFound } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { WorkspaceSpace } from "../workspaceDashboard/WorkspaceDashboard";
+import { WorkspaceSpace } from "../workspaceDashboard/WorkspaceSpace";
 
 const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
 const decodeProjectId = Schema.decodeUnknownOption(ProjectId);

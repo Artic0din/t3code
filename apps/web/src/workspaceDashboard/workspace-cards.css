@@ -1,0 +1,122 @@
+[data-workspace-request-queue] {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 19px;
+}
+[data-workspace-request-card] {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  background: var(--card);
+  outline-offset: 2px;
+}
+[data-workspace-request-card]:focus-visible {
+  outline: 2px solid var(--ring);
+}
+[data-workspace-request-heading] {
+  display: flex;
+  min-height: 46px;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 18px;
+  background: var(--dashboard-band);
+}
+[data-workspace-request-heading] [data-home-project-mark] {
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 5px;
+}
+[data-workspace-request-heading] h3 {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+  line-height: 21px;
+  font-weight: 450;
+}
+[data-workspace-request-heading] time {
+  color: var(--muted-foreground);
+  font-size: 11px;
+  white-space: nowrap;
+}
+[data-workspace-request-body] {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 12px;
+  padding: 13px 18px 16px;
+  font-size: 13px;
+}
+[data-workspace-request-body] button,
+[data-workspace-request-body] a {
+  font-weight: 450;
+}
+[data-workspace-request-body] :is(button, a)[class*="border-input"] {
+  border-color: var(--border);
+}
+[data-workspace-request-meta] {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: var(--muted-foreground);
+}
+[data-workspace-request-meta] span {
+  color: var(--foreground);
+}
+[data-workspace-request-meta] svg {
+  width: 11px;
+  height: 11px;
+}
+[data-workspace-request-label] {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 4px;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-weight: 550;
+}
+[data-workspace-request-label] svg {
+  width: 12px;
+  height: 12px;
+}
+[data-workspace-request-utility] {
+  display: grid;
+  width: 20px;
+  height: 24px;
+  flex-shrink: 0;
+  place-items: center;
+  border-radius: 5px;
+  color: var(--muted-foreground);
+}
+[data-workspace-request-utility] svg {
+  width: 14px;
+  height: 14px;
+}
+[data-workspace-request-utility]:hover,
+[data-workspace-request-utility][aria-expanded="true"] {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+[data-workspace-request-action] {
+  min-height: calc(var(--spacing) * 7);
+  max-width: 100%;
+  gap: calc(var(--spacing) * 2);
+  border-radius: 8px;
+  padding: var(--spacing) calc(var(--spacing) * 2.5);
+  font-size: 12px;
+  line-height: 17px;
+  overflow-wrap: anywhere;
+  --tw-shadow: 0 0 #0000;
+}
+[data-workspace-request-action]:not(:disabled) {
+  --tw-inset-shadow: 0 0 #0000;
+}
+[data-workspace-request-action]::before {
+  border-radius: 7px;
+}

@@ -4,6 +4,9 @@ import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
 import { WorkspaceDecisionsProvider } from "./WorkspaceDecisions";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
+import "@fontsource-variable/newsreader/opsz.css";
+import "@fontsource-variable/commissioner";
+import "./workspaceDashboard.css";
 
 export function WorkspaceShell({
   children,

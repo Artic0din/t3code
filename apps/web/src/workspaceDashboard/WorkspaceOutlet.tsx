@@ -2,7 +2,7 @@ import { getRouteApi, Outlet, useChildMatches } from "@tanstack/react-router";
 
 import { HostedEmptyState } from "../components/HostedEmptyState";
 import { useEnvironments } from "../state/environments";
-import { WorkspaceHome } from "./WorkspaceDashboard";
+import { WorkspaceHome } from "./WorkspaceHome";
 
 const chatRoute = getRouteApi("/_chat");
 

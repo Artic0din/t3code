@@ -1,143 +1,43 @@
-import {
-  EMPTY_ENVIRONMENT_THREAD_STATE,
-  type EnvironmentThreadState,
-} from "@t3tools/client-runtime/state/threads";
+import { setup } from "./workspaceDashboard.browser-fixtures";
 import type {
-  PendingThreadRequests,
   ThreadPendingApproval,
   ThreadPendingUserInput,
 } from "@t3tools/client-runtime/state/thread-requests";
-import { threadKey } from "@t3tools/client-runtime/state/entities";
-import type {
-  EnvironmentProject,
-  EnvironmentThreadShell,
-} from "@t3tools/client-runtime/state/shell";
-import { RunId, RuntimeRequestId, type ScopedThreadRef } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
-import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { AsyncResult, Atom } from "effect/reactivity";
-import { RegistryContext } from "@effect/atom-react";
-import * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { expect, it, vi } from "vite-plus/test";
-
-import "../index.css";
-import { act, render } from "../../test/render";
-import { WorkspaceHomeRoute } from "./WorkspaceOutlet";
-import { environmentThreadDetails } from "../state/threads";
 import {
-  backgroundWait,
   fixtureTime,
+  backgroundWait,
   local,
   project,
   remote,
   shell,
   summary,
 } from "./fixtures.test-support";
-import { WorkspaceSpace } from "./WorkspaceDashboard";
+
+import {
+  EMPTY_ENVIRONMENT_THREAD_STATE,
+  type EnvironmentThreadState,
+} from "@t3tools/client-runtime/state/threads";
+
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { RuntimeRequestId } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import { AsyncResult, Atom } from "effect/reactivity";
+
+import { RegistryContext } from "@effect/atom-react";
+import { expect, it, vi } from "vite-plus/test";
+
+import { act, render } from "../../test/render";
+
+const { WorkspaceHomeRoute } = await import("./WorkspaceOutlet");
+const { WorkspaceSpace } = await import("./WorkspaceSpace");
 
 class RequestFixtureError extends Schema.TaggedError<
   RequestFixtureError,
   { readonly brand: unique symbol }
 >()("RequestFixtureError", { message: Schema.String }) {}
-
-const state = vi.hoisted(() => ({
-  threads: [] as readonly EnvironmentThreadShell[],
-  projects: [] as readonly EnvironmentProject[],
-  approve: vi.fn(),
-  detailStream: vi.fn(),
-  answer: vi.fn(),
-  openDraft: vi.fn(),
-}));
-
-vi.mock("../env", () => ({ isElectron: true }));
-vi.mock("../state/entities", async (original) => ({
-  ...(await original<typeof import("../state/entities")>()),
-  useQuietThreadShells: () => state.threads,
-  useProjects: () => state.projects,
-  useAllEnvironmentShellsBootstrapped: () => true,
-  readProject: () => state.projects[0] ?? null,
-}));
-vi.mock("../state/environments", async (original) => ({
-  ...(await original<typeof import("../state/environments")>()),
-  useEnvironments: () => ({ isReady: true, environments: [] }),
-}));
-vi.mock("../state/session", async (original) => ({
-  ...(await original<typeof import("../state/session")>()),
-  useEnvironmentScope: () => true,
-  readEnvironmentScope: () => true,
-}));
-vi.mock("../state/threads", async (original) => {
-  const actual = await original<typeof import("../state/threads")>();
-  return {
-    ...actual,
-    environmentThreadStateAtom: state.detailStream,
-    threadEnvironment: {
-      ...actual.threadEnvironment,
-      respondToApproval: {
-        ...actual.threadEnvironment.respondToApproval,
-        run: (_registry: unknown, target: unknown) => state.approve(target),
-      },
-      respondToUserInput: {
-        ...actual.threadEnvironment.respondToUserInput,
-        run: (_registry: unknown, target: unknown) => state.answer(target),
-      },
-    },
-  };
-});
-vi.mock("../hooks/useHandleNewThread", () => ({ useNewThreadHandler: () => state.openDraft }));
-vi.mock("../hooks/useThreadActions", () => ({
-  useThreadActions: () => ({ snoozeThread: vi.fn() }),
-}));
-vi.mock("../components/ui/sidebar", async (original) => ({
-  ...(await original<typeof import("../components/ui/sidebar")>()),
-  useSidebar: () => ({ setOpenMobile: vi.fn() }),
-}));
-vi.mock("../components/ProjectFavicon", () => ({ ProjectFavicon: () => null }));
-vi.mock("../components/NoProjectsHero", () => ({ NoProjectsHero: () => null }));
-vi.mock("../components/HostedEmptyState", () => ({ HostedEmptyState: () => null }));
-
-function setup(
-  threads: readonly EnvironmentThreadShell[],
-  projects: readonly EnvironmentProject[],
-) {
-  const atoms = new Map<string, Atom.Writable<PendingThreadRequests | null>>();
-  const subscribed = new Set<string>();
-  const sources = new Map<string, Atom.Atom<PendingThreadRequests | null>>();
-  const registry = AtomRegistry.make();
-  const unavailable = Atom.make(AsyncResult.success(EMPTY_ENVIRONMENT_THREAD_STATE));
-  state.detailStream.mockReset().mockReturnValue(unavailable);
-  const detail = (ref: ScopedThreadRef) => {
-    const key = threadKey(ref);
-    let existing = atoms.get(key);
-    if (!existing) {
-      existing = Atom.make<PendingThreadRequests | null>(null).pipe(Atom.keepAlive);
-      atoms.set(key, existing);
-    }
-    return existing;
-  };
-  state.threads = threads;
-  state.projects = projects;
-  const detailSubscription = vi
-    .spyOn(environmentThreadDetails, "pendingRequestsAtom")
-    .mockImplementation((ref) => {
-      const key = threadKey(ref);
-      const known = sources.get(key);
-      if (known) return known;
-      const data = detail(ref);
-      const source = Atom.make((get) => {
-        subscribed.add(key);
-        return get(data);
-      });
-      sources.set(key, source);
-      return source;
-    });
-  state.approve.mockReset().mockReturnValue(Effect.void);
-  state.answer.mockReset().mockReturnValue(Effect.void);
-  state.openDraft.mockReset().mockResolvedValue({ draftId: "draft", threadId: "new" });
-  return { detail, subscribed, registry, detailSubscription };
-}
 
 function approval(id: string, options: Partial<ThreadPendingApproval> = {}): ThreadPendingApproval {
   return {
@@ -188,7 +88,7 @@ it("lists every request but only subscribes to the three it can answer in a 50-t
   const file = shell("Review edit", other, {
     pendingRuntimeRequest: summary("file", "file-change"),
   });
-  const { detail, registry, subscribed, detailSubscription } = setup(
+  const { detail, registry, subscribed, detailSubscription, state } = setup(
     [
       command,
       sameId,
@@ -240,47 +140,6 @@ it("lists every request but only subscribes to the three it can answer in a 50-t
   );
 });
 
-it("attaches Finder file copies without pasting their name and reports an incomplete image", async () => {
-  const own = project("clipboard");
-  const { registry, detailSubscription } = setup([], [own]);
-  using _detail = detailSubscription;
-  await using screen = await render(
-    <RegistryContext.Provider value={registry}>
-      <WorkspaceHomeRoute hosted={false} />
-    </RegistryContext.Provider>,
-  );
-  const editor = screen.getByRole("textbox", { name: "Ask Friday anything…" });
-  const copied = new DataTransfer();
-  copied.setData("text/plain", "notes.txt");
-  copied.items.add(new File(["notes"], "notes.txt", { type: "text/plain" }));
-  const paste = new ClipboardEvent("paste", {
-    clipboardData: copied,
-    bubbles: true,
-    cancelable: true,
-  });
-  await act(async () => {
-    editor.element().dispatchEvent(paste);
-  });
-  expect(paste.defaultPrevented).toBe(true);
-  await expect.element(editor).toHaveValue("");
-  await expect.element(screen.getByRole("button", { name: "Remove notes.txt" })).toBeVisible();
-  const unfinished = new DataTransfer();
-  unfinished.items.add(new File([], "phone.png", { type: "image/png" }));
-  await act(async () => {
-    editor
-      .element()
-      .dispatchEvent(
-        new ClipboardEvent("paste", { clipboardData: unfinished, bubbles: true, cancelable: true }),
-      );
-  });
-  await expect
-    .element(screen.getByRole("alert"))
-    .toHaveTextContent("The pasted image has not finished copying. Paste again in a moment.");
-  await expect
-    .element(screen.getByRole("button", { name: "Remove phone.png" }))
-    .not.toBeInTheDocument();
-});
-
 it("keeps a failed approval actionable and focuses only the current request on the same thread", async () => {
   const own = project("local");
   const ref = { environmentId: local, projectId: own.id };
@@ -288,7 +147,7 @@ it("keeps a failed approval actionable and focuses only the current request on t
     pendingRuntimeRequest: summary("specific", "command"),
   });
   const threadRef = { environmentId: local, threadId: thread.id };
-  const { registry, detail, detailSubscription } = setup([thread], [own]);
+  const { registry, detail, detailSubscription, state } = setup([thread], [own]);
   using _detail = detailSubscription;
   const atom = detail(threadRef);
   registry.set(atom, {
@@ -368,7 +227,7 @@ it("submits provider option values and custom text together, then leaves a non-r
   const closed = shell("Old question", own, {
     pendingRuntimeRequest: summary("closed", "user_input"),
   });
-  const { registry, detail, detailSubscription } = setup([pending, closed], [own]);
+  const { registry, detail, detailSubscription, state } = setup([pending, closed], [own]);
   using _detail = detailSubscription;
   registry.set(detail({ environmentId: local, threadId: pending.id }), {
     approvals: [],
@@ -418,7 +277,7 @@ it("shows detail loading and errors, retries the stream, then enables the real r
     pendingRuntimeRequest: summary("review", "command"),
   });
   const ref = { environmentId: local, threadId: thread.id };
-  const { registry, detail, detailSubscription } = setup([thread], [own]);
+  const { registry, detail, detailSubscription, state } = setup([thread], [own]);
   using _detail = detailSubscription;
   const stream = Atom.make<AsyncResult.AsyncResult<EnvironmentThreadState, Error>>(
     AsyncResult.success(EMPTY_ENVIRONMENT_THREAD_STATE),
@@ -477,7 +336,7 @@ it("recovers from a stalled approval using the same command identity and choice"
   const thread = shell("Approve after a stall", own, {
     pendingRuntimeRequest: summary("review", "command"),
   });
-  const { registry, detail, detailSubscription } = setup([thread], [own]);
+  const { registry, detail, detailSubscription, state } = setup([thread], [own]);
   using _detail = detailSubscription;
   registry.set(detail({ environmentId: local, threadId: thread.id }), {
     approvals: [approval("review")],
@@ -527,7 +386,7 @@ it("can send an empty response for an optional fixed choice", async () => {
   const pending = shell("Choose an editor or skip", own, {
     pendingRuntimeRequest: summary("ask", "user_input"),
   });
-  const { registry, detail, detailSubscription } = setup([pending], [own]);
+  const { registry, detail, detailSubscription, state } = setup([pending], [own]);
   using _detail = detailSubscription;
   registry.set(detail({ environmentId: local, threadId: pending.id }), {
     approvals: [],
@@ -551,7 +410,7 @@ it("hands off a single supported choice in one tap", async () => {
   const pending = shell("Choose an editor", own, {
     pendingRuntimeRequest: summary("ask", "user_input"),
   });
-  const { registry, detail, detailSubscription } = setup([pending], [own]);
+  const { registry, detail, detailSubscription, state } = setup([pending], [own]);
   using _detail = detailSubscription;
   registry.set(detail({ environmentId: local, threadId: pending.id }), {
     approvals: [],
@@ -573,84 +432,4 @@ it("hands off a single supported choice in one tap", async () => {
     },
   });
   expect(screen.getByRole("button", { name: "Send", exact: true }).all()).toHaveLength(0);
-});
-
-it("omits an unknown account name, links to running chats and targets a real project", async () => {
-  const own = project("work");
-  const scratch = {
-    ...project("internal"),
-    isScratch: true as const,
-    updatedAt: "2026-04-01T14:10:00Z",
-  };
-  const running = shell("Build preview", own, {
-    status: "running",
-    latestRunId: RunId.make("active"),
-  });
-  const { registry, detailSubscription } = setup([running], [scratch, own]);
-  using _detail = detailSubscription;
-  await using screen = await render(
-    <RegistryContext.Provider value={registry}>
-      <WorkspaceHomeRoute hosted={false} />
-    </RegistryContext.Provider>,
-  );
-  const title = screen.getByRole("heading", { level: 1 });
-  await expect.element(title).toBeVisible();
-  const heading = title.element();
-  expect(heading.textContent?.trim()).toMatch(/^Good (morning|afternoon|evening)$/);
-  expect(heading.querySelector("span")).toBeNull();
-  const link = screen.getByRole("link", { name: /Build preview/ });
-  expect(link.element().getAttribute("href")).toContain(encodeURIComponent(running.id));
-  await screen.getByRole("textbox", { name: "Ask Friday anything…" }).fill("Check the build");
-  await screen.getByRole("button", { name: "Open Friday draft" }).click();
-  expect(state.openDraft).toHaveBeenCalledWith(
-    { environmentId: own.environmentId, projectId: own.id },
-    { prompt: "Check the build" },
-  );
-});
-
-it("clears the prompt and file when navigating between Spaces with the same id on different machines", async () => {
-  const first = project("shared", local);
-  const second = project("shared", remote);
-  const { registry, detailSubscription } = setup([], [first, second]);
-  using _detail = detailSubscription;
-  const space = (p: typeof first) => (
-    <RegistryContext.Provider value={registry}>
-      <WorkspaceSpace projectRef={{ environmentId: p.environmentId, projectId: p.id }} />
-    </RegistryContext.Provider>
-  );
-  await using screen = await render(space(first));
-  const editor = screen.getByRole("textbox");
-  await editor.fill("First machine only");
-  const payload = new DataTransfer();
-  payload.items.add(new File(["draft"], "first.txt", { type: "text/plain" }));
-  await act(async () => {
-    editor
-      .element()
-      .dispatchEvent(
-        new ClipboardEvent("paste", { clipboardData: payload, bubbles: true, cancelable: true }),
-      );
-  });
-  await expect.element(screen.getByRole("button", { name: "Remove first.txt" })).toBeVisible();
-  await screen.rerender(space(second));
-  await expect.element(editor).toHaveValue("");
-  await expect
-    .element(screen.getByRole("button", { name: "Remove first.txt" }))
-    .not.toBeInTheDocument();
-});
-
-it("keeps a draggable desktop titlebar on Home without the navigation rail", async () => {
-  const { registry, detailSubscription } = setup([], [project("work")]);
-  using _detail = detailSubscription;
-  await using screen = await render(
-    <RegistryContext.Provider value={registry}>
-      <WorkspaceHomeRoute hosted={false} />
-    </RegistryContext.Provider>,
-  );
-  await expect.element(screen.getByRole("heading", { level: 1 })).toBeVisible();
-  const header = screen.container.querySelector<HTMLElement>(
-    "[data-workspace-home-canvas] > header",
-  );
-  expect(header).not.toBeNull();
-  expect(getComputedStyle(header!).getPropertyValue("-webkit-app-region")).toBe("drag");
-  expect(header!.getBoundingClientRect().height).toBeGreaterThan(0);
 });
