@@ -13,6 +13,19 @@ const TABS = ["All", "Machines", "Devices", "Usage", "Wallets", "Analytics", "Sh
 const fixture = (t: Tools) => pulseFeed(t.world.threads.plain);
 const serve = (t: Tools, feed: object = fixture(t)) => t.feeds.set("pulse", () => feed);
 
+/** A feed whose every section shows `name`. */
+function named(t: Tools, name: string) {
+  const feed = fixture(t);
+  return {
+    ...feed,
+    ledger: feed.ledger.map((slot) => ({ ...slot, title: name })),
+    sites: feed.sites.map((site) => ({ ...site, domain: name })),
+    wallets: feed.wallets.map((wallet) => ({ ...wallet, name })),
+    services: feed.services.map((service) => ({ ...service, name })),
+    gateway: feed.gateway.map((row) => ({ ...row, route: name })),
+  };
+}
+
 async function openPulse(t: Tools, tab: string) {
   await t.open("/pulse");
   await t.click(find.pulseTab(t.page, tab), `the ${tab} tab`);
@@ -76,14 +89,73 @@ feedCheck("pulse/seven-tabs-with-alerts", async (t) => {
   assert(!(await hasAlert("Machines")), "Machines raises an alert for nothing");
 });
 
+/** What a tab shows besides Machines: the Pulse feed, or what the server answers these requests. */
+const SOURCES = [
+  { tab: "All", feed: true, asks: ["device.list", "server.getUsageSummary", "pullRequests.list"] },
+  { tab: "Devices", feed: true, asks: ["device.list"] },
+  { tab: "Usage", feed: true, asks: ["server.getUsageSummary"] },
+  { tab: "Wallets", feed: true, asks: [] },
+  { tab: "Analytics", feed: true, asks: [] },
+  { tab: "Shipping", feed: false, asks: ["pullRequests.list"] },
+] as const;
+
 appCheck("pulse/time-and-refresh", async (t) => {
+  const asked = new Set<unknown>();
+  const { up, down } = devices(t);
+  await t.wire({
+    down,
+    up: (frame) => {
+      if (frame._tag === "Request") asked.add(frame.tag);
+      return up?.(frame);
+    },
+  });
   t.withoutFeeds();
   await t.open("/pulse");
+  const refresh = main(t).getByRole("button", { name: "Refresh Pulse" });
+  const time = main(t).getByText(/\d{1,2}:\d{2}/);
   for (const tab of TABS) {
     await t.click(find.pulseTab(t.page, tab), `the ${tab} tab`);
-    await t.see(main(t).getByText(/\d{1,2}:\d{2}/), `the time on ${tab}`);
-    await t.see(main(t).getByRole("button", { name: "Refresh Pulse" }), `Refresh on ${tab}`);
+    await t.see(time, `the time on ${tab}`);
+    await t.see(refresh, `Refresh on ${tab}`);
   }
+
+  t.stack.served.kind = "fixture";
+  for (const { tab, feed, asks } of SOURCES) {
+    const [before, after] = [`Old news on ${tab}`, `Fresh news on ${tab}`];
+    const seeAsked = (when: string) =>
+      t.eventually(
+        () => asks.every((tag) => asked.has(tag)),
+        `${tab} does not ask for its data ${when}`,
+        10_000,
+      );
+    const news = (text: string) => main(t).getByText(text).filter({ visible: true });
+    serve(t, named(t, before));
+    asked.clear();
+    await openPulse(t, tab);
+    if (feed) await t.see(news(before), `the feed on ${tab}`);
+    await seeAsked("when it opens");
+    // Whatever it asks while it opens is no answer to the click.
+    await t.pause(1_000);
+    asked.clear();
+    serve(t, named(t, after));
+    await t.click(refresh, `Refresh on ${tab}`);
+    if (feed) await t.see(news(after), `the refreshed feed on ${tab}`);
+    await seeAsked("on Refresh");
+  }
+
+  // The machines come from no feed or request: all that can be fresh is when they were looked at.
+  await t.page.clock.install();
+  await openPulse(t, "Machines");
+  const clock = async () => /\d{1,2}:\d{2}/.exec(await time.first().innerText())?.[0];
+  await t.see(time, "the time on Machines");
+  await t.page.clock.fastForward("05:00");
+  await t.pause(1_000);
+  const old = await clock();
+  await t.click(refresh, "Refresh on Machines");
+  await t.eventually(
+    async () => (await clock()) !== old,
+    `Refresh on Machines does nothing: five minutes on, it still shows ${old}`,
+  );
 });
 
 feedCheck("pulse/phone", async (t) => {
@@ -239,10 +311,23 @@ feedCheck("pulse/requests-against-cap", async (t) => {
 feedCheck("pulse/top-models-by-route", async (t) => {
   serve(t);
   await openPulse(t, "Usage");
-  const list = part(t, /top models/i, "fast-route");
   await t.see(main(t).getByText(/top models/i), "the top models");
-  await t.see(list.getByText("fast-route"), "the route of a top model");
-  await t.see(list.getByText("deep-route"), "the other route");
+  await unfold(t, "fast-route");
+  await unfold(t, "deep-route");
+  let shown: string[] = [];
+  const wanted = ["deep-route deep-two deep-one", "fast-route swift-two swift-one"];
+  await t
+    .eventually(async () => {
+      const [list = ""] = /top models[^]*/i.exec(await main(t).innerText()) ?? [];
+      const words = list.match(/(fast|deep)-route|(swift|deep)-(one|two)/g) ?? [];
+      shown = words
+        .join(" ")
+        .split(/ (?=fast-route|deep-route)/)
+        .toSorted();
+      return shown.join() === wanted.join();
+    }, "")
+    .catch(() => undefined);
+  assert(shown.join() === wanted.join(), `the models of each route rank as ${shown.join(", ")}`);
 });
 
 feedCheck("pulse/errors-by-key", async (t) => {
@@ -390,10 +475,18 @@ feedCheck("pulse/crashed-services", async (t) => {
 appCheck("pulse/one-fold-style", async (t) => {
   serve(t);
   await openPulse(t, "All");
-  const names = ["1a2b3c4d", /subscriptions/i, /zero|quiet/i, /^\s*recent/i];
+  const rows = [
+    ["1a2b3c4d", /\b40\s?(\/|of)\s?500\b/],
+    ["9f8e7d6c", /\b7\s?(\/|of)\s?100\b/],
+    ["fast-route", "swift-one"],
+    ["deep-route", "deep-one"],
+    [/subscriptions/i, "Example Suite"],
+    [/zero|quiet/i, "quiet.example"],
+    [/^\s*recent/i, "Old onboarding run"],
+  ] as const;
   await t.see(main(t).getByText(/subscriptions/i), "Pulse");
   await t.see(main(t).getByText("alpha.example"), "the feed");
-  for (const name of names) {
+  for (const [name, inside] of rows) {
     const toggle = main(t)
       .locator("summary, button[aria-expanded]")
       .filter({ hasText: name })
@@ -403,6 +496,12 @@ appCheck("pulse/one-fold-style", async (t) => {
       [...node.querySelectorAll("svg")].some((icon) => icon.getBoundingClientRect().width > 0),
     );
     assert(chevron, `the collapsed row ${name} has no chevron of its own`);
+    const content = main(t).getByText(inside);
+    await t.gone(content, `what the collapsed row ${name} holds`);
+    await t.click(toggle, `the collapsed row ${name}`);
+    await t.see(content, `what the opened row ${name} holds`);
+    await t.click(toggle, `the opened row ${name}`);
+    await t.gone(content, `what the closed row ${name} holds`);
   }
 });
 

@@ -273,6 +273,10 @@ export const pulseFeed = (owner: { environmentId: string; threadId: string }) =>
       requests: 40,
       cap: 500,
       errors: 2,
+      models: [
+        { model: "swift-one", requests: 22 },
+        { model: "swift-two", requests: 18 },
+      ],
     },
     {
       fingerprint: "1a2b3c4d",
@@ -281,6 +285,10 @@ export const pulseFeed = (owner: { environmentId: string; threadId: string }) =>
       requests: 12,
       cap: 500,
       errors: 0,
+      models: [
+        { model: "deep-one", requests: 3 },
+        { model: "deep-two", requests: 9 },
+      ],
     },
     {
       fingerprint: "9f8e7d6c",
@@ -289,6 +297,8 @@ export const pulseFeed = (owner: { environmentId: string; threadId: string }) =>
       requests: 7,
       cap: 100,
       errors: 1,
+      // Only with these does this model lead its route.
+      models: [{ model: "swift-two", requests: 7 }],
     },
   ],
 });

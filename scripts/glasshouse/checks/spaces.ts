@@ -303,11 +303,13 @@ appCheck("spaces/survives-rollover", async (t) => {
 });
 
 appCheck("spaces/old-lead-leaves", async (t) => {
-  const { borealisLead } = t.world.threads;
+  const { borealisLead, retiredLead } = t.world.threads;
   await openSpace(t, t.world.projects.borealis, "Chats");
-  await t.see(row(t, borealisLead.title), "the new lead");
-  const leads = (await chatOrder(t, [borealisLead.title])).length;
-  assert(leads === 1, `the Space lists ${leads} leads, so the retired one is still there`);
+  // Both have the same title, so only where its row leads tells one from the other.
+  const lead = (thread: Thread) =>
+    row(t, thread.title).and(t.page.locator(`[href="${t.threadPath(thread)}"]`));
+  await t.see(lead(borealisLead), "the new lead");
+  assert((await lead(retiredLead).count()) === 0, "the Space still lists the retired lead");
 });
 
 feedCheck("spaces/meetings", async (t) => {

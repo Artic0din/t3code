@@ -92,9 +92,12 @@ type Frame = Record<string, unknown>;
 
 /** What a check does to the app's traffic. Both see one RPC frame and may return a changed one. */
 export interface Wire {
-  /** A frame from the server, with the request it answers. `null` drops it. */
+  /**
+   * A frame from the server, with the request it answers. `null` drops it, and `later` still
+   * gives it to the page.
+   */
   readonly down?:
-    | ((frame: Frame, request: Frame | undefined) => Frame | null | undefined)
+    | ((frame: Frame, request: Frame | undefined, later: () => void) => Frame | null | undefined)
     | undefined;
   /** A frame from the page. `null` drops it. */
   readonly up?: (frame: Frame) => Frame | null | undefined;
@@ -218,7 +221,8 @@ export class Tools {
       server.onMessage((message) =>
         relay(
           message,
-          (frame) => down?.(frame, requests.get(frame.requestId)),
+          (frame) =>
+            down?.(frame, requests.get(frame.requestId), () => socket.send(JSON.stringify(frame))),
           (text) => socket.send(text),
         ),
       );
