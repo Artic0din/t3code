@@ -6,6 +6,7 @@ import { act, fakeTimers, render } from "../../../test/render";
 import { fixtureProject, fixtureResources, otherEnvironment } from "./fixtures.test-support";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
 import { SpaceFiles, SpaceMeetings, useSpaceResources, type SpaceResourceData } from "./index";
+import type { SpaceFile } from "./model";
 import { filesFromThread } from "./spaceInventory";
 
 const asset = vi.hoisted(() => ({ url: "" }));
@@ -232,21 +233,23 @@ it("tries again after a failed read", async () => {
   }
 });
 
-it.each([{ loading: true }, { older: true }, { offline: ["Studio"] }, { unavailable: ["Studio"] }])(
-  "leaves the counts off files that are not all of them: %o",
-  async (missing) => {
-    await using screen = await render(
-      <SpaceFiles
-        resources={{ status: "ready", project: fixtureProject, data: fixtureResources }}
-        {...missing}
-      />,
-    );
-    await expect.element(screen.getByRole("button", { name: "All", exact: true })).toBeVisible();
-    await expect
-      .element(screen.getByRole("heading", { name: "Media & files", exact: true }))
-      .toBeVisible();
-  },
-);
+it.each([
+  { loading: true },
+  { partial: true },
+  { offline: ["Studio"] },
+  { unavailable: ["Studio"] },
+])("leaves the counts off files that are not all of them: %o", async (missing) => {
+  await using screen = await render(
+    <SpaceFiles
+      resources={{ status: "ready", project: fixtureProject, data: fixtureResources }}
+      {...missing}
+    />,
+  );
+  await expect.element(screen.getByRole("button", { name: "All", exact: true })).toBeVisible();
+  await expect
+    .element(screen.getByRole("heading", { name: "Media & files", exact: true }))
+    .toBeVisible();
+});
 
 it("requests a repository feed once across machines and reports partial outages", async () => {
   const copies = [
@@ -336,6 +339,37 @@ it("keeps attachment playback and focus while the signed URL renews", async () =
   expect(
     fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.includes("recording")),
   ).toEqual(["/__attachment/recording-v1"]);
+});
+
+it.each<[string, Partial<SpaceFile>]>([
+  ["date", { updatedAt: "2026-11-03T11:00:00.000Z" }],
+  ["preview", { preview: { type: "text", text: "Second draft" } }],
+])("reloads the open preview when a refresh changes its file's %s", async (_, change) => {
+  let body = "First draft";
+  using _fetch = vi
+    .spyOn(window, "fetch")
+    .mockImplementation(async (input) =>
+      String(input).endsWith("/workspace-feeds.json")
+        ? new Response(null, { status: 404 })
+        : new Response(body, { headers: { "content-type": "text/plain" } }),
+    );
+  const file: SpaceFile = {
+    id: "notes",
+    name: "Notes.md",
+    mimeType: "text/plain",
+    updatedAt: "2026-11-03T10:00:00.000Z",
+    preview: { type: "path", path: "/__notes" },
+  };
+  const panel = (shown: SpaceFile) => (
+    <SpaceFiles resources={{ status: "disconnected", project: fixtureProject }} files={[shown]} />
+  );
+  await using screen = await render(panel(file));
+  await screen.getByRole("button", { name: file.name }).click();
+  const preview = screen.getByRole("region", { name: "File preview" });
+  await expect.element(preview.getByText("First draft")).toBeVisible();
+  body = "Second draft";
+  await screen.rerender(panel({ ...file, ...change }));
+  await expect.element(preview.getByText("Second draft")).toBeVisible();
 });
 
 it("rejects an attachment whose response type disagrees with its file type", async () => {

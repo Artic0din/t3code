@@ -422,7 +422,7 @@ it("S14: keeps a replaced lead's files, PRs and finished chats across a reload",
   });
   await expect.element(screen.getByRole("button", { name: "handoff.pdf" })).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "plan.pdf" })).toBeVisible();
-  await expect.element(screen.getByText("Older files aren't listed.")).toBeVisible();
+  await expect.element(screen.getByText("Some files aren't listed.")).toBeVisible();
   await expect.element(files).toBeVisible();
   expect(reads()).toBe(2);
 
@@ -522,7 +522,7 @@ it("reads the files of a Space's newest chats only", async () => {
   await expect.element(screen.getByRole("button", { name: "Show more files" })).toBeVisible();
   await expect.element(screen.getByText("Loading files…")).not.toBeInTheDocument();
   expect(read).toEqual(new Set(chats.slice(1).map(({ id }) => id)));
-  await expect.element(screen.getByText("Older files aren't listed.")).toBeVisible();
+  await expect.element(screen.getByText("Some files aren't listed.")).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Files", exact: true })).toBeVisible();
 });
 

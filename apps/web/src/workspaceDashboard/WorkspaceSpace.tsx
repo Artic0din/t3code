@@ -187,7 +187,7 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
             resources={resources}
             files={files}
             loading={inventory.loading || history.loading}
-            older={inventory.older}
+            partial={inventory.partial}
             offline={machineLabels([...inventory.offline, ...history.offline])}
             unavailable={machineLabels([...inventory.unavailable, ...history.unavailable])}
             retry={() => {

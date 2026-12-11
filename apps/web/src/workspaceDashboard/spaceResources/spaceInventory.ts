@@ -62,6 +62,16 @@ export function filesFromThread(
   return files;
 }
 
+/** Whether a turn changed more files than the server sends, in the chat's folder or a repository. */
+export function leavesOutFiles({
+  checkpoints,
+}: Pick<OrchestrationV2ThreadProjection, "checkpoints">) {
+  return checkpoints.some(
+    ({ status, files, filesTotal }) =>
+      status === "ready" && files.length < (filesTotal?.count ?? 0),
+  );
+}
+
 export function distinctSpaceFiles(files: readonly SpaceFile[]): SpaceFile[] {
   const seen = new Set<string>();
   return [...files]

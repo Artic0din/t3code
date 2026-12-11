@@ -14,10 +14,10 @@ import { environmentSession } from "~/state/session";
 
 import type { Space, WorkspaceThread } from "../model";
 import { describeFile, type SpaceFile } from "./model";
-import { filesFromThread } from "./spaceInventory";
+import { filesFromThread, leavesOutFiles } from "./spaceInventory";
 
 type SnapshotKey = readonly [thread: string, lastPrompt: string | null, lastFinish: string | null];
-type ChatFiles = { readonly files: readonly SpaceFile[]; readonly older: boolean };
+type ChatFiles = { readonly files: readonly SpaceFile[]; readonly partial: boolean };
 type Snapshot =
   | ({ readonly status: "ready" } & ChatFiles)
   | { readonly status: "loading" | "offline" | "unavailable" };
@@ -53,10 +53,12 @@ const threadFilesAtom = Atom.family((key: string) => {
             return {
               status: "ready",
               files: filesFromThread(ref, result.snapshot.projection),
-              older: result.history?.hasMoreHistory === true,
+              partial:
+                result.history?.hasMoreHistory === true ||
+                leavesOutFiles(result.snapshot.projection),
             };
           case "missing":
-            return { status: "ready", files: [], older: false };
+            return { status: "ready", files: [], partial: false };
           case "unavailable":
             return { status: "unavailable" };
         }
@@ -65,7 +67,7 @@ const threadFilesAtom = Atom.family((key: string) => {
     .pipe(Atom.setIdleTTL("5 minutes"));
 });
 
-const none: ChatFiles = { files: [], older: false };
+const none: ChatFiles = { files: [], partial: false };
 /** What each chat held when it was last read, to list while it can't be read. */
 const lastReads = new Map<string, ChatFiles>();
 
@@ -81,8 +83,8 @@ const inventoryAtom = Atom.family((key: string) =>
           }));
       const [id] = JSON.parse(snapshot) as SnapshotKey;
       if (value.status === "ready") lastReads.set(id, value);
-      const { files, older } = lastReads.get(id) ?? none;
-      return { id, snapshot, status: value.status, files, older };
+      const { files, partial } = lastReads.get(id) ?? none;
+      return { id, snapshot, status: value.status, files, partial };
     });
   }),
 );
@@ -127,13 +129,15 @@ export function useSpaceInventory(space: Space | undefined, showFiles: boolean) 
       ),
     ),
   ];
-  const older = everyKey.length > keys.length || reads.some((read) => read.older);
+  const partial = everyKey.length > keys.length || reads.some((read) => read.partial);
   return {
     files,
     /** Whether `files` is every file, rather than what could be read so far. */
     complete:
-      !older && (showFiles || keys.length === 0) && reads.every(({ status }) => status === "ready"),
-    older,
+      !partial &&
+      (showFiles || keys.length === 0) &&
+      reads.every(({ status }) => status === "ready"),
+    partial,
     loading: reads.some(({ status }) => status === "loading"),
     offline: machinesThatAre("offline"),
     unavailable: machinesThatAre("unavailable"),
