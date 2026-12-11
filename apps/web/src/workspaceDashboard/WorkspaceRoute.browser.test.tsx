@@ -306,6 +306,7 @@ it("keeps Home, chat, and bubble tails on the same canvas in every appearance", 
       const { sent, received } = bubblesIn(root);
       expect(getComputedStyle(root).backgroundColor, theme).toBe(canvas);
       expect(getComputedStyle(root).backgroundImage, theme).toBe("none");
+      expect(getComputedStyle(sent).marginInlineEnd, theme).toBe(theme === own.id ? "8px" : "6px");
       const toggle = screen.container.querySelector(
         "[data-panel-layout-controls] [data-slot='toggle']",
       )!;

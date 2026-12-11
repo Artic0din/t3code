@@ -18,6 +18,11 @@
   --toolbar-background: var(--workspace-canvas);
 }
 
+/* Room for a theme's bubble tail, which the chat column clips. Any theme rule overrides it. */
+:where([data-workspace-chat]) [data-user-message-bubble] {
+  margin-inline-end: 6px;
+}
+
 @media (min-width: 768px) {
   [data-workspace-chat][data-workspace-home] > [data-slot="sidebar-inset"] {
     border-color: var(--workspace-canvas-border);
