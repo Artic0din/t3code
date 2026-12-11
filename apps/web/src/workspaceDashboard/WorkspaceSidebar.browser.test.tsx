@@ -1,7 +1,6 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
-  IssueTrackerKind,
   ORCHESTRATION_V2_WS_METHODS,
   ThreadId,
   type OrchestrationV2Command,
@@ -30,12 +29,10 @@ import {
   ENVIRONMENT_ID,
   installFakeEnvironment,
   rejectPendingCommand,
-  threadWithHistory,
   type FakeDriver,
-  type FakeThread,
 } from "../../test/fakeEnvironment";
 import { act, render } from "../../test/render";
-import { fixtureTime, project, shell, summary } from "./fixtures.test-support";
+import { project, shell, summary } from "./fixtures.test-support";
 import type { SpaceGroup } from "./spaceGroups";
 import { spaceGroups } from "./workspaceSync";
 
@@ -96,7 +93,6 @@ async function openApp({
   hold = () => false,
   groups = { version: 1, revision: 0, groups: [] },
   settings = {},
-  linked = [],
 }: {
   readonly threads?: readonly EnvironmentThreadShell[];
   readonly path?: string;
@@ -105,7 +101,6 @@ async function openApp({
   readonly hold?: (command: OrchestrationV2Command) => boolean;
   readonly groups?: { version: 1; revision: number; groups: readonly SpaceGroup[] };
   readonly settings?: Partial<typeof DEFAULT_CLIENT_SETTINGS>;
-  readonly linked?: FakeThread["issues"];
 }) {
   const before = { width: window.innerWidth, height: window.innerHeight };
   await page.viewport(width, 800);
@@ -120,12 +115,7 @@ async function openApp({
     ...settings,
   });
   await serve(threads);
-  // A thread with linked issues makes a server that supports them.
-  const fixture = { ...threadWithHistory("linked", 0), issues: linked };
-  const environment = installFakeEnvironment([fixture], {
-    acceptCommands: true,
-    holdCommand: hold,
-  });
+  const environment = installFakeEnvironment([], { acceptCommands: true, holdCommand: hold });
   const feeds = { groups, fault: null as null | "offline" | "read-only" | 403 | 404 };
   const otherFetch = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
@@ -239,30 +229,7 @@ it("lists each chat once: what needs me, then Spaces, then plain titles", async 
     [...footer.querySelectorAll("button")].map(
       (button) => button.getAttribute("aria-label") ?? button.textContent,
     ),
-  ).toEqual(["Settings", "Pull requests", "Usage", "Keyboard shortcuts"]);
-  await app.sidebar.getByRole("button", { name: "Pull requests" }).click();
-  expect(app.path()).toBe("/pull-requests");
-});
-
-it("opens issues on a server that has them", async () => {
-  await using app = await openApp({
-    linked: [
-      {
-        tracker: IssueTrackerKind.make("linear"),
-        host: "linear.app",
-        scope: "example",
-        key: "ABC-1",
-        projectId: atlas.id,
-        url: "https://linear.app/example/issue/ABC-1",
-        source: "manual",
-        linkedAt: fixtureTime,
-        displayKey: "ABC-1",
-        title: "Login loops",
-      },
-    ],
-  });
-  await app.sidebar.getByRole("button", { name: "Issues" }).click();
-  expect(app.path()).toBe("/issues");
+  ).toEqual(["Settings", "Usage", "Keyboard shortcuts"]);
 });
 
 it("opens a question in its chat with an empty message box, and a decision on its Space's card", async () => {

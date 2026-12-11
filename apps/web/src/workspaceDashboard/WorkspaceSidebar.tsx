@@ -20,10 +20,6 @@ import {
 import { useState, type ReactNode } from "react";
 
 import { openCommandPalette } from "../commandPaletteBus";
-import { readIssueListPreferences } from "../components/issue/issueListPreferences";
-import { IssueGlyph } from "../components/issue/issuePresentation";
-import { PullRequestGlyph } from "../components/pullRequest/pullRequestIcons";
-import { readPullRequestListPreferences } from "../components/pullRequest/pullRequestListPreferences";
 import { useThreadJumpHintsVisible } from "../components/Sidebar.logic";
 import { useDraftTerminalLabels, useSidebarDrafts } from "../components/sidebar/SidebarDraftBlock";
 import { SidebarFolderDrop } from "../components/sidebar/SidebarFolderDrop";
@@ -45,10 +41,8 @@ import {
   SidebarTrigger,
   useSidebar,
 } from "../components/ui/sidebar";
-import { useHiddenNavigationEntries } from "../hooks/useHiddenNavigationEntries";
 import { shortcutLabelForCommand, threadJumpCommandForIndex } from "../keybindings";
 import { useQuietThreadShells } from "../state/entities";
-import { useIssuesSupported, usePullRequestsSupported } from "../state/environments";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { useThreadSelectionStore } from "../threadSelectionStore";
@@ -383,13 +377,10 @@ function RequestLink({
 function RailFooter() {
   const navigate = useNavigate();
   const { setOpenMobile } = useSidebar();
-  const [hidden] = useHiddenNavigationEntries();
-  const showPullRequests = usePullRequestsSupported() && !hidden.includes("pullRequests");
-  const showIssues = useIssuesSupported() && !hidden.includes("issues");
-  const open: typeof navigate = (options) => {
+  function open(to: "/settings" | "/settings/keybindings" | "/usage") {
     setOpenMobile(false);
-    return navigate(options);
-  };
+    void navigate({ to });
+  }
   return (
     <SidebarFooter>
       <div className="-mb-1 flex flex-col gap-2 empty:hidden">
@@ -399,36 +390,15 @@ function RailFooter() {
       </div>
       <SidebarMenu className="flex-row items-center">
         <SidebarMenuItem className="min-w-0 flex-1">
-          <SidebarMenuButton onClick={() => void open({ to: "/settings" })}>
+          <SidebarMenuButton onClick={() => open("/settings")}>
             <SettingsIcon />
             <span>Settings</span>
           </SidebarMenuButton>
         </SidebarMenuItem>
-        {showPullRequests ? (
-          <FooterShortcut
-            label="Pull requests"
-            onClick={() =>
-              void open({ to: "/pull-requests", search: readPullRequestListPreferences() })
-            }
-          >
-            <PullRequestGlyph.pullRequest />
-          </FooterShortcut>
-        ) : null}
-        {showIssues ? (
-          <FooterShortcut
-            label="Issues"
-            onClick={() => void open({ to: "/issues", search: readIssueListPreferences() })}
-          >
-            <IssueGlyph.issue />
-          </FooterShortcut>
-        ) : null}
-        <FooterShortcut label="Usage" onClick={() => void open({ to: "/usage" })}>
+        <FooterShortcut label="Usage" onClick={() => open("/usage")}>
           <ChartNoAxesColumnIcon />
         </FooterShortcut>
-        <FooterShortcut
-          label="Keyboard shortcuts"
-          onClick={() => void open({ to: "/settings/keybindings" })}
-        >
+        <FooterShortcut label="Keyboard shortcuts" onClick={() => open("/settings/keybindings")}>
           <KeyboardIcon />
         </FooterShortcut>
         <SidebarThreadUndoNotice />
