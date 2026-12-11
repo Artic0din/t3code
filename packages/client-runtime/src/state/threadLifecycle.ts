@@ -17,12 +17,33 @@ import {
 } from "./shell.ts";
 
 type UpdateShell = (thread: OrchestrationV2ThreadShell) => OrchestrationV2ThreadShell;
+type RestoreShell = { readonly restore: OrchestrationV2ThreadShell };
+type RemoveRow = "archive" | "delete";
 const NO_REMOVALS: ReadonlySet<ThreadId> = new Set();
 
 interface PendingThreadUpdate {
   readonly threadId: ThreadId;
-  readonly apply: UpdateShell | "hide-row";
+  readonly apply: UpdateShell | RestoreShell | RemoveRow;
   sequence?: number;
+}
+
+function unarchivedShell(thread: OrchestrationV2ThreadShell): OrchestrationV2ThreadShell {
+  return thread.archivedAt === null ? thread : { ...thread, archivedAt: null };
+}
+
+function applyThreadUpdates(
+  updates: ReadonlyArray<UpdateShell | RestoreShell>,
+  thread?: OrchestrationV2ThreadShell,
+): OrchestrationV2ThreadShell | undefined {
+  for (const update of updates) {
+    if (typeof update === "object") {
+      thread ??= update.restore;
+      if (thread.deletedAt === null) thread = unarchivedShell(thread);
+    } else if (thread !== undefined) {
+      thread = update(thread);
+    }
+  }
+  return thread;
 }
 
 export function createOptimisticThreadLifecycle(
@@ -41,21 +62,26 @@ export function createOptimisticThreadLifecycle(
       const snapshot = get(sourceSnapshotAtom(environmentId));
       const pending = get(pendingAtom(environmentId));
       if (snapshot === null || pending.length === 0) return snapshot;
-      const byThread = new Map<ThreadId, UpdateShell[]>();
+      const byThread = new Map<ThreadId, Array<UpdateShell | RestoreShell>>();
       for (const update of pending) {
         if (update.sequence !== undefined && update.sequence <= snapshot.snapshotSequence) continue;
-        if (update.apply === "hide-row") continue;
+        if (typeof update.apply === "string") continue;
         const updates = byThread.get(update.threadId) ?? [];
         updates.push(update.apply);
         byThread.set(update.threadId, updates);
       }
       if (byThread.size === 0) return snapshot;
-      return {
-        ...snapshot,
-        threads: snapshot.threads.map((thread) =>
-          (byThread.get(thread.id) ?? []).reduce((current, apply) => apply(current), thread),
-        ),
-      };
+      const threads = snapshot.threads.map((thread) => {
+        const updates = byThread.get(thread.id);
+        if (updates === undefined) return thread;
+        byThread.delete(thread.id);
+        return applyThreadUpdates(updates, thread) ?? thread;
+      });
+      for (const updates of byThread.values()) {
+        const restored = applyThreadUpdates(updates);
+        if (restored !== undefined) threads.push(restored);
+      }
+      return { ...snapshot, threads };
     }),
   );
 
@@ -69,10 +95,13 @@ export function createOptimisticThreadLifecycle(
 
   const pendingRemovalIdsAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get): ReadonlySet<ThreadId> => {
-      const ids = get(pendingAtom(environmentId)).flatMap((update) =>
-        update.apply === "hide-row" ? [update.threadId] : [],
-      );
-      return ids.length === 0 ? NO_REMOVALS : new Set(ids);
+      const removals = new Map<ThreadId, RemoveRow>();
+      for (const { threadId, apply } of get(pendingAtom(environmentId))) {
+        if (removals.get(threadId) === "delete") continue;
+        if (typeof apply === "string") removals.set(threadId, apply);
+        else if (typeof apply === "object") removals.delete(threadId);
+      }
+      return removals.size === 0 ? NO_REMOVALS : new Set(removals.keys());
     }),
   );
 
@@ -83,7 +112,13 @@ export function createOptimisticThreadLifecycle(
       E
     >,
     apply:
-      | "hide-row"
+      | RemoveRow
+      | {
+          readonly unarchive: (target: {
+            readonly environmentId: EnvironmentId;
+            readonly input: Input;
+          }) => OrchestrationV2ThreadShell | undefined;
+        }
       | ((
           thread: OrchestrationV2ThreadShell,
           input: Input,
@@ -103,13 +138,27 @@ export function createOptimisticThreadLifecycle(
           const pending = pendingAtom(target.environmentId);
           const source = sourceSnapshotAtom(target.environmentId);
           const history = commandHistoryAtom(target.environmentId);
-          let latestSequence = registry.get(source)?.snapshotSequence ?? -Infinity;
+          const snapshot = registry.get(source);
+          let latestSequence = snapshot?.snapshotSequence ?? -Infinity;
+          let change: PendingThreadUpdate["apply"];
+          if (typeof apply === "function") {
+            change = (thread) => apply(thread, target.input, now, update.sequence !== undefined);
+          } else if (typeof apply === "string") {
+            change = apply;
+          } else {
+            const id = target.input.threadId;
+            const shell =
+              snapshot?.archivedThreads.find((thread) => thread.id === id) ??
+              apply.unarchive(target) ??
+              snapshot?.threads.find((thread) => thread.id === id);
+            if (shell === undefined || shell.deletedAt !== null) {
+              return command.run(registry, target).pipe(Effect.map(({ value }) => value));
+            }
+            change = { restore: unarchivedShell(shell) };
+          }
           const update: PendingThreadUpdate = {
             threadId: target.input.threadId,
-            apply:
-              apply === "hide-row"
-                ? apply
-                : (thread) => apply(thread, target.input, now, update.sequence !== undefined),
+            apply: change,
           };
           const remove = () =>
             registry.update(pending, (current) => current.filter((item) => item !== update));
@@ -122,8 +171,8 @@ export function createOptimisticThreadLifecycle(
               const snapshot = registry.get(source);
               const currentHistory = registry.get(history);
               const invalidated = shellCommandHistoryInvalidated(dispatched, currentHistory);
-              // An empty shell cannot confirm an acknowledged archive or delete.
-              if (snapshot === null && update.apply === "hide-row" && !invalidated) return;
+              // An empty shell cannot confirm an acknowledged archive, restore, or delete.
+              if (snapshot === null && typeof update.apply !== "function" && !invalidated) return;
               if (
                 invalidated ||
                 snapshot === null ||

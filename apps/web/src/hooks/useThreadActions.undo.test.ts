@@ -66,6 +66,7 @@ const threadShell = vi.hoisted(() => ({
   snoozedUntil: null as string | null,
   projectId: "project",
   environmentId: "undo-env",
+  source: { id: "thread", title: "Thread" },
   session: null,
 }));
 // Archived rows have no loaded shell, so deleting one takes the unresolved path.
@@ -172,6 +173,7 @@ describe("archive Undo", () => {
       await actions.archiveThread(target);
       expect(useThreadUndoNotice.getState().notice).toMatchObject({ action: "Archived", count: 1 });
       expect(add).not.toHaveBeenCalled();
+      shellLoaded.current = false;
       // The unarchive reply arrives before the shell stream lists the thread again.
       let listThread!: () => void;
       waitForThreadShell.mockReturnValueOnce(
@@ -183,7 +185,10 @@ describe("archive Undo", () => {
       await vi.advanceTimersByTimeAsync(0);
       expect(commands.unarchive).toHaveBeenCalledExactlyOnceWith({
         environmentId: target.environmentId,
-        input: { threadId: target.threadId },
+        input: {
+          threadId: target.threadId,
+          restoreFrom: { environmentId: target.environmentId, source: threadShell.source },
+        },
       });
       expect(router.navigate).not.toHaveBeenCalled();
       if (leaves) router.state.location.href = "/settings";

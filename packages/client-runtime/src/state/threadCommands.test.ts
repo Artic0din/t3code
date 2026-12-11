@@ -475,7 +475,7 @@ describe("remote thread lifecycle commands", () => {
   );
 });
 
-describe("thread removal from the sidebar", () => {
+describe("thread visibility in the sidebar", () => {
   const actions = ["archive", "delete"] as const;
   const target = { environmentId: ENVIRONMENT_ID, input: { threadId: THREAD_ID } };
 
@@ -678,6 +678,168 @@ describe("thread removal from the sidebar", () => {
       h.registry.set(source, { ...SNAPSHOT, snapshotSequence: 2, threads: [] });
       expect(listedThreadIds(h)).toEqual([]);
     }),
+  );
+
+  it.effect.each(["archive snapshot", "scoped archive row"] as const)(
+    "restores a row from the %s before the reply and replaces it with the live row",
+    (sourceKind) =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        const source = h.snapshotAtom(ENVIRONMENT_ID);
+        const otherId = ThreadId.make("other");
+        const original = SNAPSHOT.threads[0]!;
+        const other = {
+          ...original,
+          id: otherId,
+          lineage: { ...original.lineage, rootThreadId: otherId },
+        };
+        const archived = { ...original, title: "Archived title", archivedAt: NOW };
+        const oldSnapshot = {
+          ...SNAPSHOT,
+          threads: [other],
+          archivedThreads: sourceKind === "archive snapshot" ? [archived] : [],
+        };
+        h.registry.set(source, oldSnapshot);
+        expect(listedThreadIds(h)).toEqual([otherId]);
+
+        const restoring = yield* Effect.forkChild(
+          h.commands.unarchive.run(h.registry, {
+            ...target,
+            input: {
+              ...target.input,
+              ...(sourceKind === "scoped archive row"
+                ? { restoreFrom: { environmentId: ENVIRONMENT_ID, source: archived } }
+                : {}),
+            },
+          }),
+        );
+        const request = yield* Queue.take(h.requests);
+        expect(request.command).toEqual({
+          type: "thread.unarchive",
+          threadId: THREAD_ID,
+          commandId: expect.any(String),
+        });
+        expect(listedThreadIds(h)).toEqual([otherId, THREAD_ID]);
+        expect(h.registry.get(h.visibleAtom)?.threads[0]).toBe(other);
+        expect(h.registry.get(h.visibleAtom)?.threads[1]).toEqual({
+          ...archived,
+          archivedAt: null,
+        });
+
+        yield* Deferred.succeed(request.reply, { sequence: 4 });
+        expect(yield* Fiber.join(restoring)).toEqual({ sequence: 4 });
+        expect(listedThreadIds(h)).toEqual([otherId, THREAD_ID]);
+        h.registry.set(source, null);
+        h.registry.set(source, { ...oldSnapshot, snapshotSequence: 3, archivedThreads: [] });
+        expect(listedThreadIds(h)).toEqual([otherId, THREAD_ID]);
+
+        const live = { ...archived, archivedAt: null, title: "Live title" };
+        const confirmed = { ...SNAPSHOT, snapshotSequence: 4, threads: [other, live] };
+        h.registry.set(source, confirmed);
+        expect(h.registry.get(h.visibleAtom)).toBe(confirmed);
+        h.registry.set(source, { ...oldSnapshot, snapshotSequence: 5 });
+        expect(listedThreadIds(h)).toEqual([otherId]);
+      }),
+  );
+
+  it.effect.each(actions)("preserves the earlier %s if the restore is refused", (action) =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const source = h.snapshotAtom(ENVIRONMENT_ID);
+      const removing = yield* Effect.forkChild(h.commands[action].run(h.registry, target));
+      const removal = yield* Queue.take(h.requests);
+      expect(listedThreadIds(h)).toEqual([]);
+
+      const restoring = yield* Effect.forkChild(
+        Effect.exit(h.commands.unarchive.run(h.registry, target)),
+        { startImmediately: true },
+      );
+      const pendingRows = action === "archive" ? [THREAD_ID] : [];
+      expect(listedThreadIds(h)).toEqual(pendingRows);
+      yield* Deferred.succeed(removal.reply, { sequence: 2 });
+      yield* Fiber.join(removing);
+      const restore = yield* Queue.take(h.requests);
+      expect(restore.command.type).toBe("thread.unarchive");
+      expect(listedThreadIds(h)).toEqual(pendingRows);
+
+      yield* Deferred.fail(restore.reply, new Error("Restore refused"));
+      expect((yield* Fiber.join(restoring))._tag).toBe("Failure");
+      expect(listedThreadIds(h)).toEqual([]);
+      expect(h.registry.get(h.visibleAtom)).toBe(SNAPSHOT);
+      h.registry.set(source, { ...SNAPSHOT, snapshotSequence: 2, threads: [] });
+      expect(listedThreadIds(h)).toEqual([]);
+    }),
+  );
+
+  it.effect("keeps a newer archive in effect until it fails", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const archived = { ...SNAPSHOT.threads[0]!, archivedAt: NOW };
+      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), { ...SNAPSHOT, threads: [] });
+      const restoring = yield* Effect.forkChild(
+        h.commands.unarchive.run(h.registry, {
+          ...target,
+          input: {
+            ...target.input,
+            restoreFrom: { environmentId: ENVIRONMENT_ID, source: archived },
+          },
+        }),
+      );
+      const restore = yield* Queue.take(h.requests);
+      expect(listedThreadIds(h)).toEqual([THREAD_ID]);
+
+      const archiving = yield* Effect.forkChild(
+        Effect.exit(h.commands.archive.run(h.registry, target)),
+        { startImmediately: true },
+      );
+      expect(listedThreadIds(h)).toEqual([]);
+      yield* Deferred.succeed(restore.reply, { sequence: 2 });
+      yield* Fiber.join(restoring);
+      const archive = yield* Queue.take(h.requests);
+      expect(listedThreadIds(h)).toEqual([]);
+
+      yield* Deferred.fail(archive.reply, new Error("Archive refused"));
+      expect((yield* Fiber.join(archiving))._tag).toBe("Failure");
+      expect(listedThreadIds(h)).toEqual([THREAD_ID]);
+    }),
+  );
+
+  it.effect.each(["different environment", "different thread"] as const)(
+    "waits for the real row when the fallback identifies a %s",
+    (mismatch) =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        const source = h.snapshotAtom(ENVIRONMENT_ID);
+        const empty = { ...SNAPSHOT, threads: [] };
+        h.registry.set(source, empty);
+        const restoring = yield* Effect.forkChild(
+          h.commands.unarchive.run(h.registry, {
+            ...target,
+            input: {
+              ...target.input,
+              restoreFrom: {
+                environmentId:
+                  mismatch === "different environment"
+                    ? EnvironmentId.make("elsewhere")
+                    : ENVIRONMENT_ID,
+                source: {
+                  ...SNAPSHOT.threads[0]!,
+                  id: mismatch === "different thread" ? ThreadId.make("elsewhere") : THREAD_ID,
+                  archivedAt: NOW,
+                },
+              },
+            },
+          }),
+        );
+        const restore = yield* Queue.take(h.requests);
+        expect(listedThreadIds(h)).toEqual([]);
+        yield* Deferred.succeed(restore.reply, { sequence: 2 });
+        yield* Fiber.join(restoring);
+        expect(listedThreadIds(h)).toEqual([]);
+
+        h.registry.set(source, { ...SNAPSHOT, snapshotSequence: 2 });
+        expect(listedThreadIds(h)).toEqual([THREAD_ID]);
+      }),
   );
 });
 
