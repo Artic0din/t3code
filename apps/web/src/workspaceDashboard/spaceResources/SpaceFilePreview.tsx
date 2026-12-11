@@ -98,7 +98,9 @@ export function SpaceFilePreview({
     let objectUrl: string | undefined;
     void feedOrigin()
       .then((origin) =>
-        loadSpacePreview(file, origin, controller.signal, thumbnail ? 512 * 1024 : undefined),
+        origin === null
+          ? null
+          : loadSpacePreview(file, origin, controller.signal, thumbnail ? 512 * 1024 : undefined),
       )
       .then((preview) => {
         if (controller.signal.aborted) return;

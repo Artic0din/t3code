@@ -32,15 +32,21 @@ export function useSpaceResources(
     if (url === null || !feedPath) return;
     const controller = new AbortController();
     const project = { environmentId, projectId };
-    void feedOrigin()
-      .then((origin) => {
-        const source = spaceFeedUrl(feedPath, origin, project, repository);
-        return source ? loadSpaceResources(source, project, controller.signal) : null;
-      })
-      .then((data) => {
-        if (!controller.signal.aborted) setResult({ url, data });
-      });
-    return () => controller.abort();
+    const current = url;
+    let retry: number | undefined;
+    async function read(path: string) {
+      const origin = await feedOrigin();
+      const source = origin === null ? null : spaceFeedUrl(path, origin, project, repository);
+      const data = source ? await loadSpaceResources(source, project, controller.signal) : null;
+      if (controller.signal.aborted) return;
+      setResult({ url: current, data });
+      if (data === null) retry = window.setTimeout(() => void read(path), 60_000);
+    }
+    void read(feedPath);
+    return () => {
+      controller.abort();
+      window.clearTimeout(retry);
+    };
   }, [url, feedPath, environmentId, projectId, repository]);
 
   if (data === undefined && url !== null && result?.url !== url) {
