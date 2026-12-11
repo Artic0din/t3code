@@ -717,7 +717,7 @@ describe("thread visibility in the sidebar", () => {
         expect(request.command).toEqual({
           type: "thread.unarchive",
           threadId: THREAD_ID,
-          commandId: request.command.commandId,
+          commandId: expect.any(String),
         });
         expect(listedThreadIds(h)).toEqual([otherId, THREAD_ID]);
         expect(h.registry.get(h.visibleAtom)?.threads[0]).toBe(other);
