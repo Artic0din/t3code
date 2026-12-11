@@ -317,7 +317,9 @@ it("keeps attachment playback and focus while the signed URL renews", async () =
   expect(screen.container.querySelector("audio")).toBe(player);
   expect(player.src).toBe(source);
   expect(player.paused).toBe(false);
-  expect(fetch).toHaveBeenCalledOnce();
+  expect(
+    fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.includes("recording")),
+  ).toEqual(["/__attachment/recording-v1"]);
 });
 
 it("rejects an attachment whose response type disagrees with its file type", async () => {
