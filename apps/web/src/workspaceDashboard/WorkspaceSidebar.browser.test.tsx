@@ -653,7 +653,8 @@ it("reads older chats again after they fail to load", async () => {
   await button("Show more").click();
   const retry = button("Could not load older threads. Retry");
   await expect.element(retry).toBeVisible();
-  isBroken = false;
+  // The app also retries by itself, which must not win before the press.
+  document.addEventListener("pointerdown", () => (isBroken = false), { once: true });
   await retry.click();
   const loading = button("Loading");
   await expect.element(loading).toBeVisible();
