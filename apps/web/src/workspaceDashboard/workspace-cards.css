@@ -111,24 +111,6 @@
   color: var(--foreground);
 }
 
-[data-workspace-request-action] {
-  min-height: calc(var(--spacing) * 7);
-  max-width: 100%;
-  gap: calc(var(--spacing) * 2);
-  border-radius: 8px;
-  padding: var(--spacing) 11px;
-  font-size: 12px;
-  line-height: 17px;
-  overflow-wrap: anywhere;
-  --tw-shadow: 0 0 #0000;
-}
-[data-workspace-request-action]:not(:disabled) {
-  --tw-inset-shadow: 0 0 #0000;
-}
-[data-workspace-request-action]::before {
-  border-radius: 7px;
-}
-
 [data-workspace-request-receipt],
 [data-workspace-request-receipt] :is(p, a) {
   display: flex;
