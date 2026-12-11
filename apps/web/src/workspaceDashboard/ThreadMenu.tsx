@@ -2,6 +2,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -30,6 +31,8 @@ import { readProject, readThreadShell } from "../state/entities";
 import { readEnvironmentScope } from "../state/session";
 import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
+import { useThreadSelectionStore } from "../threadSelectionStore";
+import type { useThreadSelection } from "./useThreadSelection";
 
 interface OpenMenu {
   readonly ref: ScopedThreadRef;
@@ -38,13 +41,29 @@ interface OpenMenu {
   readonly onRename: (() => void) | undefined;
 }
 
-const ThreadMenu = createContext<(menu: OpenMenu) => void>(() => {});
+type Selection = ReturnType<typeof useThreadSelection>;
 
-/** T3's thread menu, hosted once for every row of the sidebar. */
-export function ThreadMenuProvider({ children }: { readonly children: ReactNode }) {
+const ThreadMenu = createContext<{
+  readonly open: (menu: OpenMenu) => void;
+  readonly clickRow: Selection["clickRow"];
+}>({ open: () => {}, clickRow: () => {} });
+
+/** T3's thread menu, hosted once for every row of the sidebar, or the one for a selection. */
+export function ThreadMenuProvider({
+  selection,
+  children,
+}: {
+  readonly selection: Selection;
+  readonly children: ReactNode;
+}) {
   const [menu, setMenu] = useState<OpenMenu | null>(null);
+  function open(wanted: OpenMenu) {
+    const { selectedThreadKeys } = useThreadSelectionStore.getState();
+    if (!selectedThreadKeys.has(threadKey(wanted.ref))) setMenu(wanted);
+    else void selection.openMenu(wanted.position, wanted.source);
+  }
   return (
-    <ThreadMenu value={setMenu}>
+    <ThreadMenu value={{ open, clickRow: selection.clickRow }}>
       {children}
       {menu ? <ThreadMenuHost menu={menu} /> : null}
     </ThreadMenu>
@@ -69,10 +88,14 @@ function ThreadMenuHost({ menu }: { readonly menu: OpenMenu }) {
 }
 
 export function useThreadMenu(ref: ScopedThreadRef, onRename?: () => void) {
-  const open = useContext(ThreadMenu);
+  const { open, clickRow } = useContext(ThreadMenu);
+  const key = threadKey(ref);
+  const isSelected = useThreadSelectionStore((store) => store.selectedThreadKeys.has(key));
   return {
-    /** For the thread's row: right-click, and the keyboard's menu key. */
-    menuProps: {
+    /** For the thread's row: selecting it, right-click, and the keyboard's menu key. */
+    rowProps: {
+      "data-selected": isSelected || undefined,
+      onClick: (event: MouseEvent) => clickRow(event, ref),
       onContextMenu: (event: MouseEvent) => {
         event.preventDefault();
         open({

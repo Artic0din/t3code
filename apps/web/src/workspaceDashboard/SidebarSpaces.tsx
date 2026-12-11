@@ -2,16 +2,17 @@
 import { projectKey } from "@t3tools/client-runtime/state/entities";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { EllipsisIcon } from "lucide-react";
-import { useId, type MouseEvent } from "react";
+import { useId, useTransition, type MouseEvent } from "react";
 
 import { contextMenuSourceOf, openContextMenuFromKeyboard } from "../contextMenuSource";
+import { isMacPlatform } from "../lib/utils";
 import { readLocalApi } from "../localApi";
 import { groupSpaces, spaceNames } from "./groupSpaces";
 import { InlineName } from "./InlineName";
 import type { Space } from "./model";
 import type { SpaceGroup } from "./spaceGroups";
 import { CompactSpaceLink } from "./WorkspaceRows";
-import { spaceGroups } from "./workspaceSync";
+import { spaceGroups, useUnsentGroupEdits } from "./workspaceSync";
 
 /** What the owner is naming: a group, or a new one with the Space it was made for. */
 export type Naming = { readonly rename: string } | { readonly create: Space | null };
@@ -146,5 +147,35 @@ function SpaceList({
       )}
       {list}
     </div>
+  );
+}
+
+/** Why the latest group edits are only on this machine. */
+export function GroupSync() {
+  const unsent = useUnsentGroupEdits();
+  const [isTrying, startTrying] = useTransition();
+  const label = {
+    again: "Waiting to sync",
+    refused: "Not synced",
+    off: isMacPlatform(navigator.platform) ? "On this Mac only" : "On this device only",
+  };
+  return (
+    <>
+      <p role="status">{unsent ? <span data-home-rail-sync="">{label[unsent]}</span> : null}</p>
+      {unsent === "refused" ? (
+        <button
+          type="button"
+          data-home-rail-retry=""
+          disabled={isTrying}
+          onClick={() =>
+            startTrying(async () => {
+              await spaceGroups.sync();
+            })
+          }
+        >
+          Try again
+        </button>
+      ) : null}
+    </>
   );
 }

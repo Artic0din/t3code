@@ -18,6 +18,8 @@ export const spaceGroups = createSpaceGroups({
 });
 
 export const useFriday = () => useSyncExternalStore(friday.subscribe, friday.read);
+export const useUnsentGroupEdits = () =>
+  useSyncExternalStore(spaceGroups.subscribe, spaceGroups.unsent);
 export const useSpaceGroups = () => useSyncExternalStore(spaceGroups.subscribe, spaceGroups.read);
 
 /** Keeps the assistant's chat and the Space groups matched with the owner's other machines. */

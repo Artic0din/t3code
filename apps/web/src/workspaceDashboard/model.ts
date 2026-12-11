@@ -86,7 +86,10 @@ function plainName(title: string) {
   return title.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 }
 
-function isOpen(thread: EnvironmentThreadShell, clock: Parameters<typeof effectiveSnoozed>[1]) {
+export function isOpen(
+  thread: EnvironmentThreadShell,
+  clock: Parameters<typeof effectiveSnoozed>[1],
+) {
   return (
     thread.settledAt === null &&
     thread.settledOverride !== "settled" &&

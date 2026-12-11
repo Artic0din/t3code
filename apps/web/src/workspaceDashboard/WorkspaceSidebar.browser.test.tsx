@@ -1,6 +1,7 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
+  IssueTrackerKind,
   ORCHESTRATION_V2_WS_METHODS,
   ThreadId,
   type OrchestrationV2Command,
@@ -20,6 +21,8 @@ import "~/components/ChatView";
 import "~/index.css";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
+import { installChatRouteCommands } from "~/shortcuts/chatRouteCommands";
+import { useThreadSelectionStore } from "~/threadSelectionStore";
 
 import {
   answerRpc,
@@ -27,10 +30,12 @@ import {
   ENVIRONMENT_ID,
   installFakeEnvironment,
   rejectPendingCommand,
+  threadWithHistory,
   type FakeDriver,
+  type FakeThread,
 } from "../../test/fakeEnvironment";
 import { act, render } from "../../test/render";
-import { project, shell, summary } from "./fixtures.test-support";
+import { fixtureTime, project, shell, summary } from "./fixtures.test-support";
 import type { SpaceGroup } from "./spaceGroups";
 import { spaceGroups } from "./workspaceSync";
 
@@ -90,6 +95,8 @@ async function openApp({
   width = 1280,
   hold = () => false,
   groups = { version: 1, revision: 0, groups: [] },
+  settings = {},
+  linked = [],
 }: {
   readonly threads?: readonly EnvironmentThreadShell[];
   readonly path?: string;
@@ -97,20 +104,29 @@ async function openApp({
   readonly width?: number;
   readonly hold?: (command: OrchestrationV2Command) => boolean;
   readonly groups?: { version: 1; revision: number; groups: readonly SpaceGroup[] };
+  readonly settings?: Partial<typeof DEFAULT_CLIENT_SETTINGS>;
+  readonly linked?: FakeThread["issues"];
 }) {
   const before = { width: window.innerWidth, height: window.innerHeight };
   await page.viewport(width, 800);
   localStorage.clear();
   spaceGroups.reload();
+  useThreadSelectionStore.getState().clearSelection();
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     confirmThreadArchive: false,
     confirmThreadDelete: false,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    ...settings,
   });
   await serve(threads);
-  const environment = installFakeEnvironment([], { acceptCommands: true, holdCommand: hold });
-  const feeds = { groups, offline: false };
+  // A thread with linked issues makes a server that supports them.
+  const fixture = { ...threadWithHistory("linked", 0), issues: linked };
+  const environment = installFakeEnvironment([fixture], {
+    acceptCommands: true,
+    holdCommand: hold,
+  });
+  const feeds = { groups, fault: null as null | "offline" | 403 | 404 };
   const otherFetch = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
     const { pathname } = new URL(
@@ -120,7 +136,8 @@ async function openApp({
     if (pathname === "/v1/friday")
       return friday ? Response.json(friday) : new Response(null, { status: 404 });
     if (pathname !== "/v1/space-groups") return otherFetch(input, init);
-    if (feeds.offline) throw new TypeError("offline");
+    if (feeds.fault === "offline") throw new TypeError("offline");
+    if (feeds.fault) return new Response(null, { status: feeds.fault });
     if (init?.method !== "POST") return Response.json(feeds.groups);
     const sent = JSON.parse(String(init.body)) as typeof groups;
     if (sent.revision !== feeds.groups.revision)
@@ -152,6 +169,10 @@ async function openApp({
         .getByRole("link")
         .elements()
         .map((link) => (link as HTMLElement).innerText),
+    selected: () =>
+      [...sidebar.element().querySelectorAll<HTMLElement>("[data-selected]")].map(
+        (link) => link.innerText,
+      ),
     [Symbol.asyncDispose]: async () => {
       await screen[Symbol.asyncDispose]();
       globalThis.fetch = otherFetch;
@@ -216,7 +237,30 @@ it("lists each chat once: what needs me, then Spaces, then plain titles", async 
     [...footer.querySelectorAll("button")].map(
       (button) => button.getAttribute("aria-label") ?? button.textContent,
     ),
-  ).toEqual(["Settings", "Usage", "Keyboard shortcuts"]);
+  ).toEqual(["Settings", "Pull requests", "Usage", "Keyboard shortcuts"]);
+  await app.sidebar.getByRole("button", { name: "Pull requests" }).click();
+  expect(app.path()).toBe("/pull-requests");
+});
+
+it("opens issues on a server that has them", async () => {
+  await using app = await openApp({
+    linked: [
+      {
+        tracker: IssueTrackerKind.make("linear"),
+        host: "linear.app",
+        scope: "example",
+        key: "ABC-1",
+        projectId: atlas.id,
+        url: "https://linear.app/example/issue/ABC-1",
+        source: "manual",
+        linkedAt: fixtureTime,
+        displayKey: "ABC-1",
+        title: "Login loops",
+      },
+    ],
+  });
+  await app.sidebar.getByRole("button", { name: "Issues" }).click();
+  expect(app.path()).toBe("/issues");
 });
 
 it("opens a question in its chat with an empty message box, and a decision on its Space's card", async () => {
@@ -319,7 +363,7 @@ it("groups Spaces under the owner's names, here and on their other machines", as
   });
 
   // Offline edits show at once, and reach the server later.
-  app.feeds.offline = true;
+  app.feeds.fault = "offline";
   await spaces.getByRole("button", { name: "Group actions for Garden" }).click();
   await page.getByRole("menuitem", { name: "Move up" }).click();
   await spaces.getByRole("button", { name: "Group actions for Customers" }).click();
@@ -334,7 +378,7 @@ it("groups Spaces under the owner's names, here and on their other machines", as
   await vi.waitFor(() =>
     expect(names()).toEqual(["Group actions for Garden", "Group actions for Friends"]),
   );
-  app.feeds.offline = false;
+  app.feeds.fault = null;
   window.dispatchEvent(new Event("online"));
   await vi.waitFor(() =>
     expect(app.feeds.groups.groups.map(({ name }) => name)).toEqual(["Garden", "Friends"]),
@@ -347,6 +391,43 @@ it("groups Spaces under the owner's names, here and on their other machines", as
     expect(app.feeds.groups.groups.map(({ name }) => name)).toEqual(["Garden"]),
   );
   await expect.element(spaces.getByRole("link", { name: "Atlas" })).toBeVisible();
+});
+
+it("says when group edits are only on this machine, and only then", async () => {
+  await using app = await openApp({});
+  const waiting = app.sidebar.getByText("Waiting to sync");
+  const refused = app.sidebar.getByText("Not synced");
+  const here = app.sidebar.getByText(/^On this (Mac|device) only$/);
+  const tryAgain = app.sidebar.getByRole("button", { name: "Try again" });
+  const add = async (name: string) => {
+    await app.sidebar.getByRole("button", { name: "New group" }).click();
+    await app.section("Spaces").getByRole("textbox", { name: "Group name" }).fill(name);
+    await userEvent.keyboard("{Enter}");
+  };
+  const sync = (done: () => void) =>
+    vi.waitFor(() => {
+      window.dispatchEvent(new Event("focus"));
+      done();
+    });
+
+  app.feeds.fault = "offline";
+  await add("Clients");
+  await expect.element(waiting).toBeVisible();
+  app.feeds.fault = 403;
+  await sync(() => expect(refused.elements()).toHaveLength(1));
+  await expect.element(waiting).not.toBeInTheDocument();
+  app.feeds.fault = null;
+  await tryAgain.click();
+  await expect.element(refused).not.toBeInTheDocument();
+  await expect.element(tryAgain).not.toBeInTheDocument();
+  expect(app.feeds.groups.groups.map(({ name }) => name)).toEqual(["Clients"]);
+
+  app.feeds.fault = 404;
+  await add("Garden");
+  await expect.element(here).toBeVisible();
+  app.feeds.fault = null;
+  await sync(() => expect(here.elements()).toHaveLength(0));
+  expect(app.feeds.groups.groups.map(({ name }) => name)).toEqual(["Clients", "Garden"]);
 });
 
 it("names a new group from a Space's menu, from the keyboard", async () => {
@@ -473,4 +554,103 @@ it("opens over a narrow window and closes on a choice", async () => {
   await row.click();
   expect(app.path()).toBe(threadPath(plain.id));
   await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+});
+
+it("moves on from settled chats past those that settled by themselves", async () => {
+  const open = chat("Open chat", "parked-1");
+  const also = chat("Also chat", "parked-2");
+  const settled = chat("Done chat", "parked-3", { settledAt: day("02") });
+  await using app = await openApp({
+    threads: [atlasLead, open, also, settled],
+    path: threadPath(open.id),
+  });
+  await vi.waitFor(() => expect(app.recents()).toEqual(["Open chat", "Also chat", "Done chat"]));
+  // The open chat settles while the other is still on its way.
+  using _ = answerRpc(
+    ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+    (command: { readonly threadId: ThreadId }) =>
+      command.threadId !== open.id
+        ? Effect.never
+        : Effect.promise(async () => {
+            const done = { settledOverride: "settled", settledAt: day("03") } as const;
+            await serve([atlasLead, chat("Open chat", "parked-1", done), also, settled]);
+            await vi.waitFor(() => expect(app.recents().at(-1)).toBe("Open chat"));
+            return { sequence: server.sequence };
+          }),
+  );
+  const row = app.section("Recents").getByRole("link", { name: "Also chat" });
+  await row.click({ modifiers: ["ControlOrMeta"] });
+  await row.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Settle (2)" }).click();
+  await vi.waitFor(() => expect(app.path()).toBe(threadPath(atlasLead.id)));
+});
+
+const several = (id: string) =>
+  ["Ash", "Birch", "Cedar"].map((title) => chat(title, `${id}-${title}`));
+
+it("selects several chats with Cmd and Shift, until Escape or a plain click", async () => {
+  await using app = await openApp({ threads: several("select") });
+  using commands = new DisposableStack();
+  commands.defer(installChatRouteCommands(app.router));
+  const row = (name: string) => app.section("Recents").getByRole("link", { name });
+  await row("Ash").click({ modifiers: ["ControlOrMeta"] });
+  await row("Cedar").click({ modifiers: ["ControlOrMeta"] });
+  expect(app.selected()).toEqual(["Ash", "Cedar"]);
+  await row("Cedar").click({ modifiers: ["ControlOrMeta"] });
+  expect(app.selected()).toEqual(["Ash"]);
+  await row("Ash").click({ modifiers: ["ControlOrMeta"] });
+  await row("Ash").click({ modifiers: ["ControlOrMeta"] });
+  await row("Cedar").click({ modifiers: ["Shift"] });
+  expect(app.selected()).toEqual(["Ash", "Birch", "Cedar"]);
+  expect(app.path()).toBe("/");
+  await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() => expect(app.selected()).toEqual([]));
+
+  await row("Ash").click({ modifiers: ["ControlOrMeta"] });
+  await row("Birch").click();
+  expect(app.path()).toBe(threadPath("select-Birch"));
+  await vi.waitFor(() => expect(app.selected()).toEqual([]));
+});
+
+it.each([
+  { action: "Settle", type: "thread.settle", confirmation: null },
+  { action: "Archive", type: "thread.archive", confirmation: "Archive 2 threads?" },
+  { action: "Delete", type: "thread.delete", confirmation: "Delete 2 threads?" },
+])("$action acts once on each selected chat, and keeps the ones it fails for", async (wanted) => {
+  const id = `several-${wanted.type}`;
+  await using app = await openApp({
+    threads: several(id),
+    hold: (command) =>
+      command.type === wanted.type && "threadId" in command && command.threadId === `${id}-Birch`,
+    settings: { confirmThreadArchive: true, confirmThreadDelete: true },
+  });
+  const row = (name: string) => app.section("Recents").getByRole("link", { name });
+  const sent = () =>
+    dispatchedCommands().flatMap((command) =>
+      command.type === wanted.type && "threadId" in command ? [command.threadId] : [],
+    );
+  await row("Ash").click({ modifiers: ["ControlOrMeta"] });
+  await row("Birch").click({ modifiers: ["ControlOrMeta"] });
+  const choose = async (answer: "Cancel" | "Confirm") => {
+    await row("Birch").click({ button: "right" });
+    await page.getByRole("menuitem", { name: `${wanted.action} (2)` }).click();
+    if (!wanted.confirmation) return;
+    const dialog = page.getByRole("alertdialog");
+    await expect.element(dialog.getByText(wanted.confirmation)).toBeVisible();
+    await dialog.getByRole("button", { name: answer }).click();
+  };
+  if (wanted.confirmation) {
+    await choose("Cancel");
+    expect(app.selected()).toEqual(["Ash", "Birch"]);
+  }
+  await choose("Confirm");
+  await vi.waitFor(() => expect(sent()).toEqual([`${id}-Ash`, `${id}-Birch`]));
+  await rejectPendingCommand("Not now");
+  await expect.element(page.getByText("Birch: Not now")).toBeVisible();
+  await vi.waitFor(() => expect(app.selected()).toEqual(["Birch"]));
+  expect(sent()).toHaveLength(2);
+
+  await row("Birch").click({ button: "right" });
+  await expect.element(page.getByRole("menuitem", { name: `${wanted.action} (1)` })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
 });

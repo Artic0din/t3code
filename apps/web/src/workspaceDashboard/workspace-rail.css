@@ -259,14 +259,41 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-[data-home-rail-section] > [data-home-rail-icon] {
+[data-home-rail-action] {
   position: absolute;
   inset-block-start: 1px;
   inset-inline-end: 4px;
+  display: flex;
   height: 28px;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
 }
-[data-home-rail-section] + [data-home-rail-section] > [data-home-rail-icon] {
+[data-home-rail-action] > button {
+  pointer-events: auto;
+}
+[data-home-rail-section] + [data-home-rail-section] > [data-home-rail-action] {
   inset-block-start: 11px;
+}
+/* A save that takes under a second says nothing. */
+[data-home-rail-sync] {
+  color: var(--muted-foreground);
+  font-size: 11px;
+  animation: home-rail-sync 0s 1s backwards;
+}
+@keyframes home-rail-sync {
+  from {
+    visibility: hidden;
+  }
+}
+[data-home-rail-retry] {
+  height: 24px;
+  padding-inline: 6px;
+  border-radius: 6px;
+  font-size: 11px;
+}
+[data-home-rail-retry]:hover {
+  background: var(--accent);
 }
 [data-home-recent] {
   position: relative;
@@ -290,6 +317,13 @@
 [data-home-recent][data-open] > a {
   background: var(--home-rail-active);
   font-weight: 550;
+}
+/* Shift-click selects rows, not their text. */
+:is([data-home-recent] > a, [data-home-rail-request]) {
+  user-select: none;
+}
+:is([data-home-recent] > a, [data-home-rail-request])[data-selected] {
+  background: var(--sidebar-row-selected);
 }
 [data-home-recent] > [data-jump-hint] {
   position: absolute;

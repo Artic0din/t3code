@@ -74,7 +74,7 @@ function RecentRow({
   const ref = scopeThreadRef(thread.environmentId, thread.id);
   const [renaming, setRenaming] = useState(false);
   const rename = useRenameThread();
-  const { menuProps, openFrom } = useThreadMenu(ref, () => setRenaming(true));
+  const { rowProps, openFrom } = useThreadMenu(ref, () => setRenaming(true));
   const prefetch = useThreadIntentPrefetch(ref);
   if (renaming) {
     return (
@@ -100,7 +100,7 @@ function RecentRow({
         to="/$environmentId/$threadId"
         params={buildThreadRouteParams(ref)}
         dir="auto"
-        {...menuProps}
+        {...rowProps}
         {...prefetch}
       >
         {thread.title}
