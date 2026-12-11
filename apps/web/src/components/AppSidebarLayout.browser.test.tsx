@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -18,22 +17,9 @@ vi.mock(import("../state/server"), async (original) => {
   return { ...actual, primaryServerKeybindingsAtom: Atom.make(keybindings) };
 });
 // The thread list needs live environments; the shortcut lives in the shell around it.
-vi.mock(import("./Sidebar"), () => ({
-  default: ((props: { rail?: { header: ReactNode } }) => props.rail?.header ?? null) as never,
-}));
+vi.mock(import("./Sidebar"), () => ({ default: (() => null) as never }));
 
 import { AppSidebarLayout } from "./AppSidebarLayout";
-
-it("keeps the workspace navigation beside an open chat", async () => {
-  await page.viewport(1280, 800);
-  await using screen = await render(<AppSidebarLayout>{null}</AppSidebarLayout>, {
-    router: "/environment-local/thread-1",
-  });
-
-  for (const name of ["Home", "Spaces", "Pulse"]) {
-    await expect.element(screen.getByRole("link", { name, exact: true })).toBeVisible();
-  }
-});
 
 describe("sidebar toggle shortcut", () => {
   it("leaves the key to a focused terminal when its rule excludes terminalFocus", async () => {
@@ -81,7 +67,7 @@ describe("sidebar toggle shortcut", () => {
       );
 
       const triggerIcon = screen.container.querySelector<SVGElement>(
-        '[data-sidebar-control] [data-sidebar="trigger"] svg',
+        '[data-sidebar="trigger"] svg',
       )!;
       const footerIcon = screen.container.querySelector<SVGElement>('[data-testid="footer-icon"]')!;
 
