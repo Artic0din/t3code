@@ -371,6 +371,7 @@ export function SpaceFiles({
           : null;
   const { environmentId, projectId } = resources.project;
   const retryFiles = issue || offline.length > 0 || unavailable.length > 0;
+  const complete = !loadingFiles && !retryFiles && !older;
   return (
     <>
       {loadingFiles ? <p role="status">Loading files…</p> : null}
@@ -397,9 +398,9 @@ export function SpaceFiles({
         <FilesGallery
           key={JSON.stringify([environmentId, projectId])}
           files={entries}
-          counted={!older}
+          counted={complete}
         />
-      ) : !loadingFiles && !retryFiles && !older ? (
+      ) : complete ? (
         <p className="text-sm text-muted-foreground">
           {resources.status === "ready" && resources.data.notConnected?.includes("files")
             ? "Not connected"

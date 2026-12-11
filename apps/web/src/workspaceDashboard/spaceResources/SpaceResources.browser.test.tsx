@@ -232,6 +232,22 @@ it("tries again after a failed read", async () => {
   }
 });
 
+it.each([{ loading: true }, { older: true }, { offline: ["Studio"] }, { unavailable: ["Studio"] }])(
+  "leaves the counts off files that are not all of them: %o",
+  async (missing) => {
+    await using screen = await render(
+      <SpaceFiles
+        resources={{ status: "ready", project: fixtureProject, data: fixtureResources }}
+        {...missing}
+      />,
+    );
+    await expect.element(screen.getByRole("button", { name: "All", exact: true })).toBeVisible();
+    await expect
+      .element(screen.getByRole("heading", { name: "Media & files", exact: true }))
+      .toBeVisible();
+  },
+);
+
 it("requests a repository feed once across machines and reports partial outages", async () => {
   const copies = [
     { ...fixtureProject, repository: "example/repo" },
