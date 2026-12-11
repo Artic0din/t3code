@@ -16,9 +16,12 @@ import {
   shellCommandHistoryInvalidated,
 } from "./shell.ts";
 
+type UpdateShell = (thread: OrchestrationV2ThreadShell) => OrchestrationV2ThreadShell;
+const NO_REMOVALS: ReadonlySet<ThreadId> = new Set();
+
 interface PendingThreadUpdate {
   readonly threadId: ThreadId;
-  readonly apply: (thread: OrchestrationV2ThreadShell) => OrchestrationV2ThreadShell;
+  readonly apply: UpdateShell | "hide-row";
   sequence?: number;
 }
 
@@ -38,21 +41,19 @@ export function createOptimisticThreadLifecycle(
       const snapshot = get(sourceSnapshotAtom(environmentId));
       const pending = get(pendingAtom(environmentId));
       if (snapshot === null || pending.length === 0) return snapshot;
-      const byThread = new Map<ThreadId, PendingThreadUpdate[]>();
+      const byThread = new Map<ThreadId, UpdateShell[]>();
       for (const update of pending) {
         if (update.sequence !== undefined && update.sequence <= snapshot.snapshotSequence) continue;
+        if (update.apply === "hide-row") continue;
         const updates = byThread.get(update.threadId) ?? [];
-        updates.push(update);
+        updates.push(update.apply);
         byThread.set(update.threadId, updates);
       }
       if (byThread.size === 0) return snapshot;
       return {
         ...snapshot,
         threads: snapshot.threads.map((thread) =>
-          (byThread.get(thread.id) ?? []).reduce(
-            (current, update) => update.apply(current),
-            thread,
-          ),
+          (byThread.get(thread.id) ?? []).reduce((current, apply) => apply(current), thread),
         ),
       };
     }),
@@ -66,18 +67,29 @@ export function createOptimisticThreadLifecycle(
     ),
   );
 
+  const pendingRemovalIdsAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get): ReadonlySet<ThreadId> => {
+      const ids = get(pendingAtom(environmentId)).flatMap((update) =>
+        update.apply === "hide-row" ? [update.threadId] : [],
+      );
+      return ids.length === 0 ? NO_REMOVALS : new Set(ids);
+    }),
+  );
+
   function wrap<Input extends { readonly threadId: ThreadId }, E>(
     command: AtomCommand<
       { readonly environmentId: EnvironmentId; readonly input: Input },
       ShellCommandReceipt,
       E
     >,
-    apply: (
-      thread: OrchestrationV2ThreadShell,
-      input: Input,
-      now: DateTime.Utc,
-      accepted: boolean,
-    ) => OrchestrationV2ThreadShell,
+    apply:
+      | "hide-row"
+      | ((
+          thread: OrchestrationV2ThreadShell,
+          input: Input,
+          now: DateTime.Utc,
+          accepted: boolean,
+        ) => OrchestrationV2ThreadShell),
   ): AtomCommand<
     { readonly environmentId: EnvironmentId; readonly input: Input },
     ShellCommandReceipt["value"],
@@ -94,7 +106,10 @@ export function createOptimisticThreadLifecycle(
           let latestSequence = registry.get(source)?.snapshotSequence ?? -Infinity;
           const update: PendingThreadUpdate = {
             threadId: target.input.threadId,
-            apply: (thread) => apply(thread, target.input, now, update.sequence !== undefined),
+            apply:
+              apply === "hide-row"
+                ? apply
+                : (thread) => apply(thread, target.input, now, update.sequence !== undefined),
           };
           const remove = () =>
             registry.update(pending, (current) => current.filter((item) => item !== update));
@@ -134,5 +149,5 @@ export function createOptimisticThreadLifecycle(
     };
   }
 
-  return { snapshotAtom, pendingThreadIdsAtom, wrap };
+  return { snapshotAtom, pendingThreadIdsAtom, pendingRemovalIdsAtom, wrap };
 }
