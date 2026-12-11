@@ -46,7 +46,11 @@ const candidate = Schema.Struct({
 const envelope = Schema.Struct({
   version: Schema.Literal(1),
   candidates: Schema.Array(Schema.Unknown).check(Schema.isMaxLength(256)),
+  feedback: Schema.optionalKey(Schema.Array(Schema.Unknown)),
 });
+const decodeSaved = Schema.decodeUnknownOption(
+  Schema.Struct({ result: Schema.Literals(["created", "unchanged"]) }),
+);
 const decodeFeed = Schema.decodeUnknownOption(envelope);
 const decodeCandidate = Schema.decodeUnknownOption(candidate);
 export function parseDecisionFeed(input: unknown): readonly DecisionCandidate[] {
@@ -83,6 +87,46 @@ export function parseDecisionDisposition(input: unknown): DecisionDisposition | 
   return Option.getOrNull(decodeDisposition(input));
 }
 
+const restored = Schema.Struct({
+  type: Schema.Literal("restored"),
+  eventId: id,
+  cardId: disposition.cardId,
+  at: timestamp,
+});
+const decodeRestored = Schema.decodeUnknownOption(restored);
+
+/** An answer from any device, or word that a hidden card was brought back. */
+export type DecisionAnswer = DecisionDisposition | typeof restored.Type;
+
+/** The latest answer to each card in the feed, from every device. */
+export function parseDecisionAnswers(input: unknown): readonly DecisionAnswer[] {
+  const feed = Option.getOrNull(decodeFeed(input));
+  return (feed?.feedback ?? []).flatMap((entry): readonly DecisionAnswer[] => {
+    if (typeof entry !== "object" || entry === null || !("cardId" in entry)) return [];
+    const answer =
+      parseDecisionDisposition({ ...entry, identities: [entry.cardId] }) ??
+      Option.getOrNull(decodeRestored(entry));
+    return answer ? [answer] : [];
+  });
+}
+
+/** An answer as the feed's owner receives it. */
+export function decisionFeedback({ identities: _, ...item }: DecisionDisposition) {
+  return { version: 1, ...item } as const;
+}
+
+export function restoredFeedback(
+  { scope, cardId, kind }: DecisionDisposition,
+  at: number,
+  eventId: string,
+) {
+  return { version: 1, eventId, scope, cardId, kind, type: "restored", at } as const;
+}
+
+export type DecisionFeedback =
+  | ReturnType<typeof decisionFeedback>
+  | ReturnType<typeof restoredFeedback>;
+
 function sameOriginUrl(path: string, origin: string): URL | null {
   if (!path.startsWith("/") || path.startsWith("//") || /[\\\u0000-\u0020\u007f]/.test(path)) {
     return null;
@@ -93,20 +137,25 @@ function sameOriginUrl(path: string, origin: string): URL | null {
 
 const maxFeedBytes = 1024 * 1024;
 
-/** The feed's open decisions, or null when it could not be read. */
+export interface DecisionFeed {
+  readonly candidates: readonly DecisionCandidate[];
+  readonly answers: readonly DecisionAnswer[];
+}
+
+/** The feed's open decisions and answers, or null when it could not be read. */
 export async function loadDecisionFeed(
   path: string | undefined,
   origin: string,
   signal: AbortSignal,
   request = fetch,
-): Promise<readonly DecisionCandidate[] | null> {
+): Promise<DecisionFeed | null> {
   const url = path && sameOriginUrl(path, origin);
   if (!url) return null;
 
   try {
     const response = await request(url, {
       credentials: "same-origin",
-      mode: "same-origin",
+      mode: "cors",
       cache: "no-store",
       redirect: "error",
       signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]),
@@ -135,7 +184,8 @@ export async function loadDecisionFeed(
         if (length > maxFeedBytes) return null;
         json += decoder.decode(value, { stream: true });
       }
-      return parseDecisionFeed(JSON.parse(json + decoder.decode()));
+      const feed: unknown = JSON.parse(json + decoder.decode());
+      return { candidates: parseDecisionFeed(feed), answers: parseDecisionAnswers(feed) };
     } finally {
       await reader.cancel();
       reader.releaseLock();
@@ -148,35 +198,27 @@ export async function loadDecisionFeed(
 export async function postDecisionFeedback(
   path: string | undefined,
   origin: string,
-  item: DecisionDisposition,
+  item: DecisionFeedback,
   request = fetch,
-): Promise<void> {
+): Promise<"saved" | "refused" | "retry"> {
   const url = path && sameOriginUrl(path, origin);
-  if (!url) return;
-  const body = {
-    version: 1,
-    eventId: item.eventId,
-    scope: item.scope,
-    cardId: item.cardId,
-    kind: item.kind,
-    type: item.type,
-    at: item.at,
-    ...(item.type === "dismissed" ? { reason: item.reason } : {}),
-    ...(item.type === "snoozed" ? { until: item.until } : {}),
-  };
+  if (!url) return "refused";
   try {
     const response = await request(url, {
       method: "POST",
       credentials: "same-origin",
-      mode: "same-origin",
+      mode: "cors",
       redirect: "error",
       cache: "no-store",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
+      body: JSON.stringify(item),
       signal: AbortSignal.timeout(8_000),
     });
-    await response.body?.cancel();
+    const answer: unknown = await response.json().catch(() => null);
+    if (response.ok && Option.isSome(decodeSaved(answer))) return "saved";
+    // Nothing fixes an answer the feed won't accept. Anything else may not be the feed at all.
+    return [400, 409, 413, 415].includes(response.status) ? "refused" : "retry";
   } catch {
-    // The local record is authoritative. The configured provider is optional.
+    return "retry";
   }
 }

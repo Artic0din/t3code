@@ -6,6 +6,8 @@ import * as Effect from "effect/Effect";
 import { FetchHttpClient, HttpClient } from "effect/http";
 import { AsyncResult, Atom } from "effect/reactivity";
 
+import { feedOrigin } from "./feedOrigin";
+
 const count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const link = Schema.String.check(Schema.isPattern(/^https:\/\//i));
 const phone = Schema.Struct({
@@ -71,15 +73,15 @@ const pulseReportAtom = Atom.family((path: string) =>
   Atom.make(
     Effect.gen(function* () {
       if (!path) return null;
-      const url = URL.parse(path, document.baseURI);
-      if (!url || url.origin !== window.location.origin || url.username || url.password)
-        return null;
+      const origin = yield* Effect.promise(feedOrigin);
+      const url = URL.parse(path, origin);
+      if (!url || url.origin !== origin || url.username || url.password) return null;
       const response = yield* HttpClient.get(url.href);
       if (response.status < 200 || response.status >= 300) return null;
       return readPulseReport(yield* response.json);
     }).pipe(
       Effect.provideService(FetchHttpClient.RequestInit, {
-        mode: "same-origin",
+        mode: "cors",
         redirect: "error",
         cache: "no-store",
       }),

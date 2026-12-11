@@ -120,6 +120,11 @@ it("keeps files and decisions during lead changes and drops data when the enviro
   );
   await expect.element(screen.getByText("No files yet.")).toBeVisible();
   await expect.element(screen.getByText("No meetings yet.")).toBeVisible();
+
+  const unfed = { ...fixtureResources, files: [], meetings: [] };
+  await screen.rerender(<Panels data={{ ...unfed, notConnected: ["files", "meetings"] }} />);
+  await expect.element(screen.getByText("Files are unavailable.")).toBeVisible();
+  await expect.element(screen.getByText("Meetings are unavailable.")).toBeVisible();
 });
 
 it("renders offline feed states and ignores an old project's late response", async () => {

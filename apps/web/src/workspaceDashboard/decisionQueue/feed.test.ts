@@ -1,6 +1,13 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { loadDecisionFeed, parseDecisionFeed, postDecisionFeedback } from "./feed";
+import {
+  decisionFeedback,
+  loadDecisionFeed,
+  parseDecisionAnswers,
+  parseDecisionFeed,
+  postDecisionFeedback,
+  restoredFeedback,
+} from "./feed";
 import {
   decisionFixture,
   decisionStorageFixture,
@@ -9,9 +16,13 @@ import {
 } from "./fixtures.test-fixtures";
 import {
   decisionHistoryPrefix,
+  flushDecisionFeedback,
+  mergeDecisionHistory,
   persistDecisionDisposition,
+  queueDecisionFeedback,
   readDecisionHistory,
   restoreHiddenDecisions,
+  waitingAnswers,
 } from "./history";
 import { decisionKey, dismissReasons, type DecisionDisposition } from "./model";
 
@@ -50,7 +61,7 @@ describe("decision feed", () => {
     expect(request).not.toHaveBeenCalled();
   });
 
-  it("requests an explicitly configured same-origin feed and reports unavailable data", async () => {
+  it("requests an explicitly configured feed and reports unavailable data", async () => {
     const request = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(Response.json(fixture))
@@ -60,10 +71,13 @@ describe("decision feed", () => {
         new Response(" ".repeat(1_048_577), { headers: { "content-type": "application/json" } }),
       )
       .mockRejectedValueOnce(new Error("offline"));
-    expect(await loadDecisionFeed("/decisions.json", origin, signal, request)).toEqual([candidate]);
+    expect(await loadDecisionFeed("/decisions.json", origin, signal, request)).toEqual({
+      candidates: [candidate],
+      answers: [],
+    });
     expect(request.mock.calls[0]?.[0]?.toString()).toBe(origin + "/decisions.json");
     expect(request.mock.calls[0]?.[1]).toMatchObject({
-      mode: "same-origin",
+      mode: "cors",
       redirect: "error",
       cache: "no-store",
     });
@@ -138,30 +152,117 @@ describe("disposition history", () => {
     );
   });
 
-  it("sends only metadata when same-origin feedback is explicitly configured", async () => {
-    const request = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
-    const item = {
-      ...base,
-      eventId: "private-note",
-      type: "dismissed",
-      reason: "already-handled",
-      note: "private note",
-    } satisfies DecisionDisposition;
-    await postDecisionFeedback(undefined, origin, item, request);
-    await postDecisionFeedback("//external.test/feedback", origin, item, request);
+  const dismissed = {
+    ...base,
+    eventId: "dismissed",
+    type: "dismissed",
+    reason: "already-handled",
+    note: "Handled offline",
+  } satisfies DecisionDisposition;
+  const sent = {
+    ...base,
+    eventId: "sent",
+    type: "sent",
+    messageId: "accepted-message",
+    title: candidate.title,
+  } satisfies DecisionDisposition;
+
+  const saved = () => Response.json({ version: 1, result: "created" });
+
+  it("sends everything the feed needs, and nothing when it isn't configured", async () => {
+    const request = vi.fn<typeof fetch>().mockImplementation(async () => saved());
+    await postDecisionFeedback(undefined, origin, decisionFeedback(sent), request);
+    await postDecisionFeedback("//external.test/feedback", origin, decisionFeedback(sent), request);
     expect(request).not.toHaveBeenCalled();
-    await postDecisionFeedback("/feedback", origin, item, request);
-    expect(request.mock.calls[0]?.[0]?.toString()).toBe(origin + "/feedback");
-    expect(request.mock.calls[0]?.[1]).toMatchObject({ method: "POST", redirect: "error" });
-    expect(JSON.parse(String(request.mock.calls[0]?.[1]?.body))).toEqual({
-      version: 1,
-      eventId: item.eventId,
-      scope: item.scope,
-      cardId: item.cardId,
-      kind: item.kind,
-      type: "dismissed",
-      at: item.at,
-      reason: item.reason,
+    for (const item of [dismissed, sent]) {
+      expect(await postDecisionFeedback("/feedback", origin, decisionFeedback(item), request)).toBe(
+        "saved",
+      );
+      const { identities: _, ...event } = item;
+      const [url, init] = request.mock.lastCall ?? [];
+      expect(String(url)).toBe(origin + "/feedback");
+      expect(init).toMatchObject({ method: "POST", mode: "cors", redirect: "error" });
+      expect(JSON.parse(String(init?.body))).toEqual({ version: 1, ...event });
+    }
+  });
+
+  it("keeps an unsent answer under the same event ID until the feed takes it", async () => {
+    const storage = decisionStorageFixture();
+    queueDecisionFeedback(storage, decisionFeedback(sent));
+    queueDecisionFeedback(storage, decisionFeedback({ ...dismissed, at: fixtureNow + 1 }));
+    const answers: (() => Promise<Response>)[] = [
+      () => Promise.reject(new Error("offline")),
+      async () => new Response(null, { status: 503 }),
+      async () => new Response(null, { status: 403 }),
+      // The wrong address, such as the app's own, can answer anything but the feed's receipt.
+      async () => new Response(null, { status: 404 }),
+      async () => new Response("<!doctype html>"),
+      async () => saved(),
+      async () => saved(),
+    ];
+    const sentIds: string[] = [];
+    const request = vi.fn<typeof fetch>().mockImplementation(async (_, init) => {
+      sentIds.push(JSON.parse(String(init?.body)).eventId);
+      return answers.shift()!();
     });
+    for (let poll = 0; poll < 7; poll++) {
+      await flushDecisionFeedback(storage, "/feedback", origin, request);
+    }
+    expect(sentIds).toEqual(["sent", "sent", "sent", "sent", "sent", "sent", "dismissed"]);
+    expect(storage.length).toBe(0);
+  });
+
+  it("counts an answer the feed doesn't have yet", () => {
+    const storage = decisionStorageFixture();
+    queueDecisionFeedback(storage, restoredFeedback(dismissed, fixtureNow + 5, "restored"));
+    const elsewhere = parseDecisionAnswers({
+      version: 1,
+      candidates: [],
+      feedback: [decisionFeedback(dismissed), restoredFeedback(dismissed, 1, "earlier")],
+    });
+    for (const answers of [
+      [...elsewhere, ...waitingAnswers(storage)],
+      [...waitingAnswers(storage), ...elsewhere],
+    ]) {
+      expect(mergeDecisionHistory([], answers)).toEqual([]);
+    }
+  });
+
+  it("reports and drops an answer the feed will never accept", async () => {
+    const storage = decisionStorageFixture();
+    queueDecisionFeedback(storage, decisionFeedback(sent));
+    queueDecisionFeedback(storage, decisionFeedback({ ...dismissed, at: fixtureNow + 1 }));
+    const report = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const request = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(new Response(null, { status: 400 }))
+        .mockResolvedValueOnce(saved());
+      await flushDecisionFeedback(storage, "/feedback", origin, request);
+      expect(request).toHaveBeenCalledTimes(2);
+      expect(report).toHaveBeenCalledOnce();
+      expect(storage.length).toBe(0);
+    } finally {
+      report.mockRestore();
+    }
+  });
+
+  it("applies answers given on another device, where the latest one wins", () => {
+    const elsewhere = decisionFeedback(dismissed);
+    const restored = restoredFeedback(dismissed, fixtureNow + 5, "restored");
+    const read = (...feedback: unknown[]) =>
+      parseDecisionAnswers({ version: 1, candidates: [], feedback });
+    expect(read()).toEqual([]);
+    expect(parseDecisionAnswers({ version: 1, candidates: [] })).toEqual([]);
+    expect(read(elsewhere, { ...elsewhere, type: "approved" }, "x")).toEqual([dismissed]);
+
+    const ids = (...args: Parameters<typeof mergeDecisionHistory>) =>
+      mergeDecisionHistory(...args).map((item) => item.eventId);
+    expect(ids([], read(elsewhere))).toEqual(["dismissed"]);
+    expect(ids([dismissed], read(elsewhere))).toEqual(["dismissed"]);
+    expect(ids([dismissed], read(restored))).toEqual([]);
+    expect(ids([{ ...dismissed, at: fixtureNow + 9 }], read(restored))).toEqual(["dismissed"]);
+    // A reply that went out can't be taken back, so its receipt stays.
+    expect(ids([sent], read(restored))).toEqual(["sent"]);
   });
 });
