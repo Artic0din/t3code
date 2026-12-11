@@ -82,6 +82,7 @@ export function createSpaceGroups(deps: {
   readonly onEdit?: () => void;
 }) {
   const listeners = new Set<() => void>();
+  let isSaved = true;
   let state = load();
   let groups = derive();
   let syncing: Promise<Outcome> | undefined;
@@ -95,13 +96,16 @@ export function createSpaceGroups(deps: {
   function derive() {
     return state.edits.reduce((list, { change }) => applyChange(list, change), state.base.groups);
   }
-  /** Reads what another tab saved first, so neither tab drops the other's edits. */
+  /** Reads what another tab saved, so neither tab drops the other's edits. */
+  const latest = () => (isSaved ? load() : state);
   function update(next: (current: Local) => Local) {
-    state = next(load());
+    state = next(latest());
     try {
       deps.storage.setItem(STORAGE_KEY, JSON.stringify(state));
+      isSaved = true;
     } catch {
       // Storage is full or blocked: the groups still work until the app closes.
+      isSaved = false;
     }
     groups = derive();
     notify();
@@ -184,7 +188,7 @@ export function createSpaceGroups(deps: {
     },
     /** Takes in what another tab saved. */
     reload: () => {
-      state = load();
+      state = latest();
       groups = derive();
       notify();
     },

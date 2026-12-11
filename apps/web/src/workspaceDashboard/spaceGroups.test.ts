@@ -100,6 +100,22 @@ it("creates, renames, reorders, deletes and assigns, and keeps them after a rest
   expect(names(server.groups)).toEqual(["Allotment"]);
 });
 
+it("keeps and sends groups this machine has no room to save", async () => {
+  const { server, machine } = world();
+  const saved = new Map<string, string>();
+  saved.set = () => {
+    throw new DOMException("full", "QuotaExceededError");
+  };
+  const here = machine(saved);
+  here.create("Garden");
+  // Another tab saved something.
+  here.reload();
+  expect(here.shown()).toEqual([["Garden"]]);
+  expect(await here.sync()).toBe("done");
+  expect(here.shown()).toEqual([["Garden"]]);
+  expect(names(server.groups)).toEqual(["Garden"]);
+});
+
 it("ignores a blank name and a move past the ends", () => {
   const here = world().machine();
   const garden = here.create("  Garden ");
