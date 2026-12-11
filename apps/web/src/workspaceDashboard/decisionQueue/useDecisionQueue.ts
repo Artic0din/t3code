@@ -369,16 +369,15 @@ export function useDecisionQueue({
         const pending = claimSend(key, { text, scope, revision }, seen);
         const { clientRequestId } = pending;
         await whileSending(inFlight.current, key, async () => {
-          try {
-            const result = await sendHandoff({ scope, cardId: key, clientRequestId, text });
-            if (!result.messageId?.trim() || result.messageId.length > 256) {
-              throw new Error("T3 did not return a message receipt.");
-            }
-            record(current, { type: "sent", messageId: result.messageId, title }, clientRequestId);
-          } catch (failure) {
+          const handoff = { scope, cardId: key, clientRequestId, text };
+          const result = await sendHandoff(handoff).catch((failure: unknown) => {
             if (isRefused(failure)) writePendingSend(key, { ...pending, refused: true });
             throw failure;
+          });
+          if (!result.messageId?.trim() || result.messageId.length > 256) {
+            throw new Error("T3 did not return a message receipt.");
           }
+          record(current, { type: "sent", messageId: result.messageId, title }, clientRequestId);
           // Without its receipt, a reload would offer the card again, and only this ID stops a repeat.
           if (loadHistory(storage).some((item) => item.eventId === clientRequestId)) {
             writePendingSend(key, null);
