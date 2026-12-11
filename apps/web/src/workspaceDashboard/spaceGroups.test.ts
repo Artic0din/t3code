@@ -161,7 +161,7 @@ it("keeps both machines' edits when they conflict", async () => {
   expect(server.revision).toBe(3);
 });
 
-it("puts the groups back on a feed that was reset or restored", async () => {
+it("puts the groups back on a feed that was reset", async () => {
   const { server, machine } = world();
   const here = machine();
   here.assign(["repo/a"], here.create("Garden"));
@@ -192,9 +192,38 @@ it("ends with one list when two machines put their groups back at once", async (
   Object.assign(server, { revision: 0, groups: [] });
   await Promise.all([desk.sync(), laptop.sync()]);
   await Promise.all([desk.sync(), laptop.sync()]);
-  expect(names(server.groups).toSorted()).toEqual(["Boats", "Garden"]);
+  expect(names(server.groups)).toEqual(["Garden"]);
   expect(desk.read()).toEqual(server.groups);
   expect(laptop.read()).toEqual(server.groups);
+});
+
+it("takes an older feed that has groups as it is, with unsent edits on top", async () => {
+  const { server, machine } = world();
+  const here = machine();
+  here.create("Garden");
+  await here.sync();
+  server.revision = 8;
+  await here.sync();
+
+  Object.assign(server, { revision: 5, groups: [{ id: "old", name: "Orchard", spaces: [] }] });
+  here.create("Boats");
+  expect(await here.sync()).toBe("done");
+  expect(here.shown()).toEqual([["Orchard"], ["Boats"]]);
+  expect(names(server.groups)).toEqual(["Orchard", "Boats"]);
+});
+
+it("says so when a reset feed refuses the groups", async () => {
+  const { server, machine } = world();
+  const here = machine();
+  here.create("Garden");
+  await here.sync();
+  Object.assign(server, { revision: 0, groups: [] });
+  server.faults.push("none", 403);
+  expect(await here.sync()).toBe("refused");
+  expect(here.unsent()).toBe("refused");
+  expect(await here.sync()).toBe("done");
+  expect(here.unsent()).toBeNull();
+  expect(names(server.groups)).toEqual(["Garden"]);
 });
 
 it("drops an edit to a group another machine deleted", async () => {
