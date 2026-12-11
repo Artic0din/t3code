@@ -211,6 +211,7 @@ it("D6: Reply queues a message and leaves the approval open", async () => {
       },
       runtimeMode: test.thread.runtimeMode,
       interactionMode: test.thread.interactionMode,
+      modelSelection: test.thread.modelSelection,
       dispatchMode: "queue",
     },
   });
@@ -778,6 +779,78 @@ it("D9: the check mark handles a card without an answer, and Undo brings it back
   await expect.element(screen.getByRole("article")).toBeVisible();
   await expect.element(screen.getByText("One thing is ready for you.")).toBeVisible();
 });
+
+// A reload cuts off an answer that is "sending".
+it.each(["failed", "unconfirmed", "sending"] as const)(
+  "D9: Undo keeps the command ID of an answer that was %s",
+  async (status) => {
+    using test = one();
+    await using screen = await render(test.home);
+    await act(() =>
+      writeOutcome(test.key, {
+        ...described(test),
+        status,
+        label: "“Approve”",
+        commandId: CommandId.make("first"),
+        payload: { type: "approval", decision: "accept" },
+      }),
+    );
+    const retry = screen.getByRole("button", { name: "Retry", exact: true });
+    await expect.element(retry).toBeVisible();
+    const before = readOutcome(test.key);
+    await screen.getByRole("button", { name: "Mark handled" }).click();
+    await expect.element(screen.getByRole("article")).not.toBeInTheDocument();
+    await page.getByRole("button", { name: "Undo" }).click();
+    await expect.element(retry).toBeVisible();
+    expect(readOutcome(test.key)).toEqual(before);
+    await retry.click();
+    await expect.element(screen.getByText("Sent “Approve”", { exact: true })).toBeVisible();
+    expect(test.state.approve.mock.calls.map(([target]) => target.input.commandId)).toEqual([
+      "first",
+    ]);
+  },
+);
+
+it.each([
+  ["Mark handled", false],
+  ["Not relevant", false],
+  ["Not relevant", true],
+] as const)(
+  "D9: %s leaves alone an answer another window is sending (shown here: %s)",
+  async (name, shown) => {
+    using test = one();
+    using _other = otherWindow(test.key);
+    await using screen = await render(test.home);
+    const isDismissal = name === "Not relevant";
+    if (isDismissal) await screen.getByRole("button", { name: "Dismiss" }).click();
+    const outcomes = "t3code:workspace-request-outcomes:v1";
+    const theirs = {
+      ...described(test),
+      status: "sending",
+      at: Date.UTC(2100, 0), // never too old to keep
+      label: "“Decline”",
+      commandId: "theirs",
+      payload: { type: "approval", decision: "decline" },
+    };
+    const button = screen.getByRole("button", { name, exact: true });
+    const element = button.element() as HTMLButtonElement;
+    window.localStorage.setItem(outcomes, JSON.stringify({ [test.key]: theirs }));
+    const hear = () =>
+      act(() => window.dispatchEvent(new StorageEvent("storage", { key: outcomes })));
+    if (shown) {
+      await hear();
+      await expect.element(screen.getByText("Sending…")).toBeVisible();
+    }
+    // At once, before this window looks at what is stored.
+    await act(() => element.click());
+    if (isDismissal) await expect.element(button).not.toBeInTheDocument();
+    await hear();
+    await expect.element(screen.getByText("Sending…")).toBeVisible();
+    expect(readOutcome(test.key)).toEqual(theirs);
+    expect(readDecisionHistory(window.localStorage)).toEqual([]);
+    expect(page.getByRole("button", { name: "Undo" }).query()).toBeNull();
+  },
+);
 
 it("D10: Dismiss offers the four reasons", async () => {
   using test = one();
