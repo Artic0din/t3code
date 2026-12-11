@@ -18,7 +18,7 @@ import * as Effect from "effect/Effect";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { vi } from "vite-plus/test";
+import { beforeEach, vi } from "vite-plus/test";
 import { environmentThreadDetails } from "../state/threads";
 
 const state = vi.hoisted(() => ({
@@ -94,6 +94,9 @@ vi.mock("/src/components/ProjectFavicon.tsx", () => ({ ProjectFavicon: () => nul
 vi.mock("/src/components/NoProjectsHero.tsx", () => ({ NoProjectsHero: () => null }));
 vi.mock("/src/components/HostedEmptyState.tsx", () => ({ HostedEmptyState: () => null }));
 
+// Browser tests in one file share storage.
+beforeEach(() => window.localStorage.clear());
+
 export function setup(
   threads: readonly EnvironmentThreadShell[],
   projects: readonly EnvironmentProject[],
@@ -135,8 +138,6 @@ export function setup(
   state.dismissOnHost.mockReset().mockReturnValue(Effect.void);
   state.reply.mockReset().mockReturnValue(Effect.void);
   state.snooze.mockReset().mockResolvedValue(AsyncResult.success(undefined));
-  // Browser tests in one file share storage.
-  window.localStorage.clear();
   state.openDraft.mockReset().mockResolvedValue({ draftId: "draft", threadId: "new" });
   return { detail, subscribed, registry, detailSubscription, state };
 }
