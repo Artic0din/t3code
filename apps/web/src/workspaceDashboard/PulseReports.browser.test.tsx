@@ -100,7 +100,7 @@ it("U3: shows the phone and its last test run", async () => {
     "Fixture phone",
     "Locked",
     "81%",
-    "On screen · Fixture app",
+    "On screen: Fixture app",
     "Checkout smoke test",
   ]) {
     await expect.element(screen.getByText(text)).toBeVisible();
@@ -123,7 +123,7 @@ it("U6: shows a ledger slot's age and links its title to the owner", async () =>
   await using screen = await render(<LedgerReport slots={[slot]} />);
   await expect.element(screen.getByRole("time")).toHaveTextContent("5 minutes ago");
   await expect
-    .element(screen.getByRole("link", { name: "Waiting for a test" }))
+    .element(screen.getByRole("link", { name: "Open Waiting for a test" }))
     .toHaveAttribute("href", "/fixture-environment/fixture-thread");
   await expect.element(screen.getByRole("time")).toHaveAttribute("datetime", slot.updatedAt);
 });
@@ -197,7 +197,7 @@ it("U14: totals all traffic and counts active sites", async () => {
   await expect.element(screen.getByText("14", { exact: true })).toBeVisible();
   await expect.element(screen.getByText("29", { exact: true })).toBeVisible();
   await expect.element(screen.getByText("5", { exact: true })).toBeVisible();
-  await expect.element(screen.getByText("2 / 3", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("2/3", { exact: true })).toBeVisible();
 });
 
 it("U15: keeps zero-traffic sites folded until opened", async () => {
@@ -232,7 +232,7 @@ it("U17: flags low credit and links to the billing page", async () => {
   ); // The billing link is external.
   await expect.element(screen.getByText("Low", { exact: true })).toBeVisible();
   await expect
-    .element(screen.getByRole("link", { name: "Open billing" }))
+    .element(screen.getByRole("link", { name: "Top up" }))
     .toHaveAttribute("href", "https://example.test/billing");
 });
 

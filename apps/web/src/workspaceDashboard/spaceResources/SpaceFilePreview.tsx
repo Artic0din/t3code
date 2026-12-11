@@ -46,8 +46,12 @@ export function SpaceCsvTable({
   if (!head) return compact ? null : <p className="p-4 text-sm">This table is empty.</p>;
   return (
     <>
-      <div className="max-h-72 overflow-auto px-1">
-        <table aria-label={file.name} className="w-full text-left font-mono text-xs">
+      <div className={`max-h-72 overflow-auto px-1 ${compact ? "pt-2" : ""}`}>
+        <table
+          aria-label={file.name}
+          data-file-table={compact ? "compact" : undefined}
+          className={`text-left font-mono ${compact ? "w-5/6" : "w-full text-xs"}`}
+        >
           <thead>
             <tr>
               {/* CSV coordinates identify cells even when their display values repeat. */}
@@ -223,7 +227,7 @@ function LoadedPreview({
           onError={unavailable}
           className={
             thumbnail
-              ? "block size-full bg-card object-contain"
+              ? "block size-full rounded-sm object-contain"
               : "mx-auto max-h-96 max-w-full object-contain"
           }
         />

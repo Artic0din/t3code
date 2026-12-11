@@ -2,9 +2,11 @@
   --pulse-bg: light-dark(#fdfbf9, #141316);
   --pulse-surface: light-dark(#fff, #202022);
   --pulse-rule: light-dark(#e4e2dd, #343436);
-  --pulse-soft: light-dark(#edecea, #2b2b2d);
+  --pulse-soft: light-dark(#eceae8, #262628);
+  --pulse-hairline: color-mix(in srgb, var(--pulse-rule) 70%, transparent);
   --pulse-ink: light-dark(#1b1a18, #f4f3f6);
-  --pulse-muted: light-dark(#696762, #aaa9ae);
+  --pulse-muted: light-dark(#66645e, #aaa9ae);
+  --pulse-good: light-dark(#1d7a3d, #5ecb84);
   color: var(--pulse-ink);
   background: var(--pulse-bg);
   flex: 1;
@@ -38,7 +40,9 @@ header + .pulse-canvas > .pulse-content {
 .pulse-intro {
   justify-content: space-between;
   gap: 12px;
-  margin: 7px 0 15px;
+  min-height: 28px;
+  margin: 1px 0 13px;
+  font-size: 14.5px;
   color: var(--pulse-muted);
 }
 .pulse-holder,
@@ -57,10 +61,21 @@ header + .pulse-canvas > .pulse-content {
   outline: 2px solid currentColor;
   outline-offset: 2px;
 }
+/* Outranks T3's own sizes for icons in a row. */
+.pulse-holder {
+  display: inline-flex;
+  min-height: 28px;
+  padding-block: 0;
+  padding-inline: 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 450;
+  white-space: nowrap;
+}
 .pulse-holder svg,
 .pulse-link svg {
-  width: 14px;
-  height: 14px;
+  width: 12px;
+  height: 12px;
   flex-shrink: 0;
 }
 .pulse-nav {
@@ -69,13 +84,16 @@ header + .pulse-canvas > .pulse-content {
   overflow-x: auto;
   border-radius: 8px;
   background: var(--pulse-soft);
-  padding: 3px;
+  padding: 2px;
   gap: 2px;
 }
 .pulse-nav button {
-  font-size: 12px;
-  padding: 5px 10px;
-  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  font-size: 12.5px;
+  line-height: 18px;
+  padding: 4px 12.5px;
+  border-radius: 7px;
   white-space: nowrap;
   color: var(--pulse-muted);
 }
@@ -85,12 +103,23 @@ header + .pulse-canvas > .pulse-content {
   box-shadow: 0 1px 3px #0001;
 }
 .pulse-panel {
-  margin-top: 32px;
+  margin-top: 33px;
 }
 .pulse-panel h2 {
   font-size: 16px;
+  font-weight: 600;
+}
+.pulse-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+  font-size: 13px;
+}
+.pulse-heading .pulse-warning {
+  font-size: 12px;
   font-weight: 550;
-  margin-bottom: 9px;
 }
 .pulse-surface {
   background: var(--pulse-surface);
@@ -99,15 +128,28 @@ header + .pulse-canvas > .pulse-content {
   overflow: clip;
 }
 .pulse-surface + .pulse-surface {
-  margin-top: 12px;
+  margin-top: 15px;
 }
 .pulse-surface h3,
 .pulse-host-heading,
 .pulse-empty {
-  padding: 14px 18px;
+  padding: 14px 16px;
 }
 .pulse-row {
-  padding: 9px 18px;
+  min-height: 53px;
+  padding: 8px 16px;
+}
+/* Rows whose rules stop short of the card's edge. */
+.pulse-inset h3 + .pulse-row {
+  margin-top: 3px;
+}
+.pulse-inset .pulse-row {
+  margin-inline: 16px;
+  padding-inline: 0;
+}
+.pulse-inset > :is(.pulse-row, .pulse-host):last-child,
+.pulse-inset > .pulse-row:has(+ .pulse-disclosure) {
+  margin-bottom: 12px;
 }
 .pulse-surface h3,
 .pulse-empty,
@@ -117,6 +159,10 @@ header + .pulse-canvas > .pulse-content {
   color: var(--pulse-muted);
   font-size: 12px;
   font-weight: 400;
+}
+.pulse-surface h3 {
+  font-size: 11.5px;
+  font-weight: 600;
 }
 .pulse-row,
 .pulse-host-heading {
@@ -142,41 +188,61 @@ header + .pulse-canvas > .pulse-content {
   display: grid;
   min-width: 0;
   flex: 1;
-  gap: 2px;
+  font-size: 13px;
   overflow-wrap: anywhere;
 }
 .pulse-claims {
   flex-wrap: wrap;
   justify-content: end;
-  gap: 4px;
+  gap: 8px;
 }
 .pulse-host-heading {
   justify-content: space-between;
-  padding-block: 9px;
+  padding-block: 2px 4px;
+  font-size: 13px;
+}
+.pulse-host + .pulse-host .pulse-host-heading {
+  padding-top: 14px;
 }
 .pulse-row + .pulse-row,
 .pulse-host + .pulse-host,
-.pulse-figures {
-  border-top: 1px solid var(--pulse-rule);
+.pulse-disclosure {
+  border-top: 1px solid var(--pulse-hairline);
+}
+.pulse-disclosure > * > button {
+  font-size: 13.5px;
 }
 .pulse-figures {
-  gap: 1rem;
-  padding: 16px 18px;
+  padding: 14px 4px 14px 16px;
+}
+.pulse-row + .pulse-figures,
+.pulse-figures + * {
+  border-top: 1px solid var(--pulse-hairline);
 }
 .pulse-figures > div {
   flex: 1;
   display: grid;
-  gap: 6px;
+  gap: 4px;
+  padding: 11px 18px;
+}
+.pulse-figures > div + div {
+  border-inline-start: 1px solid var(--pulse-hairline);
 }
 .pulse-figures strong {
-  font-weight: 450;
-  font-size: 20px;
+  font-family: var(--font-mono);
+  font-weight: 500;
+  font-size: 18px;
+  line-height: 22px;
+}
+.pulse-canvas .pulse-good {
+  color: var(--pulse-good);
 }
 .pulse-intro time {
   font-family: var(--font-mono);
   font-size: 13px;
 }
 .pulse-nav button i,
+.pulse-heading .pulse-warning::before,
 .pulse-state::before {
   display: inline-block;
   width: 6px;
@@ -187,38 +253,135 @@ header + .pulse-canvas > .pulse-content {
   content: "";
 }
 .pulse-nav button i,
+.pulse-heading .pulse-warning::before,
 .pulse-state[data-state="active"]::before {
   background: light-dark(#a94c09, #ff9e0c);
 }
+.pulse-state[data-state="good"]::before {
+  background: var(--pulse-good);
+}
 .pulse-nav button small {
+  font-size: inherit;
   margin-inline-start: 5px;
 }
-.pulse-row .pulse-state {
-  padding: 2px 9px;
+.pulse-canvas :is(.pulse-chip, .pulse-state) {
+  padding: 1px 9px;
   border: 1px solid var(--pulse-rule);
   border-radius: 7px;
+  color: var(--pulse-ink);
+  font-size: 11.5px;
+  line-height: 19px;
+  white-space: nowrap;
 }
-@media (max-width: 700px) {
-  .pulse-content {
-    padding: 24px 16px 60px;
-  }
-  .pulse-row {
-    flex-wrap: wrap;
-  }
+.pulse-canvas .pulse-chip,
+.pulse-canvas .pulse-state:not([data-state="active"], [data-state="good"]) {
+  color: var(--pulse-muted);
 }
-.pulse-spark {
-  width: 76px !important;
-  height: 26px !important;
-  color: var(--success, #39864b) !important;
+.pulse-canvas .pulse-mono {
+  font-family: var(--font-mono);
+}
+.pulse-canvas small.pulse-mono {
+  font-size: 11px;
+}
+.pulse-inset small.pulse-mono {
+  font-size: 12.5px;
+}
+/* A phone, drawn rather than fetched. */
+.pulse-picture {
+  width: 18px;
+  aspect-ratio: 0.52;
+  flex: none;
+  border: 1.5px solid light-dark(#3a3942, #57565e);
+  border-radius: 22% / 12%;
+  background: linear-gradient(155deg, #b7a3f2, #ecd8f4 45%, #8d92ec 72%, #cbb9fa);
+}
+.pulse-phone > .pulse-picture {
+  width: 31px;
+  margin-inline: 8px 12px;
+  border-width: 2px;
+  box-shadow: 0 4px 10px #0003;
+}
+.pulse-row:has(> .pulse-spark) {
+  min-height: 58px;
+}
+.pulse-row > .pulse-spark {
+  width: 73px;
+  height: 25px;
+  flex: none;
+  color: var(--pulse-good);
   margin-inline-start: auto;
 }
 .pulse-monogram {
+  position: relative;
   display: grid;
   place-items: center;
-  border-radius: 7px;
-  width: 25px;
-  height: 25px;
+  border: 1px solid var(--pulse-rule);
+  border-radius: 8px;
+  width: 28px;
+  height: 28px;
   background: var(--pulse-soft);
+}
+.pulse-monogram::after {
+  position: absolute;
+  inset-block-end: -1px;
+  inset-inline-end: -1px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--pulse-good);
+  content: "";
+}
+.pulse-canvas .pulse-visits small {
+  font-size: 10.5px;
+}
+.pulse-visits {
+  display: grid;
+  min-width: 186px;
+  font-size: 12px;
+  text-align: end;
+}
+.pulse-subscriptions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 0 12px 9px;
+}
+.pulse-wallet {
+  min-height: 61px;
+}
+.pulse-wallet > svg:first-child {
+  margin-inline: 3px 4px;
+}
+.pulse-subscriptions > .pulse-row {
+  border: 0;
+}
+.pulse-subscriptions small {
+  font-size: 11px;
+  line-height: 17px;
+}
+.pulse-subscriptions a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+  border-radius: 5px;
+  color: var(--pulse-muted);
+  font-size: 11px;
+}
+.pulse-subscriptions a svg {
+  width: 12px;
+  height: 12px;
+}
+.pulse-canvas .pulse-primary {
+  border-color: transparent;
+  background: var(--pulse-ink);
+  color: var(--pulse-bg);
+}
+.pulse-canvas .pulse-primary:hover {
+  background: color-mix(in srgb, var(--pulse-ink) 88%, var(--pulse-bg));
+}
+/* Its text is the page's color, so a ring in it would vanish against the card. */
+.pulse-canvas .pulse-primary:focus-visible {
+  outline-color: var(--pulse-ink);
 }
 
 .pulse-phone,
@@ -230,38 +393,55 @@ header + .pulse-canvas > .pulse-content {
   gap: 8px;
 }
 .pulse-phone {
-  padding: 18px;
+  padding: 15px 16px;
   gap: 14px;
 }
-.pulse-phone-symbol {
-  width: 38px;
-  height: 52px;
-  color: var(--pulse-muted);
-  stroke-width: 1.2;
-}
-.pulse-phone-heading small {
-  padding: 3px 8px;
-  border: 1px solid var(--pulse-rule);
-  border-radius: 6px;
-  font-size: 11px;
+.pulse-phone-heading strong {
+  font-weight: 600;
 }
 .pulse-phone-meta {
-  margin-block-start: 7px;
+  margin-block-start: 5px;
   gap: 13px;
   color: var(--pulse-muted);
   font-size: 12px;
 }
-.pulse-spark + span {
-  min-width: 64px;
+.pulse-phone-meta > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.pulse-phone-meta svg {
+  width: 14px;
+  height: 14px;
+}
+.pulse-phone-meta :is(strong, .pulse-mono) {
+  color: var(--pulse-ink);
+}
+.pulse-row-title > strong {
+  font-size: 13.5px;
+  font-weight: 600;
 }
 
 .pulse-canvas .pulse-warning {
   color: light-dark(#9b510e, #f6af4e);
 }
 
-.pulse-disclosure {
-  border-top: 1px solid var(--pulse-rule);
-}
 .pulse-disclosure button:focus-visible {
   outline-offset: -2px;
+}
+
+/* Last, so these win over the wide rules above. */
+@media (max-width: 700px) {
+  .pulse-content {
+    padding: 24px 16px 60px;
+  }
+  .pulse-row {
+    flex-wrap: wrap;
+  }
+  .pulse-visits {
+    min-width: 0;
+  }
+  .pulse-subscriptions {
+    grid-template-columns: 1fr;
+  }
 }

@@ -36,15 +36,19 @@ export function useSpaceResources(
     feedPath,
     copies,
     enabled = true,
+    lead,
   }: {
     readonly data?: SpaceResourceData;
     readonly feedPath?: string;
     readonly copies?: readonly FeedProject[];
     readonly enabled?: boolean;
+    /** The copy that holds the lead chat, whose feed carries the lead's catch-up. */
+    readonly lead?: FeedProject;
   } = {},
 ): SpaceResourceState {
   const projects = new Map<string, FeedProject>();
-  for (const copy of copies ?? [project]) {
+  // Copies of one repository share a read. The lead's goes first so that read is its own.
+  for (const copy of [...(lead ? [lead] : []), ...(copies ?? [project])]) {
     const key = feedKey(copy);
     if (!projects.has(key)) projects.set(key, copy);
   }
@@ -89,7 +93,9 @@ export function useSpaceResources(
           offline: !navigator.onLine,
         },
       }));
-      if (failures > 0) scheduled = window.setTimeout(() => void read(path), 60_000);
+      // Each read waits for the last to settle, so they never stack. An empty answer can fill
+      // while the tab is open, so it is read again like a failed one.
+      scheduled = window.setTimeout(() => void read(path), 60_000);
     }
     function reconnect() {
       setAttempt((value) => value + 1);
@@ -119,7 +125,10 @@ export function useSpaceResources(
   if (available.length === 0 && failures > 0)
     return { status: offline ? "offline" : "unavailable", project, retry };
 
-  const catchUp = available[0]?.catchUp;
+  // Another copy's catch-up was written by another chat.
+  const catchUp = lead
+    ? result.read.data[[...projects.keys()].indexOf(feedKey(lead))]?.catchUp
+    : undefined;
   const trouble =
     failures === 0
       ? undefined

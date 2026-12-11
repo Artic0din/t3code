@@ -36,9 +36,11 @@
 [data-workspace-crumb] {
   display: flex;
   align-items: center;
-  gap: inherit;
+  gap: 6px;
   color: var(--muted-foreground);
-  font-weight: 500;
+  margin-inline-end: -4px;
+  font-size: 13px;
+  font-weight: 450;
 }
 
 [data-workspace-crumb] > span {

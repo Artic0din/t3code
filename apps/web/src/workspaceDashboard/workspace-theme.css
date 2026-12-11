@@ -17,6 +17,8 @@
   --background: var(--workspace-canvas);
   --card: light-dark(#fff, #1f1f21);
   --dashboard-band: light-dark(#f1f0ec, #252527);
+  --dashboard-hairline: color-mix(in srgb, var(--contrast-border) 55%, transparent);
+  --dashboard-track: light-dark(#eceae8, #262628);
   --dashboard-inset: light-dark(#fdfbf9, #141316);
   --contrast-foreground: light-dark(#1b1a18, #f4f3f6);
   --contrast-muted-foreground: light-dark(#66645e, #a6a5aa);
@@ -74,6 +76,9 @@
 [data-mono] {
   font-family: var(--font-mono);
   font-size: 11px;
+}
+:is([data-space-rows], [data-home-space-row]) time {
+  font: inherit;
 }
 [data-workspace-home]:has([data-workspace-home-rail]) [data-app-sidebar] {
   border-inline-end-width: 0;

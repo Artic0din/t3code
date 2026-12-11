@@ -32,7 +32,7 @@
 }
 [data-home-rail-brand] {
   height: 44px;
-  padding: 0 1px 0 10px;
+  padding: 0 2px 0 10px;
   -webkit-app-region: drag;
 }
 [data-home-rail-brand] > * {
@@ -91,7 +91,8 @@
   flex: 1;
 }
 [data-home-rail-quick] > :first-child svg {
-  color: var(--warning);
+  color: #f6b51e;
+  fill: currentColor;
   width: 13px;
 }
 [data-home-rail-nav] {
@@ -104,7 +105,7 @@
   min-height: 30px;
   align-items: center;
   gap: 10px;
-  padding-inline: 9px;
+  padding-inline: 8px 9px;
   border-radius: 8px;
   text-align: start;
 }
@@ -121,20 +122,28 @@
   margin-inline: 8px;
 }
 [data-home-rail-brand] {
-  margin-top: 8px;
+  margin-top: 10px;
+  margin-bottom: -2px;
 }
 [data-home-rail-sections] {
-  padding: 15px 8px 8px;
+  padding: 14px 8px 8px;
 }
-[data-workspace-home-rail] [data-sidebar="footer"] [data-sidebar="menu"] {
-  gap: 0;
+[data-home-rail-footer-menu] {
+  padding-top: 7px;
+  border-top: 1px solid var(--dashboard-hairline);
+}
+[data-workspace-home-rail] [data-sidebar="footer"] [data-sidebar="menu-item"] {
+  inset-inline-start: 3px;
+}
+[data-workspace-home-rail] [data-sidebar="footer"] [data-sidebar="menu-item"]:first-child {
+  inset-inline-start: -2.5px;
 }
 [data-home-rail-section] {
   position: relative;
 }
 [data-home-rail-section] + [data-home-rail-section] {
-  margin-top: 13px;
-  padding-top: 10px;
+  margin-top: 10px;
+  padding-top: 9px;
   border-top: 1px solid var(--border);
 }
 [data-home-rail-sections] summary {
@@ -160,20 +169,24 @@
 [data-home-rail-sections] summary b {
   color: var(--warning);
   font-size: 11px;
-  font-weight: 550;
+  font-weight: 450;
 }
 [data-home-rail-request] {
   display: flex;
   width: 100%;
   min-height: 46px;
   align-items: start;
-  gap: 12px;
-  padding: 5px 8px 5px 12px;
+  gap: 13px;
+  padding: 5px 8px 5px 13px;
   border-radius: 7px;
   text-align: start;
+  line-height: 17px;
 }
 [data-home-rail-request]:hover {
   background: var(--accent);
+}
+[data-home-rail-sections] summary + [data-home-rail-request] {
+  margin-top: 1px;
 }
 [data-home-rail-request] > span {
   min-width: 0;
@@ -190,14 +203,20 @@
   color: var(--muted-foreground);
   font-size: 12px;
 }
-[data-home-rail-request] > span:first-child {
-  padding-inline-start: 18px;
+[data-home-rail-request] > svg {
+  color: var(--success);
+  margin-block-start: 2px;
+  margin-inline: -4px -5px;
+}
+[data-home-rail-request] > svg + span strong {
+  color: var(--muted-foreground);
 }
 [data-home-rail-request] [data-home-attention-dot] {
   margin-top: 6px;
 }
 [data-workspace-home-rail] [data-home-space-row] {
   min-height: 30px;
+  gap: 12px;
   padding-inline: 9px 12px;
 }
 [data-home-rail-space] {
@@ -244,9 +263,15 @@
 [data-home-space-group] {
   margin-top: 6px;
 }
+[data-home-rail-sections] summary + ul:empty + [data-home-space-group] {
+  margin-top: 2px;
+}
+[data-home-space-group]:last-child {
+  padding-bottom: 2px;
+}
 [data-home-rail-space-label] {
   display: flex;
-  min-height: 26px;
+  height: 19px;
   align-items: center;
   padding-inline: 8px 4px;
   color: var(--muted-foreground);
@@ -273,7 +298,12 @@
   pointer-events: auto;
 }
 [data-home-rail-section] + [data-home-rail-section] > [data-home-rail-action] {
-  inset-block-start: 11px;
+  inset-block-start: 10px;
+}
+@media (hover: hover) {
+  [data-home-rail-section]:not(:hover, :focus-within) > [data-home-rail-action] > button {
+    opacity: 0;
+  }
 }
 /* A save that takes under a second says nothing. */
 [data-home-rail-sync] {
@@ -305,7 +335,7 @@
   min-width: 0;
   flex: 1;
   overflow: hidden;
-  padding: 6px 9px;
+  padding: 6px 9px 6px 21px;
   border-radius: 7px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -389,12 +419,13 @@
   padding-inline-start: var(--desktop-window-controls-inset, 90px);
 }
 [data-home-rail-caught-up] {
-  padding: 4px 10px;
+  padding: 3px 8px 6px;
   color: var(--muted-foreground);
 }
-[data-home-rail-space]:has([data-status="active"]) [data-home-rail-space-overview] {
+[data-home-rail-space-overview][data-status="active"] {
   opacity: 1;
 }
-[data-home-rail-space]:has([data-status="active"]) > [data-home-attention-dot] {
+[data-home-rail-space]:has(> [data-home-rail-space-overview][data-status="active"])
+  > [data-home-attention-dot] {
   opacity: 0;
 }

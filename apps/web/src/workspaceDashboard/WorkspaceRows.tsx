@@ -35,7 +35,7 @@ export function CompactSpaceLink({
           {space.workingCount > 0 ? (
             <>
               {`${space.workingCount} running`}
-              {" · "}
+              {" ·"}
             </>
           ) : null}
           <MachineMark machine={machine} />

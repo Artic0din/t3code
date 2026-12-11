@@ -233,6 +233,49 @@ it("tries again after a failed read", async () => {
   }
 });
 
+it("reads an open Space's feed again each minute after an empty answer, one read at a time", async () => {
+  const clockSet = Promise.withResolvers<void>();
+  // What the server sends for a Space it knows nothing about.
+  let answer = () =>
+    clockSet.promise.then(() =>
+      Response.json({
+        project: fixtureProject,
+        files: [],
+        meetings: [],
+        notConnected: ["files", "meetings"],
+      }),
+    );
+  const fetch = vi.spyOn(window, "fetch").mockImplementation((input) => {
+    const url = new URL(String(input), window.location.origin);
+    if (url.pathname === "/workspace-feeds.json")
+      return Promise.resolve(new Response(null, { status: 404 }));
+    return answer();
+  });
+  try {
+    const reads = () =>
+      fetch.mock.calls.filter(([input]) => String(input).includes("/__space-test-feed")).length;
+    await using screen = await render(<Panels feedPath="/__space-test-feed" />);
+    // The first read waits for the clock, so the minute it schedules runs on it.
+    using _clock = fakeTimers();
+    clockSet.resolve();
+    await vi.waitFor(() =>
+      expect(screen.getByText("Not connected").first().query()).not.toBeNull(),
+    );
+    expect(reads()).toBe(1);
+    const slow = Promise.withResolvers<Response>();
+    answer = () => slow.promise;
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(reads()).toBe(2);
+    // A read still on its way holds the next one back.
+    await act(() => vi.advanceTimersByTimeAsync(180_000));
+    expect(reads()).toBe(2);
+    slow.resolve(Response.json(fixtureResources));
+    await vi.waitFor(() => expect(screen.getByText("Installer review").query()).not.toBeNull());
+  } finally {
+    fetch.mockRestore();
+  }
+});
+
 it.each([
   { loading: true },
   { partial: true },

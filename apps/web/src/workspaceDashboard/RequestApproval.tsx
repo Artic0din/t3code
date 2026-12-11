@@ -41,9 +41,9 @@ export function ApprovalDetails({ approval }: { readonly approval: ThreadPending
     return null;
 
   return (
-    <div className={`${requestBriefClass} flex flex-col gap-2 text-muted-foreground`}>
+    <div className={`${requestBriefClass} flex flex-col gap-1.5 text-muted-foreground`}>
       {approval.requestKind === "command" ? (
-        <span data-workspace-request-label="">
+        <span data-workspace-request-label="" className="mb-0!">
           <TerminalIcon aria-hidden />
           Run command
         </span>
@@ -58,12 +58,12 @@ export function ApprovalDetails({ approval }: { readonly approval: ThreadPending
           label="Approval details"
           className={
             approval.requestKind === "command"
-              ? "rounded-md bg-(--dashboard-band) px-2.75 py-2.25"
+              ? "rounded-md bg-(--dashboard-band) px-2.75 py-2.25 text-2xs"
               : ""
           }
         />
       ) : null}
-      {approval.reason ? <p>{approval.reason}</p> : null}
+      {approval.reason ? <p className="text-xs">{approval.reason}</p> : null}
       {approval.fullAccessOverride ? (
         <p>{fullAccessOverrideExplanation(approval.fullAccessOverride)}</p>
       ) : null}

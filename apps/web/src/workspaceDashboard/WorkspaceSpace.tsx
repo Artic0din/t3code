@@ -20,7 +20,15 @@ import { projectKey } from "@t3tools/client-runtime/state/entities";
 
 import { Link, useLocation } from "@tanstack/react-router";
 
-import { ArrowRightIcon, ChevronRightIcon, PinIcon, PinOffIcon, SettingsIcon } from "lucide-react";
+import {
+  ArrowRightIcon,
+  ChevronRightIcon,
+  CircleCheckIcon,
+  CircleXIcon,
+  PinIcon,
+  PinOffIcon,
+  SettingsIcon,
+} from "lucide-react";
 
 import { useState } from "react";
 import { EnvironmentMachineIcon } from "../components/EnvironmentMachineIcon";
@@ -31,9 +39,11 @@ import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { useEnvironments } from "../state/environments";
 import { buildThreadRouteParams } from "../threadRoutes";
 
+import { groupOf } from "./groupSpaces";
 import { RequestQueue } from "./RequestQueue";
 import { useSpaceHistory } from "./useSpaceHistory";
 import { useWorkspace } from "./useWorkspace";
+import { useSpaceGroups } from "./workspaceSync";
 import { SpaceMark, SectionHeading } from "./WorkspaceRows";
 
 import { FridayComposer } from "./WorkspaceComposer";
@@ -47,6 +57,7 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
   const tab = selected.key === key && selected.hash === focusedRequest ? selected.tab : "overview";
   const { workspace, bootstrapped } = useWorkspace();
   const space = workspace.spaces.find((candidate) => spaceHolds(candidate, projectRef));
+  const groups = useSpaceGroups();
   const history = useSpaceHistory(space, tab === "files" || tab === "chats" || tab === "prs");
   const lead = space?.lead;
   const copies = space?.copies.map((copy) => {
@@ -61,15 +72,12 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
       copy.environmentId === lead?.ref.environmentId && copy.projectId === lead.thread.projectId,
   );
   const feedPath = import.meta.env.VITE_WORKSPACE_SPACE_FEED_PATH;
+  // Read on every tab: the tab counts and the lead's catch-up come from it.
   const resources = useSpaceResources(projectRef, {
     feedPath,
     ...(copies ? { copies } : {}),
-    enabled: tab === "files" || tab === "meetings",
-  });
-  const leadFeed = useSpaceResources(leadCopy ?? projectRef, {
-    feedPath,
-    ...(leadCopy ? { copies: [leadCopy] } : {}),
-    enabled: tab === "overview" && leadCopy !== undefined,
+    ...(leadCopy ? { lead: leadCopy } : {}),
+    enabled: space !== undefined,
   });
   const machines = environments.filter((environment) =>
     space?.copies.some((copy) => copy.environmentId === environment.environmentId),
@@ -85,13 +93,20 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
     inventory.complete &&
     history.ready &&
     (resources.status === "disconnected" ||
-      (resources.status === "ready" && !resources.trouble && !resources.refreshing));
+      (resources.status === "ready" && !resources.trouble && !resources.refreshing)) &&
+    // The Files panel says "Not connected" then, not that there are none.
+    !(
+      files.length === 0 &&
+      resources.status === "ready" &&
+      resources.data.notConnected?.includes("files")
+    );
   const machineLabels = (ids: readonly EnvironmentId[]) => [
     ...new Set(ids.map((id) => machineLabel(id) ?? "another machine")),
   ];
 
   if (!space && !bootstrapped) return null;
 
+  const group = space && groupOf(space, groups);
   const title = space?.project.title ?? "Space unavailable";
   const chats = space ? [...(lead ? [lead] : []), ...space.leadChildren, ...space.otherChats] : [];
   const pullRequests = space?.openPullRequests ?? [];
@@ -136,6 +151,7 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
           </div>
           {space && (
             <p data-space-chips="">
+              {group && <small>{group.name}</small>}
               {space.pinned && <small>Pinned</small>}
               {machines.map((machine) => (
                 <small key={machine.environmentId}>
@@ -163,7 +179,12 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
                 aria-pressed={tab === id}
                 onClick={() => setSelected({ key, hash: focusedRequest, tab: id })}
               >
-                {label} {counts[id] !== undefined ? <small>{counts[id]}</small> : null}
+                {label}{" "}
+                {counts[id] !== undefined ? (
+                  <small className={id === "overview" || id === "files" ? "sr-only" : undefined}>
+                    {counts[id]}
+                  </small>
+                ) : null}
               </button>
             ))}
           </nav>
@@ -171,7 +192,7 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
         {tab === "overview" && lead && (
           <LeadCatchUp
             lead={lead}
-            catchUp={leadFeed.status === "ready" ? leadFeed.data.catchUp : undefined}
+            catchUp={resources.status === "ready" ? resources.data.catchUp : undefined}
             needsMe={space.waiting.length + openDecisions > 0}
             link={
               <Link to="/$environmentId/$threadId" params={buildThreadRouteParams(lead.ref)}>
@@ -321,13 +342,15 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
                             : undefined
                       }
                     >
-                      {link.snapshot?.checksState === "passing"
-                        ? "Checks passed"
-                        : link.snapshot?.checksState === "failing"
-                          ? "Checks failed"
-                          : link.snapshot?.checksState === "pending"
-                            ? "Checks pending"
-                            : "No check status"}
+                      {link.snapshot?.checksState === "passing" ? (
+                        <CircleCheckIcon role="img" aria-label="Checks passed" />
+                      ) : link.snapshot?.checksState === "failing" ? (
+                        <CircleXIcon role="img" aria-label="Checks failed" />
+                      ) : link.snapshot?.checksState === "pending" ? (
+                        "Checks pending"
+                      ) : (
+                        "No check status"
+                      )}
                     </small>
                   </Link>
                 </li>

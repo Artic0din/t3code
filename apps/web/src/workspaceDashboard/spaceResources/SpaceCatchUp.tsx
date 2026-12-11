@@ -60,7 +60,7 @@ function SpaceCatchUp({
         ) : null}
         <span>
           {leadStatus ? <small>{leadStatus}</small> : null}
-          {needsMe && leadStatus !== waitingOnYou ? <small>Needs me</small> : null}
+          {needsMe && leadStatus !== waitingOnYou ? <small>Needs you</small> : null}
           {link}
         </span>
       </header>
