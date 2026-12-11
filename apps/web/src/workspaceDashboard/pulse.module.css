@@ -27,7 +27,6 @@ header + .pulse-canvas > .pulse-content {
 }
 .pulse-intro,
 .pulse-nav,
-.pulse-refresh,
 .pulse-row,
 .pulse-host-heading,
 .pulse-holder,
@@ -42,7 +41,6 @@ header + .pulse-canvas > .pulse-content {
   margin: 7px 0 15px;
   color: var(--pulse-muted);
 }
-.pulse-refresh,
 .pulse-holder,
 .pulse-row select {
   background: var(--pulse-surface);
@@ -59,7 +57,6 @@ header + .pulse-canvas > .pulse-content {
   outline: 2px solid currentColor;
   outline-offset: 2px;
 }
-.pulse-refresh svg,
 .pulse-holder svg,
 .pulse-link svg {
   width: 14px;
@@ -106,8 +103,7 @@ header + .pulse-canvas > .pulse-content {
 }
 .pulse-surface h3,
 .pulse-host-heading,
-.pulse-empty,
-.pulse-surface summary {
+.pulse-empty {
   padding: 14px 18px;
 }
 .pulse-row {
@@ -160,8 +156,7 @@ header + .pulse-canvas > .pulse-content {
 }
 .pulse-row + .pulse-row,
 .pulse-host + .pulse-host,
-.pulse-figures,
-.pulse-surface details {
+.pulse-figures {
   border-top: 1px solid var(--pulse-rule);
 }
 .pulse-figures {
@@ -176,27 +171,6 @@ header + .pulse-canvas > .pulse-content {
 .pulse-figures strong {
   font-weight: 450;
   font-size: 20px;
-}
-.pulse-surface summary {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-  font-size: 13px;
-}
-.pulse-surface summary::-webkit-details-marker {
-  display: none;
-}
-.pulse-surface summary::before {
-  width: 6px;
-  height: 6px;
-  border: solid var(--pulse-muted);
-  border-width: 1.5px 1.5px 0 0;
-  rotate: 45deg;
-  content: "";
-}
-.pulse-surface details[open] summary::before {
-  rotate: 135deg;
 }
 .pulse-intro time {
   font-family: var(--font-mono);
@@ -246,9 +220,6 @@ header + .pulse-canvas > .pulse-content {
   height: 25px;
   background: var(--pulse-soft);
 }
-.pulse-row .pulse-warning {
-  color: light-dark(#9b510e, #f6af4e);
-}
 
 .pulse-phone,
 .pulse-phone-heading,
@@ -282,4 +253,15 @@ header + .pulse-canvas > .pulse-content {
 }
 .pulse-spark + span {
   min-width: 64px;
+}
+
+.pulse-canvas .pulse-warning {
+  color: light-dark(#9b510e, #f6af4e);
+}
+
+.pulse-disclosure {
+  border-top: 1px solid var(--pulse-rule);
+}
+.pulse-disclosure button:focus-visible {
+  outline-offset: -2px;
 }
