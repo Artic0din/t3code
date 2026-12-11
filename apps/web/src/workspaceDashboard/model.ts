@@ -4,15 +4,20 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
+import {
+  buildProjectGroups,
+  type ProjectGroupingSettings,
+} from "@t3tools/client-runtime/state/project-grouping";
 import { movedThreadCopyKeys } from "@t3tools/client-runtime/state/thread-list";
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import { sortPinnedThreadsByOrderKey } from "@t3tools/client-runtime/state/thread-sort";
-import type {
+import {
   RuntimeRequestId,
-  ScopedProjectRef,
-  ScopedThreadRef,
-  ThreadPullRequestLink,
+  type EnvironmentId,
+  type ScopedProjectRef,
+  type ScopedThreadRef,
+  type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import * as DateTime from "effect/DateTime";
@@ -20,12 +25,15 @@ import * as DateTime from "effect/DateTime";
 export interface WorkspaceThread {
   readonly ref: ScopedThreadRef;
   readonly thread: EnvironmentThreadShell;
+  /** Its Space's project, which can be another machine's copy of the thread's own. */
   readonly project: EnvironmentProject;
 }
 
 type RequestNominee = WorkspaceThread & {
   readonly kind: "approval" | "question";
   readonly requestId: RuntimeRequestId;
+  /** Sign-in cards, and waits on something only the user can do, are answered in their chat. */
+  readonly chatOnly: boolean;
   readonly since: string;
   readonly parentTitle: string | null;
 };
@@ -33,16 +41,21 @@ type RequestNominee = WorkspaceThread & {
 export interface Space {
   readonly ref: ScopedProjectRef;
   readonly project: EnvironmentProject;
+  /** Every machine's copy of the project, `project` included. */
+  readonly copies: readonly EnvironmentProject[];
+  readonly pinned: boolean;
   readonly lead: WorkspaceThread | null;
   readonly leadChildren: readonly WorkspaceThread[];
   readonly otherChats: readonly WorkspaceThread[];
   readonly waiting: readonly RequestNominee[];
   readonly workingCount: number;
   readonly openPullRequests: readonly {
-    readonly project: WorkspaceThread["project"];
+    readonly projectRef: ScopedProjectRef;
     readonly link: ThreadPullRequestLink;
   }[];
   readonly updatedAt: string;
+  /** The machine with the latest activity. */
+  readonly latestMachine: EnvironmentId;
   readonly quiet: boolean;
 }
 
@@ -78,22 +91,23 @@ function nominee(
   clock: { readonly now: string },
 ): RequestNominee | null {
   const { thread } = row;
-  const request = thread.source.pendingRuntimeRequest;
   if (
-    request === null ||
-    request.kind === "auth_refresh" ||
-    request.kind === "dynamic_tool_call" ||
-    request.userOnly ||
+    (!thread.hasPendingApprovals && !thread.hasPendingUserInput) ||
     effectiveSnoozed(thread, clock)
   ) {
     return null;
   }
+  const pending = thread.source.pendingRuntimeRequest;
+  const request = pending?.kind === "auth_refresh" ? null : pending;
 
   return {
     ...row,
-    kind: request.kind === "user_input" ? "question" : "approval",
-    requestId: request.id,
-    since: DateTime.formatIso(request.createdAt),
+    kind: thread.hasPendingApprovals ? "approval" : "question",
+    requestId: request?.id ?? RuntimeRequestId.make("wait:" + thread.pendingUserInputAt),
+    chatOnly: !request || request.userOnly === true || request.kind === "dynamic_tool_call",
+    since: request
+      ? DateTime.formatIso(request.createdAt)
+      : (thread.pendingUserInputAt ?? thread.updatedAt),
     parentTitle: parent?.thread.title ?? thread.delegatedFrom?.title ?? null,
   };
 }
@@ -107,18 +121,47 @@ export function isWorkspaceProject(project: EnvironmentProject) {
   return project.archivedAt == null && !project.isScratch;
 }
 
+/** Whether the project is this Space's, on any machine. */
+export function spaceHolds(
+  space: Space,
+  ref: { readonly environmentId: string; readonly projectId: string },
+) {
+  return space.copies.some(
+    (copy) => copy.environmentId === ref.environmentId && copy.id === ref.projectId,
+  );
+}
+
 export function deriveWorkspace(
   projects: readonly EnvironmentProject[],
   visibleShells: readonly EnvironmentThreadShell[],
   now: number,
   isHidden: (key: string) => boolean = () => false,
+  grouping: ProjectGroupingSettings = {
+    sidebarProjectGroupingMode: "repository",
+    sidebarProjectGroupingOverrides: {},
+  },
+  preferredEnvironmentId: EnvironmentId | null = null,
 ): Workspace {
   const clock = { now: DateTime.formatIso(DateTime.makeUnsafe(now)) };
+  // Scratch chats have no Space, but their requests still need the user.
   const projectsByKey = new Map(
     projects
-      .filter(isWorkspaceProject)
+      .filter((project) => project.archivedAt == null)
       .map((project) => [projectKey(projectRef(project)), project]),
   );
+  const groups = buildProjectGroups({
+    projects: projects.filter(isWorkspaceProject),
+    settings: grouping,
+    preferredEnvironmentId,
+  }).map((group) => ({
+    ...group,
+    copies: group.memberProjectRefs.flatMap(
+      (member) => projectsByKey.get(projectKey(member)) ?? [],
+    ),
+  }));
+  for (const { memberProjectRefs, representative } of groups) {
+    for (const member of memberProjectRefs) projectsByKey.set(projectKey(member), representative);
+  }
   const candidates: WorkspaceThread[] = [];
   for (const thread of visibleShells) {
     if (thread.archivedAt !== null || thread.deletedAt !== null) continue;
@@ -144,10 +187,11 @@ export function deriveWorkspace(
     rows.filter((row) => row.thread.pinnedAt !== null).map((row) => row.thread),
   );
   for (const thread of pinned) {
-    const key = projectKey(scopeProjectRef(thread.environmentId, thread.projectId));
     const refKey = threadKey(scopeThreadRef(thread.environmentId, thread.id));
     const row = rowsByKey.get(refKey);
-    if (!row || leadsByProject.has(key)) continue;
+    if (!row || row.project.isScratch) continue;
+    const key = projectKey(projectRef(row.project));
+    if (leadsByProject.has(key)) continue;
     leadsByProject.set(key, row);
     leadOwners.set(refKey, key);
   }
@@ -180,7 +224,7 @@ export function deriveWorkspace(
     if (spaceRows) spaceRows.push(row);
     else rowsBySpace.set(owner, [row]);
 
-    if (isThreadWorking(row.thread)) working.add(row);
+    if (!row.project.isScratch && isThreadWorking(row.thread)) working.add(row);
     const request = nominee(row, parentsByKey.get(threadKey(row.ref)), clock);
     if (request === null) return [];
     if (isHidden(requestKey(request))) {
@@ -203,7 +247,8 @@ export function deriveWorkspace(
     else waitingBySpace.set(owner, [request]);
   }
 
-  const spaces = [...projectsByKey.entries()].map(([key, project]): Space => {
+  const spaces = groups.map(({ representative: project, copies, pinned }): Space => {
+    const key = projectKey(projectRef(project));
     const threads = rowsBySpace.get(key) ?? [];
     const requests = waitingBySpace.get(key) ?? [];
     const lead = leadsByProject.get(key) ?? null;
@@ -228,24 +273,35 @@ export function deriveWorkspace(
       }
       for (const link of visibleThreadPullRequests(thread.pullRequests)) {
         if (link.snapshot?.state === "open" && !openPullRequests.has(link.url)) {
-          openPullRequests.set(link.url, { link, project: row.project });
+          openPullRequests.set(link.url, {
+            link,
+            projectRef: scopeProjectRef(thread.environmentId, thread.projectId),
+          });
         }
       }
     }
 
+    const latestCopy = copies.reduce((latest, copy) =>
+      copy.updatedAt > latest.updatedAt ? copy : latest,
+    );
+    const latest =
+      threads[0] && threads[0].thread.updatedAt > latestCopy.updatedAt
+        ? threads[0].thread
+        : latestCopy;
+
     return {
       ref: projectRef(project),
       project,
+      copies,
+      pinned,
       lead,
       leadChildren,
       otherChats,
       waiting: requests,
       workingCount,
       openPullRequests: [...openPullRequests.values()],
-      updatedAt:
-        threads[0] && threads[0].thread.updatedAt > project.updatedAt
-          ? threads[0].thread.updatedAt
-          : project.updatedAt,
+      updatedAt: latest.updatedAt,
+      latestMachine: latest.environmentId,
       quiet: !active && requests.length === 0,
     };
   });

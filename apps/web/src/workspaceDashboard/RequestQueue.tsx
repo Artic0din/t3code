@@ -23,10 +23,12 @@ import {
 import {
   fullAccessOverrideExplanation,
   seedUserInputDraftAnswers,
+  type PendingThreadRequests,
   type ThreadPendingApproval,
   type ThreadPendingUserInput,
 } from "@t3tools/client-runtime/state/thread-requests";
 import * as Schema from "effect/Schema";
+import { Atom } from "effect/reactivity";
 import { T, msg, useGT, useMessages } from "gt-react";
 import {
   BellIcon,
@@ -54,6 +56,7 @@ import { Textarea } from "../components/ui/textarea";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { randomUUID } from "../lib/utils";
 import {
+  EMPTY_THREAD_STATE_ATOM,
   environmentThreadDetails,
   environmentThreadStateAtom,
   threadEnvironment,
@@ -79,6 +82,7 @@ type ResponseState =
       readonly commandId: CommandId;
     };
 
+const noPendingRequestsAtom = Atom.make<PendingThreadRequests | null>(null);
 const RESPONSE_TIMEOUT_MS = 15_000;
 const isDispatchError = Schema.is(OrchestrationV2DispatchCommandError);
 
@@ -156,7 +160,10 @@ function RequestCard({
   const m = useMessages();
   const { ref, requestId } = request;
   const { environmentId, threadId } = ref;
-  const detailAtom = environmentThreadStateAtom(environmentId, threadId);
+  // A card answered in its chat needs none of that chat's content here.
+  const detailAtom = request.chatOnly
+    ? EMPTY_THREAD_STATE_ATOM
+    : environmentThreadStateAtom(environmentId, threadId);
   const detailState = useAtomValue(detailAtom, (detail) => {
     if (detail._tag === "Failure") return "error";
     if (detail._tag !== "Success") return "loading";
@@ -166,7 +173,9 @@ function RequestCard({
       : "loading";
   });
   const retryDetail = useAtomRefresh(detailAtom);
-  const pending = useAtomValue(environmentThreadDetails.pendingRequestsAtom(ref));
+  const pending = useAtomValue(
+    request.chatOnly ? noPendingRequestsAtom : environmentThreadDetails.pendingRequestsAtom(ref),
+  );
   const approval =
     request.kind === "approval"
       ? pending?.approvals.find((entry) => entry.requestId === requestId)
@@ -364,7 +373,7 @@ function RequestCard({
             {gt`Parent chat: ${{ title: request.parentTitle }}`}
           </p>
         ) : null}
-        {!approval && !question && response.status !== "sent" ? (
+        {!approval && !question && !request.chatOnly && response.status !== "sent" ? (
           detailState === "loading" ? (
             <p className="text-xs text-muted-foreground" role="status">
               <T>Loading…</T>

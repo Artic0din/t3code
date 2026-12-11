@@ -16,6 +16,7 @@ import { SpaceCatchUp, SpaceFiles, SpaceMeetings, useSpaceResources } from "./sp
 import { SpaceAutomations } from "./SpaceAutomations";
 import { scopedThreadKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
+import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import { resolveEnvironmentMachineKind, type ScopedProjectRef } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -59,9 +60,15 @@ import {
   useProjects,
   useQuietThreadShells,
 } from "../state/entities";
-import { useEnvironment, useEnvironments } from "../state/environments";
+import { useEnvironment, useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
 import { buildThreadRouteParams } from "../threadRoutes";
-import { deriveWorkspace, isWorkspaceProject, type Space, type WorkspaceThread } from "./model";
+import {
+  deriveWorkspace,
+  isWorkspaceProject,
+  spaceHolds,
+  type Space,
+  type WorkspaceThread,
+} from "./model";
 import { RequestQueue, requestAnchor } from "./RequestQueue";
 import { useHiddenRequests } from "./hiddenRequests";
 import "@fontsource-variable/newsreader/opsz.css";
@@ -77,7 +84,16 @@ function useWorkspace() {
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
   const now = useSnoozeWakeClock(threads);
   const { isHidden, showAll } = useHiddenRequests();
-  const workspace = deriveWorkspace(projects, threads, now, isHidden);
+  const grouping = useClientSettings(selectProjectGroupingSettings);
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const workspace = deriveWorkspace(
+    projects,
+    threads,
+    now,
+    isHidden,
+    grouping,
+    primaryEnvironmentId,
+  );
   return { workspace, bootstrapped, showHidden: showAll };
 }
 
@@ -130,7 +146,7 @@ function CompactSpaceLink({
   readonly showActivity?: boolean;
 }) {
   const gt = useGT();
-  const machine = useEnvironment(space.ref.environmentId);
+  const machine = useEnvironment(space.latestMachine);
   const details = (
     <>
       <SpaceMark project={space.project} />
@@ -274,33 +290,23 @@ function RailSections({
   readonly workspace: ReturnType<typeof useWorkspace>["workspace"];
 }) {
   const gt = useGT();
-  const { environments } = useEnvironments();
   const decisions = useWorkspaceDecisions(workspace.spaces);
   const needsMe =
     workspace.waiting.length + decisions.filter((row) => row.card.status === "open").length;
-  const groups =
-    environments.length > 1
-      ? environments.map((environment) => ({
-          id: environment.environmentId,
-          label: environment.label,
-          spaces: workspace.spaces.filter(
-            (space) => space.ref.environmentId === environment.environmentId,
-          ),
-        }))
-      : workspace.spaces.some((space) => space.project.pinnedAt != null)
-        ? [
-            {
-              id: "pinned",
-              label: gt`Pinned`,
-              spaces: workspace.spaces.filter((space) => space.project.pinnedAt != null),
-            },
-            {
-              id: "other",
-              label: gt`Other spaces`,
-              spaces: workspace.spaces.filter((space) => space.project.pinnedAt == null),
-            },
-          ]
-        : [{ id: "all", label: "", spaces: workspace.spaces }];
+  const groups = workspace.spaces.some((space) => space.pinned)
+    ? [
+        {
+          id: "pinned",
+          label: gt`Pinned`,
+          spaces: workspace.spaces.filter((space) => space.pinned),
+        },
+        {
+          id: "other",
+          label: gt`Other spaces`,
+          spaces: workspace.spaces.filter((space) => !space.pinned),
+        },
+      ]
+    : [{ id: "all", label: "", spaces: workspace.spaces }];
 
   return (
     <div data-home-rail-sections="">
@@ -656,7 +662,7 @@ export function WorkspaceHome() {
     : readyCount;
   const homeTitle = gt({ context: "the home screen" })`Home`;
 
-  if (spaces.length === 0) return bootstrapped ? <NoProjectsHero /> : null;
+  if (spaces.length === 0 && waiting.length === 0) return bootstrapped ? <NoProjectsHero /> : null;
 
   return (
     <SidebarInset
@@ -795,7 +801,7 @@ export function WorkspaceSpaces() {
 
 export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProjectRef }) {
   const gt = useGT();
-  const machine = useEnvironment(projectRef.environmentId);
+  const { environments } = useEnvironments();
   const [selected, setSelected] = useState({ key: "", hash: "", tab: "overview" });
   const resources = useSpaceResources(projectRef, {
     feedPath: import.meta.env.VITE_WORKSPACE_SPACE_FEED_PATH,
@@ -803,8 +809,10 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
   const { workspace, bootstrapped } = useWorkspace();
   const focusedRequest = useLocation({ select: (location) => location.hash });
   const key = projectKey(projectRef);
-  const space = workspace.spaces.find((candidate) => projectKey(candidate.ref) === key);
-
+  const space = workspace.spaces.find((candidate) => spaceHolds(candidate, projectRef));
+  const machines = environments.filter((environment) =>
+    space?.copies.some((copy) => copy.environmentId === environment.environmentId),
+  );
   const decisions = useWorkspaceDecisions(space ? [space] : []);
 
   if (!space && !bootstrapped) return null;
@@ -843,20 +851,20 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
           </h1>
           {space && (
             <p data-space-chips="">
-              {space.project.pinnedAt != null && (
+              {space.pinned && (
                 <small>
                   <T>Pinned</T>
                 </small>
               )}
-              {machine && (
-                <small>
+              {machines.map((machine) => (
+                <small key={machine.environmentId}>
                   <EnvironmentMachineIcon
                     kind={resolveEnvironmentMachineKind(machine.serverConfig)}
                     aria-hidden
                   />
                   {machine.label}
                 </small>
-              )}
+              ))}
               {pullRequests.length > 0 && (
                 <small>
                   {gt`${plural(
@@ -909,7 +917,22 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
         )}
         {tab === "files" && <SpaceFiles resources={resources} />}
         {tab === "meetings" && <SpaceMeetings resources={resources} />}
-        {tab === "automations" && <SpaceAutomations project={projectRef} />}
+        {tab === "automations" &&
+          space?.copies.map((copy) => {
+            const ref = scopeProjectRef(copy.environmentId, copy.id);
+            return (
+              <SpaceAutomations
+                key={projectKey(ref)}
+                project={ref}
+                machine={
+                  machines.length > 1
+                    ? machines.find((machine) => machine.environmentId === copy.environmentId)
+                        ?.label
+                    : undefined
+                }
+              />
+            );
+          })}
         {tab === "chats" && chats.length === 0 && (
           <p>
             <T>No active chats</T>
@@ -962,7 +985,7 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
               <T>Open PRs</T>
             </SectionHeading>
             <ul data-space-rows="">
-              {pullRequests.map(({ project, link }) => (
+              {pullRequests.map(({ projectRef, link }) => (
                 <li key={link.url}>
                   <Link
                     to="/pull-requests"
@@ -972,8 +995,8 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
                       repository: link.repository,
                       number: link.number,
                       selectedHost: link.host,
-                      selectedProjectId: project.id,
-                      selectedEnvironmentId: project.environmentId,
+                      selectedProjectId: projectRef.projectId,
+                      selectedEnvironmentId: projectRef.environmentId,
                     }}
                   >
                     <PullRequestGlyph.pullRequest aria-hidden data-tone="added" />
@@ -1051,7 +1074,7 @@ function SectionHeading({
 
 function SpaceRow({ space }: { readonly space: Space }) {
   const gt = useGT();
-  const machine = useEnvironment(space.ref.environmentId);
+  const machine = useEnvironment(space.latestMachine);
   const open = space.openPullRequests.length;
   return (
     <li>

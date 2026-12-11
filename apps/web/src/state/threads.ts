@@ -66,9 +66,9 @@ export const childThreadApprovalsAtom = createChildThreadApprovalsAtom({
   pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,
 });
 
-const EMPTY_THREAD_STATE_ATOM = Atom.make(AsyncResult.success(EMPTY_ENVIRONMENT_THREAD_STATE)).pipe(
-  Atom.withLabel("web-environment-thread:empty"),
-);
+export const EMPTY_THREAD_STATE_ATOM = Atom.make(
+  AsyncResult.success(EMPTY_ENVIRONMENT_THREAD_STATE),
+).pipe(Atom.withLabel("web-environment-thread:empty"));
 
 export function useEnvironmentThread(
   environmentId: EnvironmentId | null,

@@ -179,7 +179,7 @@ function homeRouteContext() {
 
 const Home = Route.options.component!;
 
-it("only subscribes to the three eligible requests in a 50-thread workspace", async () => {
+it("lists every request but only subscribes to the three it can answer in a 50-thread workspace", async () => {
   const own = project("local");
   const other = project("remote", remote);
   const command = shell("Inspect permission", own, {
@@ -222,11 +222,11 @@ it("only subscribes to the three eligible requests in a 50-thread workspace", as
       <Home />
     </RegistryContext.Provider>,
   );
-  await expect.element(screen.getByText("Three things are ready for you.")).toBeVisible();
+  await expect.element(screen.getByText("Five things are ready for you.")).toBeVisible();
   expect([...subscribed].toSorted()).toEqual(
     [commandRef, sameRef, fileRef].map(threadKey).toSorted(),
   );
-  expect(screen.getByRole("article").all()).toHaveLength(3);
+  expect(screen.getByRole("article").all()).toHaveLength(5);
   await expect
     .element(screen.getByRole("button", { name: "Approve", exact: true }).first())
     .toBeVisible();
