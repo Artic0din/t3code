@@ -131,6 +131,8 @@ export function useDecisionQueue({
     readonly path: string;
     readonly candidates: DecisionFeed["candidates"];
     readonly answers: DecisionFeed["answers"];
+    /** This device's answers when the feed was read. Any since then are newer. */
+    readonly known: ReadonlySet<string>;
   }>();
   const [trouble, setTrouble] = useState({ outOfDate: false, ...nothingUnsent });
   const refreshNow = useRef<(() => void) | undefined>(undefined);
@@ -150,8 +152,11 @@ export function useDecisionQueue({
     feed && feed.path === feedPath
       ? [...providedCandidates, ...feed.candidates]
       : providedCandidates;
-  const answers = feed && feed.path === feedPath ? feed.answers : noAnswers;
-  const history = mergeDecisionHistory([...volatile, ...stored], answers);
+  function newestAnswers(local: readonly DecisionDisposition[]) {
+    if (!feed || feed.path !== feedPath) return noAnswers;
+    return [...feed.answers, ...local.filter((item) => !feed.known.has(item.eventId))];
+  }
+  const history = mergeDecisionHistory([...volatile, ...stored], newestAnswers(stored));
   const cards = buildDecisionQueue(candidates, history, now);
   const everyCard = buildDecisionQueue(
     candidates,
@@ -168,6 +173,7 @@ export function useDecisionQueue({
       active = new AbortController();
       const { signal } = active;
       const origin = await feedOrigin();
+      const known = new Set(loadHistory(storage).map((item) => item.eventId));
       // Send first, so the poll can't undo what this device just did.
       const unsent = await sendWaiting(storage, feedbackPath, origin, signal);
       const entries = feedPath ? await loadDecisionFeed(feedPath, origin, signal) : null;
@@ -178,7 +184,11 @@ export function useDecisionQueue({
       setFeed({
         path: feedPath,
         ...entries,
-        answers: [...entries.answers, ...loadWaiting(storage)],
+        known,
+        answers: [
+          ...entries.answers,
+          ...loadWaiting(storage).filter((item) => !unsent.refused.includes(item.eventId)),
+        ],
       });
       setNow(Date.now());
     }
@@ -203,9 +213,10 @@ export function useDecisionQueue({
 
   function checkAvailable(card: OpenDecisionCard) {
     if (inFlight.current.has(card.key)) throw new Error("This reply is already being sent.");
+    const local = loadHistory(storage);
     const active = buildDecisionQueue(
       candidates,
-      mergeDecisionHistory([...volatile, ...loadHistory(storage)], answers),
+      mergeDecisionHistory([...volatile, ...local], newestAnswers(local)),
       Date.now(),
     ).find((entry) => entry.status === "open" && entry.key === card.key);
     if (

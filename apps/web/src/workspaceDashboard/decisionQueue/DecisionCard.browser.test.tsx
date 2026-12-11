@@ -356,6 +356,48 @@ describe("the shared decision card", () => {
     }
   });
 
+  it("believes the newest answer over a refused one, and over an older poll", async () => {
+    const accepted: unknown[] = [];
+    let offline = false;
+    const fetch = vi.spyOn(window, "fetch").mockImplementation(async (input, init) => {
+      const { pathname } = new URL(String(input), window.location.href);
+      if (pathname === "/workspace-feeds.json") return new Response(null, { status: 404 });
+      if (offline) return new Response(null, { status: 503 });
+      if (init?.method !== "POST") {
+        return Response.json({ version: 1, candidates, feedback: accepted });
+      }
+      const { version: _, ...event } = JSON.parse(String(init.body));
+      if (event.type !== "restored") return new Response(null, { status: 400 });
+      accepted.push(event);
+      return Response.json({ version: 1, result: "created" });
+    });
+    const feed = { feedPath: "/decisions", feedbackPath: "/feedback" };
+    const storage = decisionStorageFixture();
+    const handle = async (screen: Screen) => {
+      await article(screen).getByRole("button", { name: "Mark handled" }).click();
+      await article(screen).getByRole("button", { name: "Confirm handled" }).click();
+      await expect.element(article(screen)).not.toBeInTheDocument();
+    };
+    try {
+      await using first = await render(<Queue {...feed} storage={storage} />);
+      await handle(first);
+      await expect.element(first.getByText("1 answer can’t be saved.")).toBeVisible();
+      await first.getByRole("button", { name: "Show hidden" }).click();
+      await vi.waitFor(() => expect(accepted).toHaveLength(1));
+      await first.unmount();
+      await using second = await render(<Queue {...feed} storage={storage} />);
+      await using _third = await render(<Queue {...feed} storage={storage} />);
+      const shown = () => document.querySelectorAll("article").length;
+      await vi.waitFor(() => expect(shown()).toBe(2));
+
+      offline = true;
+      await handle(second);
+      await vi.waitFor(() => expect(shown()).toBe(0));
+    } finally {
+      fetch.mockRestore();
+    }
+  });
+
   it("sends a waiting answer once from two windows, and only while one is open", async () => {
     const posts: { readonly signal: AbortSignal; readonly answer: (value: Response) => void }[] =
       [];
