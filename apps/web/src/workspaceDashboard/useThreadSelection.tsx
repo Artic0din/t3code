@@ -32,12 +32,13 @@ import type { useThreadShortcuts } from "./useThreadShortcuts";
 type Action = "settle" | "archive" | "delete";
 type Result = AtomCommandResult<unknown, unknown> | null;
 
-/** The sidebar's chats in order, without those in a collapsed section. */
+/** The sidebar's chats in order, each once, without those in a collapsed section. */
 function keysOnScreen() {
   const rows = document.querySelectorAll<HTMLElement>(
     "[data-workspace-home-rail] [data-thread-item]",
   );
-  return [...rows].filter((row) => row.checkVisibility()).map((row) => row.dataset.threadItem!);
+  const shown = [...rows].filter((row) => row.checkVisibility());
+  return [...new Set(shown.map((row) => row.dataset.threadItem!))];
 }
 
 function selectedOnScreen() {
