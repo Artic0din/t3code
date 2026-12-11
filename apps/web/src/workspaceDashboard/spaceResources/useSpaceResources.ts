@@ -35,7 +35,7 @@ export function useSpaceResources(
     void feedOrigin()
       .then((origin) => {
         const source = spaceFeedUrl(feedPath, origin, project, repository);
-        return source && loadSpaceResources(source, project, controller.signal);
+        return source ? loadSpaceResources(source, project, controller.signal) : null;
       })
       .then((data) => {
         if (!controller.signal.aborted) setResult({ url, data });
