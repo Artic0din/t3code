@@ -6,7 +6,9 @@
     "source": "plain",
     "baseline": "MATCH",
     "knownGap": false,
-    "note": "Desktop setting points at your folder"
+    "note": "Desktop setting points at your folder",
+    "check": "plumbing/whole-t3-app",
+    "proof": "view"
   },
   {
     "id": "L2",
@@ -15,7 +17,9 @@
     "source": "plain",
     "baseline": "MATCH",
     "knownGap": false,
-    "note": "Both 20261210.6030"
+    "note": "Both 20261210.6030",
+    "check": "plumbing/matching-tag",
+    "proof": "static"
   },
   {
     "id": "L3",
@@ -24,7 +28,9 @@
     "source": "plain",
     "baseline": "MATCH",
     "knownGap": false,
-    "note": "workspaceDashboard"
+    "note": "workspaceDashboard",
+    "check": "plumbing/one-folder",
+    "proof": "static"
   },
   {
     "id": "L4",
@@ -33,7 +39,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": true,
-    "note": "About 115 lines in AppSidebarLayout.tsx"
+    "note": "About 115 lines in AppSidebarLayout.tsx",
+    "check": "plumbing/six-line-entry",
+    "proof": "static"
   },
   {
     "id": "L5",
@@ -42,7 +50,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": true,
-    "note": "77 files changed in total"
+    "note": "77 files changed in total",
+    "check": "plumbing/two-stock-files",
+    "proof": "static"
   },
   {
     "id": "L6",
@@ -51,7 +61,9 @@
     "source": "plain",
     "baseline": "MATCH",
     "knownGap": false,
-    "note": "appInit.tsx:270"
+    "note": "appInit.tsx:270",
+    "check": "plumbing/stock-router",
+    "proof": "static"
   },
   {
     "id": "L7",
@@ -60,7 +72,9 @@
     "source": "feed",
     "baseline": "MISSING",
     "knownGap": true,
-    "note": "No addresses in bundle; EP:157"
+    "note": "No addresses in bundle; EP:157",
+    "check": "plumbing/private-https-feeds",
+    "proof": "data"
   },
   {
     "id": "L8",
@@ -69,7 +83,9 @@
     "source": "feed",
     "baseline": "MATCH",
     "knownGap": false,
-    "note": "\"Offline\" shown throughout Pulse"
+    "note": "\"Offline\" shown throughout Pulse",
+    "check": "plumbing/feedless-says-offline",
+    "proof": "view"
   },
   {
     "id": "N1",
@@ -78,7 +94,9 @@
     "source": "plain",
     "baseline": "MATCH",
     "knownGap": false,
-    "note": "Skills opens a draft; WD:272"
+    "note": "Skills opens a draft; WD:272",
+    "check": "sidebar/four-menu-items",
+    "proof": "view"
   },
   {
     "id": "N2",
@@ -87,7 +105,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": true,
-    "note": "Friday only focuses Home; WD:259"
+    "note": "Friday only focuses Home; WD:259",
+    "check": "sidebar/named-assistant",
+    "proof": "view"
   },
   {
     "id": "N3",
@@ -96,7 +116,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": false,
-    "note": "Seen; WD:325"
+    "note": "Seen; WD:325",
+    "check": "sidebar/needs-me-list",
+    "proof": "view"
   },
   {
     "id": "N4",
@@ -105,7 +127,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": true,
-    "note": "Clears with no sent state"
+    "note": "Clears with no sent state",
+    "check": "sidebar/handed-off-then-clears",
+    "proof": "view"
   },
   {
     "id": "N5",
@@ -114,7 +138,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": false,
-    "note": "WD:347"
+    "note": "WD:347",
+    "check": "sidebar/question-opens-thread",
+    "proof": "view"
   },
   {
     "id": "N6",
@@ -123,7 +149,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": false,
-    "note": "Focus landed on the card"
+    "note": "Focus landed on the card",
+    "check": "sidebar/item-opens-space-card",
+    "proof": "view"
   },
   {
     "id": "N7",
@@ -132,7 +160,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": false,
-    "note": "Links only; WD:325"
+    "note": "Links only; WD:325",
+    "check": "sidebar/no-canned-prompt",
+    "proof": "view"
   },
   {
     "id": "N8",
@@ -141,7 +171,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": true,
-    "note": "Pinned/Other instead; WD:308"
+    "note": "Pinned/Other instead; WD:308",
+    "check": "sidebar/work-and-personal",
+    "proof": "view"
   },
   {
     "id": "N9",
@@ -150,7 +182,9 @@
     "source": "plain",
     "baseline": "MATCH",
     "knownGap": false,
-    "note": "Seen with a pinned lead"
+    "note": "Seen with a pinned lead",
+    "check": "sidebar/space-opens-lead",
+    "proof": "view"
   },
   {
     "id": "N10",
@@ -159,7 +193,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": false,
-    "note": "Seen; WD:202"
+    "note": "Seen; WD:202",
+    "check": "sidebar/hover-opens-overview",
+    "proof": "view"
   },
   {
     "id": "N11",
@@ -168,7 +204,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": true,
-    "note": "Retired leads aren't hidden"
+    "note": "Retired leads aren't hidden",
+    "check": "sidebar/recents-hide-leads",
+    "proof": "view"
   },
   {
     "id": "N12",
@@ -177,7 +215,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": true,
-    "note": "Search and status labels remain"
+    "note": "Search and status labels remain",
+    "check": "sidebar/recents-are-titles",
+    "proof": "view"
   },
   {
     "id": "N13",
@@ -186,7 +226,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": true,
-    "note": "Four shortcuts"
+    "note": "Four shortcuts",
+    "check": "sidebar/settings-and-two-shortcuts",
+    "proof": "view"
   },
   {
     "id": "N14",
@@ -195,7 +237,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": false,
-    "note": "34 tests pass; not clicked"
+    "note": "34 tests pass; not clicked",
+    "check": "sidebar/instant-archive-and-delete",
+    "proof": "bundle"
   },
   {
     "id": "N15",
@@ -204,7 +248,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": true,
-    "note": "Lost-reply case open, #70"
+    "note": "Lost-reply case open, #70",
+    "check": "sidebar/rolls-back-on-refusal",
+    "proof": "bundle"
   },
   {
     "id": "H1",
@@ -213,7 +259,9 @@
     "source": "plain",
     "baseline": "MATCH",
     "knownGap": false,
-    "note": "Copy had no account name; WD:644"
+    "note": "Copy had no account name; WD:644",
+    "check": "home/greeting",
+    "proof": "view"
   },
   {
     "id": "H2",
@@ -222,7 +270,9 @@
     "source": "plain",
     "baseline": "MATCH",
     "knownGap": false,
-    "note": "Zero, one and two seen"
+    "note": "Zero, one and two seen",
+    "check": "home/ready-count",
+    "proof": "view"
   },
   {
     "id": "H3",
@@ -231,7 +281,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": true,
-    "note": "They disappear"
+    "note": "They disappear",
+    "check": "home/handled-is-struck-through",
+    "proof": "bundle"
   },
   {
     "id": "H4",
@@ -240,7 +292,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": false,
-    "note": "Seen"
+    "note": "Seen",
+    "check": "home/two-columns",
+    "proof": "view"
   },
   {
     "id": "H5",
@@ -249,7 +303,9 @@
     "source": "plain",
     "baseline": "MATCH",
     "knownGap": false,
-    "note": "\"Running chats\" seen"
+    "note": "\"Running chats\" seen",
+    "check": "home/running-below",
+    "proof": "view"
   },
   {
     "id": "H6",
@@ -258,7 +314,9 @@
     "source": "plain",
     "baseline": "MATCH",
     "knownGap": false,
-    "note": "Seen"
+    "note": "Seen",
+    "check": "home/floating-composer",
+    "proof": "view"
   },
   {
     "id": "H7",
@@ -267,7 +325,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": false,
-    "note": "Button seen; not clicked"
+    "note": "Button seen; not clicked",
+    "check": "home/open-chat",
+    "proof": "view"
   },
   {
     "id": "H8",
@@ -276,7 +336,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": false,
-    "note": "Light Home, dark Space seen"
+    "note": "Light Home, dark Space seen",
+    "check": "home/light-and-dark",
+    "proof": "bundle"
   },
   {
     "id": "H9",
@@ -285,7 +347,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": false,
-    "note": "Seen; CSS:1"
+    "note": "Seen; CSS:1",
+    "check": "home/warm-serif-inset",
+    "proof": "view"
   },
   {
     "id": "D1",
@@ -294,7 +358,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": false,
-    "note": "File path seen; command not tested"
+    "note": "File path seen; command not tested",
+    "check": "cards/real-command-and-file",
+    "proof": "view"
   },
   {
     "id": "D2",
@@ -303,7 +369,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": false,
-    "note": "Always depends on provider; RQ:93"
+    "note": "Always depends on provider; RQ:93",
+    "check": "cards/approve-always-decline",
+    "proof": "bundle"
   },
   {
     "id": "D3",
@@ -312,7 +380,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": false,
-    "note": "Browser tests pass"
+    "note": "Browser tests pass",
+    "check": "cards/question-chips",
+    "proof": "bundle"
   },
   {
     "id": "D4",
@@ -321,7 +391,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": false,
-    "note": "Browser tests pass"
+    "note": "Browser tests pass",
+    "check": "cards/other-answer",
+    "proof": "bundle"
   },
   {
     "id": "D5",
@@ -330,7 +402,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": false,
-    "note": "Fake approval reached server"
+    "note": "Fake approval reached server",
+    "check": "cards/answers-reach-agent",
+    "proof": "bundle"
   },
   {
     "id": "D6",
@@ -339,7 +413,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": true,
-    "note": "Declines instead; RQ:442"
+    "note": "Declines instead; RQ:442",
+    "check": "cards/reply-is-a-message",
+    "proof": "bundle"
   },
   {
     "id": "D7",
@@ -348,7 +424,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": false,
-    "note": "Seen on Home and Space"
+    "note": "Seen on Home and Space",
+    "check": "cards/same-in-both-places",
+    "proof": "view"
   },
   {
     "id": "D8",
@@ -357,7 +435,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": true,
-    "note": "Only a \"Handed off\" toast"
+    "note": "Only a \"Handed off\" toast",
+    "check": "cards/sent-receipt",
+    "proof": "bundle"
   },
   {
     "id": "D9",
@@ -366,7 +446,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": false,
-    "note": "Seen; not clicked"
+    "note": "Seen; not clicked",
+    "check": "cards/snooze-and-resolve",
+    "proof": "bundle"
   },
   {
     "id": "D10",
@@ -375,7 +457,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": true,
-    "note": "Live cards discard them; RQ:318"
+    "note": "Live cards discard them; RQ:318",
+    "check": "cards/dismiss-reason-kept",
+    "proof": "bundle"
   },
   {
     "id": "D11",
@@ -384,7 +468,9 @@
     "source": "feed",
     "baseline": "EMPTY",
     "knownGap": true,
-    "note": "Feed cards only; DC:380"
+    "note": "Feed cards only; DC:380",
+    "check": "decisions/optional-note",
+    "proof": "bundle"
   },
   {
     "id": "D12",
@@ -393,7 +479,9 @@
     "source": "feed",
     "baseline": "EMPTY",
     "knownGap": true,
-    "note": "Feedback path off"
+    "note": "Feedback path off",
+    "check": "decisions/reason-reaches-queue",
+    "proof": "data"
   },
   {
     "id": "D13",
@@ -402,7 +490,9 @@
     "source": "feed",
     "baseline": "EMPTY",
     "knownGap": true,
-    "note": "DM:219; model half not built"
+    "note": "DM:219; model half not built",
+    "check": "decisions/bounded-nudge",
+    "proof": "bundle"
   },
   {
     "id": "D14",
@@ -411,7 +501,9 @@
     "source": "feed",
     "baseline": "MISSING",
     "knownGap": true,
-    "note": "No receiver"
+    "note": "No receiver",
+    "check": "decisions/learning-log",
+    "proof": "data"
   },
   {
     "id": "D15",
@@ -420,7 +512,9 @@
     "source": "feed",
     "baseline": "MISSING",
     "knownGap": true,
-    "note": "No posting tool"
+    "note": "No posting tool",
+    "check": "decisions/agents-post-stable-ids",
+    "proof": "data"
   },
   {
     "id": "D16",
@@ -429,7 +523,9 @@
     "source": "feed",
     "baseline": "MISSING",
     "knownGap": true,
-    "note": "No sweep"
+    "note": "No sweep",
+    "check": "decisions/sweep-finds-missed-asks",
+    "proof": "data"
   },
   {
     "id": "D17",
@@ -438,7 +534,9 @@
     "source": "feed",
     "baseline": "MISSING",
     "knownGap": true,
-    "note": "No sweep"
+    "note": "No sweep",
+    "check": "decisions/sweep-reads-replies",
+    "proof": "data"
   },
   {
     "id": "D18",
@@ -447,7 +545,9 @@
     "source": "feed",
     "baseline": "EMPTY",
     "knownGap": true,
-    "note": "DM:153"
+    "note": "DM:153",
+    "check": "decisions/identity-in-code",
+    "proof": "bundle"
   },
   {
     "id": "D19",
@@ -456,7 +556,9 @@
     "source": "feed",
     "baseline": "EMPTY",
     "knownGap": true,
-    "note": "DM:105"
+    "note": "DM:105",
+    "check": "decisions/resolved-stays-gone",
+    "proof": "bundle"
   },
   {
     "id": "D20",
@@ -465,7 +567,9 @@
     "source": "feed",
     "baseline": "EMPTY",
     "knownGap": true,
-    "note": "DM:176"
+    "note": "DM:176",
+    "check": "decisions/thresholds",
+    "proof": "bundle"
   },
   {
     "id": "D21",
@@ -474,7 +578,9 @@
     "source": "feed",
     "baseline": "EMPTY",
     "knownGap": true,
-    "note": "DM:219"
+    "note": "DM:219",
+    "check": "decisions/code-ranking",
+    "proof": "bundle"
   },
   {
     "id": "D22",
@@ -483,7 +589,9 @@
     "source": "feed",
     "baseline": "EMPTY",
     "knownGap": true,
-    "note": "DC:364"
+    "note": "DC:364",
+    "check": "decisions/confirm-first",
+    "proof": "bundle"
   },
   {
     "id": "D23",
@@ -492,7 +600,9 @@
     "source": "feed",
     "baseline": "EMPTY",
     "knownGap": true,
-    "note": "Browser test passes"
+    "note": "Browser test passes",
+    "check": "decisions/mine-to-do-only-records",
+    "proof": "bundle"
   },
   {
     "id": "D24",
@@ -501,7 +611,9 @@
     "source": "feed",
     "baseline": "EMPTY",
     "knownGap": true,
-    "note": "DC:297"
+    "note": "DC:297",
+    "check": "decisions/draft-styling",
+    "proof": "bundle"
   },
   {
     "id": "D25",
@@ -510,7 +622,9 @@
     "source": "feed",
     "baseline": "MISSING",
     "knownGap": true,
-    "note": "Synthetic fixtures only"
+    "note": "Synthetic fixtures only",
+    "check": "decisions/tests-replay-real-data",
+    "proof": "data"
   },
   {
     "id": "S1",
@@ -519,7 +633,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": false,
-    "note": "M:203; tests pass"
+    "note": "M:203; tests pass",
+    "check": "spaces/lineage",
+    "proof": "view"
   },
   {
     "id": "S2",
@@ -528,7 +644,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": true,
-    "note": "Pins only; M:188"
+    "note": "Pins only; M:188",
+    "check": "spaces/leads-by-pin-and-name",
+    "proof": "view"
   },
   {
     "id": "S3",
@@ -537,7 +655,9 @@
     "source": "plain",
     "baseline": "MATCH",
     "knownGap": false,
-    "note": "Seen"
+    "note": "Seen",
+    "check": "spaces/header",
+    "proof": "view"
   },
   {
     "id": "S4",
@@ -546,7 +666,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": true,
-    "note": "No Automations count"
+    "note": "No Automations count",
+    "check": "spaces/six-tabs",
+    "proof": "view"
   },
   {
     "id": "S5",
@@ -555,7 +677,9 @@
     "source": "feed",
     "baseline": "PARTIAL",
     "knownGap": true,
-    "note": "Fallback exists; showed blank; WD:910"
+    "note": "Fallback exists; showed blank; WD:910",
+    "check": "spaces/catch-up",
+    "proof": "data"
   },
   {
     "id": "S6",
@@ -564,7 +688,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": false,
-    "note": "Seen"
+    "note": "Seen",
+    "check": "spaces/waiting-cards",
+    "proof": "view"
   },
   {
     "id": "S7",
@@ -573,7 +699,9 @@
     "source": "plain",
     "baseline": "MATCH",
     "knownGap": false,
-    "note": "Seen"
+    "note": "Seen",
+    "check": "spaces/chat-rows",
+    "proof": "view"
   },
   {
     "id": "S8",
@@ -582,7 +710,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": true,
-    "note": "No checks; WD:1025"
+    "note": "No checks; WD:1025",
+    "check": "spaces/pull-request-rows",
+    "proof": "view"
   },
   {
     "id": "S9",
@@ -591,7 +721,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": false,
-    "note": "Seen"
+    "note": "Seen",
+    "check": "spaces/paste-file",
+    "proof": "bundle"
   },
   {
     "id": "S10",
@@ -600,7 +732,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": false,
-    "note": "Not dropped"
+    "note": "Not dropped",
+    "check": "spaces/drop-file",
+    "proof": "bundle"
   },
   {
     "id": "S11",
@@ -609,7 +743,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": false,
-    "note": "Button seen; picker not opened"
+    "note": "Button seen; picker not opened",
+    "check": "spaces/pick-file",
+    "proof": "bundle"
   },
   {
     "id": "S12",
@@ -618,7 +754,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": false,
-    "note": "Seen; not removed"
+    "note": "Seen; not removed",
+    "check": "spaces/removable-thumbnails",
+    "proof": "bundle"
   },
   {
     "id": "S13",
@@ -627,7 +765,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": false,
-    "note": "File reached the draft; not sent"
+    "note": "File reached the draft; not sent",
+    "check": "spaces/upload-pipeline",
+    "proof": "bundle"
   },
   {
     "id": "S14",
@@ -636,7 +776,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": false,
-    "note": "Space is the T3 project"
+    "note": "Space is the T3 project",
+    "check": "spaces/survives-rollover",
+    "proof": "view"
   },
   {
     "id": "S15",
@@ -645,7 +787,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": true,
-    "note": "Stays until settled; M:270"
+    "note": "Stays until settled; M:270",
+    "check": "spaces/old-lead-leaves",
+    "proof": "view"
   },
   {
     "id": "S16",
@@ -654,7 +798,9 @@
     "source": "feed",
     "baseline": "EMPTY",
     "knownGap": true,
-    "note": "\"Meetings are unavailable.\""
+    "note": "\"Meetings are unavailable.\"",
+    "check": "spaces/meetings",
+    "proof": "data"
   },
   {
     "id": "S17",
@@ -663,7 +809,9 @@
     "source": "feed",
     "baseline": "EMPTY",
     "knownGap": true,
-    "note": "\"Files are unavailable.\""
+    "note": "\"Files are unavailable.\"",
+    "check": "spaces/pinned-docs",
+    "proof": "data"
   },
   {
     "id": "S18",
@@ -672,7 +820,9 @@
     "source": "feed",
     "baseline": "EMPTY",
     "knownGap": true,
-    "note": "SpaceFiles.tsx:50"
+    "note": "SpaceFiles.tsx:50",
+    "check": "spaces/media-grid",
+    "proof": "data"
   },
   {
     "id": "S19",
@@ -681,7 +831,9 @@
     "source": "feed",
     "baseline": "MISSING",
     "knownGap": true,
-    "note": "No code found"
+    "note": "No code found",
+    "check": "spaces/recent-changes",
+    "proof": "data"
   },
   {
     "id": "S20",
@@ -690,7 +842,9 @@
     "source": "feed",
     "baseline": "EMPTY",
     "knownGap": true,
-    "note": "SpaceFilePreview.tsx"
+    "note": "SpaceFilePreview.tsx",
+    "check": "spaces/inline-previews",
+    "proof": "data"
   },
   {
     "id": "S21",
@@ -699,7 +853,9 @@
     "source": "feed",
     "baseline": "EMPTY",
     "knownGap": true,
-    "note": "SpaceFiles.tsx:146"
+    "note": "SpaceFiles.tsx:146",
+    "check": "spaces/type-filter",
+    "proof": "data"
   },
   {
     "id": "S22",
@@ -708,7 +864,9 @@
     "source": "plain",
     "baseline": "MATCH",
     "knownGap": false,
-    "note": "Seen"
+    "note": "Seen",
+    "check": "spaces/all-spaces",
+    "proof": "view"
   },
   {
     "id": "S23",
@@ -717,7 +875,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": false,
-    "note": "Seen, no tasks"
+    "note": "Seen, no tasks",
+    "check": "spaces/automations",
+    "proof": "view"
   },
   {
     "id": "U1",
@@ -726,7 +886,9 @@
     "source": "feed",
     "baseline": "PARTIAL",
     "knownGap": true,
-    "note": "Alerts on Wallets only; PP:374"
+    "note": "Alerts on Wallets only; PP:374",
+    "check": "pulse/seven-tabs-with-alerts",
+    "proof": "data"
   },
   {
     "id": "U2",
@@ -735,7 +897,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": true,
-    "note": "Refresh only appears on All and Devices"
+    "note": "Refresh only appears on All and Devices",
+    "check": "pulse/time-and-refresh",
+    "proof": "view"
   },
   {
     "id": "U3",
@@ -744,7 +908,9 @@
     "source": "feed",
     "baseline": "EMPTY",
     "knownGap": true,
-    "note": "Offline; PR:10"
+    "note": "Offline; PR:10",
+    "check": "pulse/phone",
+    "proof": "data"
   },
   {
     "id": "U4",
@@ -753,7 +919,9 @@
     "source": "plain",
     "baseline": "MATCH",
     "knownGap": false,
-    "note": "No devices in the copy"
+    "note": "No devices in the copy",
+    "check": "pulse/simulators-across-machines",
+    "proof": "view"
   },
   {
     "id": "U5",
@@ -762,7 +930,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": false,
-    "note": "PP:60"
+    "note": "PP:60",
+    "check": "pulse/holder-opens-thread",
+    "proof": "view"
   },
   {
     "id": "U6",
@@ -771,7 +941,9 @@
     "source": "feed",
     "baseline": "EMPTY",
     "knownGap": true,
-    "note": "Offline; PR:34"
+    "note": "Offline; PR:34",
+    "check": "pulse/device-ledger",
+    "proof": "data"
   },
   {
     "id": "U7",
@@ -780,7 +952,9 @@
     "source": "plain",
     "baseline": "MATCH",
     "knownGap": false,
-    "note": "Only \"Loading usage\" seen"
+    "note": "Only \"Loading usage\" seen",
+    "check": "pulse/spend-and-shares",
+    "proof": "view"
   },
   {
     "id": "U8",
@@ -789,7 +963,9 @@
     "source": "feed",
     "baseline": "EMPTY",
     "knownGap": true,
-    "note": "Offline; PR:288"
+    "note": "Offline; PR:288",
+    "check": "pulse/requests-against-cap",
+    "proof": "data"
   },
   {
     "id": "U9",
@@ -798,7 +974,9 @@
     "source": "feed",
     "baseline": "PARTIAL",
     "knownGap": true,
-    "note": "By provider"
+    "note": "By provider",
+    "check": "pulse/top-models-by-route",
+    "proof": "data"
   },
   {
     "id": "U10",
@@ -807,7 +985,9 @@
     "source": "feed",
     "baseline": "EMPTY",
     "knownGap": true,
-    "note": "Offline; PR:276"
+    "note": "Offline; PR:276",
+    "check": "pulse/errors-by-key",
+    "proof": "data"
   },
   {
     "id": "U11",
@@ -816,7 +996,9 @@
     "source": "feed",
     "baseline": "EMPTY",
     "knownGap": true,
-    "note": "PR:263"
+    "note": "PR:263",
+    "check": "pulse/gateway-filter",
+    "proof": "data"
   },
   {
     "id": "U12",
@@ -825,7 +1007,9 @@
     "source": "feed",
     "baseline": "EMPTY",
     "knownGap": true,
-    "note": "Enforced in pulseFeed.ts"
+    "note": "Enforced in pulseFeed.ts",
+    "check": "pulse/short-fingerprints",
+    "proof": "data"
   },
   {
     "id": "U13",
@@ -834,7 +1018,9 @@
     "source": "feed",
     "baseline": "EMPTY",
     "knownGap": true,
-    "note": "Monogram only; PR:131"
+    "note": "Monogram only; PR:131",
+    "check": "pulse/site-rows",
+    "proof": "data"
   },
   {
     "id": "U14",
@@ -843,7 +1029,9 @@
     "source": "feed",
     "baseline": "EMPTY",
     "knownGap": true,
-    "note": "PR:103"
+    "note": "PR:103",
+    "check": "pulse/analytics-totals",
+    "proof": "data"
   },
   {
     "id": "U15",
@@ -852,7 +1040,9 @@
     "source": "feed",
     "baseline": "EMPTY",
     "knownGap": true,
-    "note": "PR:153"
+    "note": "PR:153",
+    "check": "pulse/quiet-sites",
+    "proof": "data"
   },
   {
     "id": "U16",
@@ -861,7 +1051,9 @@
     "source": "feed",
     "baseline": "BETTER",
     "knownGap": false,
-    "note": "Pulse makes no favicon request; PR:136"
+    "note": "Pulse makes no favicon request; PR:136",
+    "check": "pulse/no-favicon-leak",
+    "proof": "view"
   },
   {
     "id": "U17",
@@ -870,7 +1062,9 @@
     "source": "feed",
     "baseline": "EMPTY",
     "knownGap": true,
-    "note": "\"Credit balances offline\""
+    "note": "\"Credit balances offline\"",
+    "check": "pulse/low-credit",
+    "proof": "data"
   },
   {
     "id": "U18",
@@ -879,7 +1073,9 @@
     "source": "feed",
     "baseline": "EMPTY",
     "knownGap": true,
-    "note": "Fold seen, no data"
+    "note": "Fold seen, no data",
+    "check": "pulse/subscriptions-fold",
+    "proof": "data"
   },
   {
     "id": "U19",
@@ -888,7 +1084,9 @@
     "source": "feed",
     "baseline": "EMPTY",
     "knownGap": true,
-    "note": "Offline"
+    "note": "Offline",
+    "check": "pulse/crashed-services",
+    "proof": "data"
   },
   {
     "id": "U20",
@@ -897,7 +1095,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": true,
-    "note": "Plain browser folds"
+    "note": "Plain browser folds",
+    "check": "pulse/one-fold-style",
+    "proof": "view"
   },
   {
     "id": "U21",
@@ -906,7 +1106,9 @@
     "source": "plain",
     "baseline": "MATCH",
     "knownGap": false,
-    "note": "One machine connected"
+    "note": "One machine connected",
+    "check": "pulse/machines",
+    "proof": "view"
   },
   {
     "id": "U22",
@@ -915,7 +1117,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": true,
-    "note": "Only chat-linked PRs"
+    "note": "Only chat-linked PRs",
+    "check": "pulse/shipping",
+    "proof": "view"
   },
   {
     "id": "C1",
@@ -924,7 +1128,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": true,
-    "note": "Hard-coded in CSS"
+    "note": "Hard-coded in CSS",
+    "check": "chats/theme-decides-bubbles",
+    "proof": "bundle"
   },
   {
     "id": "C2",
@@ -933,7 +1139,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": false,
-    "note": "Not tried with one"
+    "note": "Not tried with one",
+    "check": "chats/canvas-holds-under-theme",
+    "proof": "bundle"
   },
   {
     "id": "C3",
@@ -942,7 +1150,9 @@
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": false,
-    "note": "Seen in dark"
+    "note": "Seen in dark",
+    "check": "chats/tails-match-canvas",
+    "proof": "bundle"
   },
   {
     "id": "C4",
@@ -951,6 +1161,8 @@
     "source": "plain",
     "baseline": "MISSING",
     "knownGap": true,
-    "note": "Shows the project; opens a new thread"
+    "note": "Shows the project; opens a new thread",
+    "check": "chats/spaces-breadcrumb",
+    "proof": "view"
   }
 ]
