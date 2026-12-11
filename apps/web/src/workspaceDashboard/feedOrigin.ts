@@ -14,6 +14,7 @@ export async function readFeedOrigin(own: string, request = fetch): Promise<stri
       signal: AbortSignal.timeout(5_000),
     });
     if (response.status >= 500) return null;
+    if (!response.ok) return own;
     const settings: unknown = await response.json().catch(() => null);
     const origin = Option.getOrNull(decodeSettings(settings))?.origin ?? "";
     const url = URL.parse(origin);

@@ -1,6 +1,7 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { readSpaceBody } from "../spaceResources/resourceFetch";
 import {
   decisionKinds,
   dismissReasons,
@@ -53,9 +54,11 @@ const decodeSaved = Schema.decodeUnknownOption(
 );
 const decodeFeed = Schema.decodeUnknownOption(envelope);
 const decodeCandidate = Schema.decodeUnknownOption(candidate);
-export function parseDecisionFeed(input: unknown): readonly DecisionCandidate[] {
+
+/** The feed's valid decisions, or null when it isn't a feed at all. */
+export function parseDecisionFeed(input: unknown): readonly DecisionCandidate[] | null {
   const feed = Option.getOrNull(decodeFeed(input));
-  if (!feed) return [];
+  if (!feed) return null;
   return feed.candidates.flatMap((entry) => {
     const parsed = Option.getOrNull(decodeCandidate(entry));
     return parsed && parsed.updatedAt >= parsed.askedAt && parsed.title.trim() ? [parsed] : [];
@@ -98,7 +101,7 @@ const decodeRestored = Schema.decodeUnknownOption(restored);
 /** An answer from any device, or word that a hidden card was brought back. */
 export type DecisionAnswer = DecisionDisposition | typeof restored.Type;
 
-/** The latest answer to each card in the feed, from every device. */
+/** The latest answers to each card, from every device, in the order the feed got them. */
 export function parseDecisionAnswers(input: unknown): readonly DecisionAnswer[] {
   const feed = Option.getOrNull(decodeFeed(input));
   return (feed?.feedback ?? []).flatMap((entry): readonly DecisionAnswer[] => {
@@ -136,6 +139,7 @@ function sameOriginUrl(path: string, origin: string): URL | null {
 }
 
 const maxFeedBytes = 1024 * 1024;
+const maxReceiptBytes = 64 * 1024;
 
 export interface DecisionFeed {
   readonly candidates: readonly DecisionCandidate[];
@@ -185,7 +189,8 @@ export async function loadDecisionFeed(
         json += decoder.decode(value, { stream: true });
       }
       const feed: unknown = JSON.parse(json + decoder.decode());
-      return { candidates: parseDecisionFeed(feed), answers: parseDecisionAnswers(feed) };
+      const candidates = parseDecisionFeed(feed);
+      return candidates && { candidates, answers: parseDecisionAnswers(feed) };
     } finally {
       await reader.cancel();
       reader.releaseLock();
@@ -195,12 +200,14 @@ export async function loadDecisionFeed(
   }
 }
 
+/** "refused" will never be accepted, "failed" might be later, and "offline" means nothing would be. */
 export async function postDecisionFeedback(
   path: string | undefined,
   origin: string,
   item: DecisionFeedback,
+  signal: AbortSignal,
   request = fetch,
-): Promise<"saved" | "refused" | "retry"> {
+): Promise<"saved" | "refused" | "failed" | "offline"> {
   const url = path && sameOriginUrl(path, origin);
   if (!url) return "refused";
   try {
@@ -212,13 +219,20 @@ export async function postDecisionFeedback(
       cache: "no-store",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(item),
-      signal: AbortSignal.timeout(8_000),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]),
     });
-    const answer: unknown = await response.json().catch(() => null);
-    if (response.ok && Option.isSome(decodeSaved(answer))) return "saved";
-    // Nothing fixes an answer the feed won't accept. Anything else may not be the feed at all.
-    return [400, 409, 413, 415].includes(response.status) ? "refused" : "retry";
-  } catch {
-    return "retry";
+    if (response.status === 204) return "saved";
+    if (!response.ok) {
+      await response.body?.cancel();
+      if ([400, 409, 413, 415].includes(response.status)) return "refused";
+      return [502, 503, 504].includes(response.status) ? "offline" : "failed";
+    }
+    // Something that isn't the feed, such as the app's own page, can also answer OK.
+    const receipt = await readSpaceBody(response, maxReceiptBytes);
+    return receipt && Option.isSome(decodeSaved(JSON.parse(await receipt.text())))
+      ? "saved"
+      : "failed";
+  } catch (error) {
+    return error instanceof SyntaxError ? "failed" : "offline";
   }
 }

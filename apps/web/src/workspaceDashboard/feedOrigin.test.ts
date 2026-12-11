@@ -32,7 +32,11 @@ it("stays on the app's own address without a valid settings file", async () => {
   }
   expect(await origin(() => Response.json({ version: 2, origin: "https://feeds.test" }))).toBe(own);
   expect(await origin(() => new Response("<!doctype html>"))).toBe(own);
-  expect(await origin(() => new Response(null, { status: 404 }))).toBe(own);
+  expect(
+    await origin(() =>
+      Response.json({ version: 1, origin: "https://feeds.test" }, { status: 404 }),
+    ),
+  ).toBe(own);
 });
 
 it("doesn't settle on an address it couldn't read", async () => {
