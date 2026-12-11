@@ -1,8 +1,10 @@
 // @effect-diagnostics globalDate:off -- Feed times are relative to the run.
 // U: Pulse.
+import type { Project } from "../backend.ts";
 import { FIXTURE_FEED_ORIGIN, pulseFeed } from "../feeds.ts";
 import { appCheck, assert, feedCheck, type Tools, type Wire } from "../harness.ts";
 import { pairSecondMachine } from "../second-machine.ts";
+import { PULL_REQUEST } from "../seed.ts";
 import * as find from "../selectors.ts";
 import { InfrastructureError } from "../stack.ts";
 
@@ -430,8 +432,30 @@ appCheck("pulse/machines", async (t) => {
 
 appCheck("pulse/shipping", async (t) => {
   const title = "Nobody linked this one";
-  const { atlas } = t.world.projects;
+  const { atlas, borealis } = t.world.projects;
   const now = new Date().toISOString();
+  const listed = (project: Project, number: number, title: string) => ({
+    provider: "github",
+    host: "github.com",
+    projectId: project.projectId,
+    projectTitle: project.title,
+    repository: "example/demo",
+    number,
+    title,
+    url: `https://github.com/example/demo/pull/${number}`,
+    author: null,
+    headBranch: `change-${number}`,
+    baseBranch: "main",
+    state: "open",
+    isDraft: false,
+    mergeability: "mergeable",
+    additions: 5,
+    deletions: 1,
+    createdAt: now,
+    updatedAt: now,
+    viewerReviewRequested: false,
+    labels: [],
+  });
   await t.wire({
     down: answer("pullRequests.list", (list) => ({
       ...list,
@@ -446,29 +470,10 @@ appCheck("pulse/shipping", async (t) => {
           detail: null,
         },
       ],
+      // All that is open, so also what a chat is linked to.
       entries: [
-        {
-          provider: "github",
-          host: "github.com",
-          projectId: atlas.projectId,
-          projectTitle: atlas.title,
-          repository: "example/demo",
-          number: 77,
-          title,
-          url: "https://github.com/example/demo/pull/77",
-          author: null,
-          headBranch: "unlinked",
-          baseBranch: "main",
-          state: "open",
-          isDraft: false,
-          mergeability: "mergeable",
-          additions: 5,
-          deletions: 1,
-          createdAt: now,
-          updatedAt: now,
-          viewerReviewRequested: false,
-          labels: [],
-        },
+        listed(borealis, PULL_REQUEST.number, PULL_REQUEST.title),
+        listed(atlas, 77, title),
       ],
     })),
   });
@@ -485,6 +490,11 @@ appCheck("pulse/shipping", async (t) => {
       });
     });
   await openPulse(t, "Shipping");
-  await t.see(main(t).getByText("Beta landing page"), "a pull request a chat is linked to");
-  await t.see(main(t).getByText(title), "a pull request that no chat is linked to");
+  for (const [shown, what] of [
+    [PULL_REQUEST.title, "a pull request a chat is linked to"],
+    [title, "a pull request that no chat is linked to"],
+  ] as const) {
+    await t.see(main(t).getByText(shown), what);
+    assert((await main(t).getByText(shown).count()) === 1, `shown twice: ${what}`);
+  }
 });

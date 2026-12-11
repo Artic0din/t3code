@@ -1,3 +1,4 @@
+// @effect-diagnostics globalDate:off -- Feed times are relative to the run.
 // S: Spaces.
 import type { Project, Thread } from "../backend.ts";
 import { CHANGED_FILE, PROMPTS } from "../fake-agent.ts";
@@ -79,14 +80,18 @@ appCheck("spaces/six-tabs", async (t) => {
   );
 });
 
-const serveSpace = (t: Tools, project: Project) =>
+const serveSpace = (t: Tools, project: Project, feed: object = spaceFeed(project)) =>
   t.feeds.set("space", (request) =>
-    request.url.searchParams.get("projectId") === project.projectId ? spaceFeed(project) : {},
+    request.url.searchParams.get("projectId") === project.projectId ? feed : {},
   );
 
 feedCheck("spaces/catch-up", async (t) => {
   const { atlas } = t.world.projects;
-  serveSpace(t, atlas);
+  // Newer than the lead's last reply, so that it is the one to show. An hour later, I look.
+  const wrote = Date.now() + 60 * 60_000;
+  const catchUp = { text: CATCH_UP, updatedAt: new Date(wrote).toISOString() };
+  serveSpace(t, atlas, { ...spaceFeed(atlas), catchUp });
+  await t.page.clock.setFixedTime(wrote + 65 * 60_000);
   await openSpace(t, atlas);
   const main = find.main(t.page);
   await t.see(main.getByText(CATCH_UP), "what the lead wrote");
