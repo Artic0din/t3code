@@ -265,7 +265,7 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
           <Collapsible render={<section />}>
             <CollapsibleTrigger className="group flex items-center gap-1 py-1 text-sm text-muted-foreground">
               <ChevronRightIcon aria-hidden className="size-4 group-aria-expanded:rotate-90" />
-              Earlier leads <small>{space.retiredLeads.length}</small>
+              Earlier leads {history.ready ? <small>{space.retiredLeads.length}</small> : null}
             </CollapsibleTrigger>
             <CollapsiblePanel>
               <ThreadRows rows={space.retiredLeads} />

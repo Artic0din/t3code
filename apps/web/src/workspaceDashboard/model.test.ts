@@ -318,6 +318,48 @@ it("retires a remembered lead only once it is unpinned and replaced", () => {
   });
 });
 
+it("keeps a former lead's children while nothing leads its Space", () => {
+  const owner = project("app", local, "My App");
+  const without = (title: string, settledAt: DateTime.Utc | null, remembered: boolean) => {
+    const old = shell(title, owner, { id: ThreadId.make("old"), settledAt });
+    const child = shell("Settled child", owner, {
+      settledAt: date,
+      lineage: { rootThreadId: old.id, parentThreadId: old.id, relationshipToParent: "subagent" },
+    });
+    const known = threadKey({ environmentId: local, threadId: old.id });
+    const [space] = deriveWorkspace(
+      [owner],
+      [old, child],
+      now,
+      undefined,
+      undefined,
+      null,
+      new Set(remembered ? [known] : []),
+    ).spaces;
+    return {
+      lead: space?.lead,
+      leads: space?.leads.map((row) => row.thread.id),
+      retired: space?.retiredLeads.map((row) => row.thread.id),
+      children: space?.leadChildren.map((row) => row.thread.id),
+      others: space?.otherChats.map((row) => row.thread.id),
+    };
+  };
+  const settled = {
+    lead: null,
+    leads: ["old"],
+    retired: ["old"],
+    children: ["Settled child"],
+    others: [],
+  };
+  expect(without("My App lead", date, false)).toEqual(settled);
+  expect(without("Release planning", date, true)).toEqual(settled);
+  expect(without("Release planning", null, true)).toEqual({
+    ...settled,
+    retired: [],
+    others: ["old"],
+  });
+});
+
 it("drops only the dismissed request from a thread and its Space", () => {
   const own = project("own");
   const asking = shell("Asking", own, { pendingRuntimeRequest: summary("first", "user_input") });

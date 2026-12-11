@@ -102,7 +102,9 @@ function snapshotKey({ ref, thread }: WorkspaceThread) {
 export function useSpaceInventory(space: Space | undefined, showFiles: boolean) {
   const registry = useContext(RegistryContext);
   const threads = space?.threads ?? [];
-  const keys = threads.flatMap(snapshotKey).sort();
+  const everyKey = threads.flatMap(snapshotKey);
+  // shortcut: only the 40 newest chats, until T3 can list a chat's files without its whole snapshot.
+  const keys = everyKey.slice(0, 40).sort();
   const reads = useAtomValue(inventoryAtom(JSON.stringify(showFiles ? keys : [])));
 
   const byKey = new Map(threads.map((row) => [threadKey(row.ref), row]));
@@ -125,7 +127,7 @@ export function useSpaceInventory(space: Space | undefined, showFiles: boolean) 
       ),
     ),
   ];
-  const older = reads.some((read) => read.older);
+  const older = everyKey.length > keys.length || reads.some((read) => read.older);
   return {
     files,
     /** Whether `files` is every file, rather than what could be read so far. */

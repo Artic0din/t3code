@@ -125,10 +125,12 @@ export function LeadCatchUp({
       .replace(/\*\*|`/g, ""),
     updatedAt: DateTime.formatIso(message.updatedAt),
   };
-  const newest =
-    catchUp?.text.trim() && (!reply || Date.parse(catchUp.updatedAt) > Date.parse(reply.updatedAt))
-      ? catchUp
-      : reply;
+  // The feed doesn't say which chat wrote its catch-up. One from before this chat was another lead's.
+  const after = Math.max(
+    Date.parse(lead.thread.createdAt),
+    reply ? Date.parse(reply.updatedAt) : 0,
+  );
+  const newest = catchUp?.text.trim() && Date.parse(catchUp.updatedAt) > after ? catchUp : reply;
   const failed =
     result._tag === "Failure" ||
     state?.status === "deleted" ||

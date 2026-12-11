@@ -67,9 +67,7 @@ export function useSpaceHistory(space: Space | undefined, showOlder: boolean) {
       projectIds: copies.flatMap((copy) => (copy.environmentId === environmentId ? copy.id : [])),
     }),
   );
-  const leads = [...(space?.lead ? [space.lead] : []), ...(space?.retiredLeads ?? [])]
-    .map(({ ref }) => threadKey(ref))
-    .sort();
+  const leads = (space?.leads ?? []).map(({ ref }) => threadKey(ref)).sort();
   const machines = useAtomValue(machinesAtom(JSON.stringify([scopes, leads, showOlder])));
 
   const leadsKey = JSON.stringify(leads);

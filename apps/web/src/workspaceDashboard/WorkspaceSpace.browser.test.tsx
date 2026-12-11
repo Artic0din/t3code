@@ -37,6 +37,7 @@ import { fixtureTime, local, project, remote, shell, summary } from "./fixtures.
 import { makeThreadProjectionFixture } from "../test-fixtures";
 
 const { WorkspaceSpace } = await import("./WorkspaceSpace");
+const { LeadCatchUp } = await import("./spaceResources");
 const { environmentThreadShells, olderSettledThreads, threadEnvironment, threadFamilies } =
   await import("../state/threads");
 const { environmentShell } = await import("../state/shell");
@@ -118,7 +119,7 @@ function connectedSpace(
 const encodeSnapshot = Schema.encodeSync(OrchestrationV2ThreadBoundedSnapshot);
 
 /** What the server sends for a chat whose newest turns hold one attachment. */
-function boundedSnapshot(threadId: ThreadId, name: string) {
+function boundedSnapshot(threadId: ThreadId, name: string, hasMoreHistory = true) {
   const when = DateTime.makeUnsafe(fixtureTime);
   const projection = makeThreadProjectionFixture();
   return encodeSnapshot({
@@ -145,8 +146,8 @@ function boundedSnapshot(threadId: ThreadId, name: string) {
         },
       ],
     },
-    historyCursor: "older",
-    hasMoreHistory: true,
+    historyCursor: hasMoreHistory ? "older" : null,
+    hasMoreHistory,
     latestLocalTurnOrdinal: 11,
   });
 }
@@ -431,7 +432,7 @@ it("S14: keeps a replaced lead's files, PRs and finished chats across a reload",
     .toBeVisible();
   await screen.getByRole("button", { name: /^Chats/ }).click();
   await expect.element(screen.getByRole("link", { name: /Prepare the handoff/ })).toBeVisible();
-  await screen.getByRole("button", { name: /^Earlier leads/ }).click();
+  await screen.getByRole("button", { name: "Earlier leads 1" }).click();
   await expect.element(screen.getByRole("link", { name: /Release planning/ })).toBeVisible();
 
   await files.click();
@@ -481,6 +482,72 @@ it.each([
     }
   },
 );
+
+it("leaves the count off earlier leads until older chats are read", async () => {
+  const owner = project("older", local, "Older");
+  const lead = shell("Older lead", owner, { id: ThreadId.make("next") });
+  const old = shell("Older lead", owner, {
+    id: ThreadId.make("old"),
+    createdAt: DateTime.makeUnsafe("2025-01-01T00:00:00.000Z"),
+  });
+  const { ui, detailSubscription } = connectedSpace(owner, [lead, old], {
+    generation: 0,
+    older: 2,
+  });
+  using _detail = detailSubscription;
+  await using screen = await render(ui);
+  await screen.getByRole("button", { name: "Chats", exact: true }).click();
+  await expect
+    .element(screen.getByRole("button", { name: "Earlier leads", exact: true }))
+    .toBeVisible();
+});
+
+it("reads the files of a Space's newest chats only", async () => {
+  const owner = project("large", local, "Large");
+  const day = (index: number) => DateTime.makeUnsafe(Date.UTC(2026, 0, 1 + index));
+  const chats = Array.from({ length: 41 }, (_, index) =>
+    shell(`chat-${index}`, owner, { latestUserMessageAt: day(index), updatedAt: day(index) }),
+  );
+  const read = new Set<string>();
+  using _fetch = vi.spyOn(window, "fetch").mockImplementation(async (input) => {
+    const id = /threads\/([^/]+)\/bounded/.exec(String(input))?.[1];
+    if (id === undefined) return new Response(null, { status: 404 });
+    read.add(id);
+    return Response.json(boundedSnapshot(ThreadId.make(id), `${id}.pdf`, false));
+  });
+  const { ui, detailSubscription } = connectedSpace(owner, chats);
+  using _detail = detailSubscription;
+  await using screen = await render(ui);
+  await screen.getByRole("button", { name: "Files", exact: true }).click();
+  await expect.element(screen.getByRole("button", { name: "Show more files" })).toBeVisible();
+  await expect.element(screen.getByText("Loading files…")).not.toBeInTheDocument();
+  expect(read).toEqual(new Set(chats.slice(1).map(({ id }) => id)));
+  await expect.element(screen.getByText("Older files aren't listed.")).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Files", exact: true })).toBeVisible();
+});
+
+it("shows a feed's catch-up only when it is newer than the lead's chat", async () => {
+  const owner = project("switched", local, "Switched");
+  const thread = shell("Switched lead", owner, {
+    createdAt: DateTime.makeUnsafe("2026-02-01T00:00:00.000Z"),
+  });
+  const { registry, detailSubscription } = setup([thread], [owner]);
+  using _detail = detailSubscription;
+  const catchUp = (updatedAt: string) => (
+    <RegistryContext.Provider value={registry}>
+      <LeadCatchUp
+        lead={{ ref: { environmentId: local, threadId: thread.id }, thread, project: owner }}
+        catchUp={{ text: "The release is ready.", updatedAt }}
+        needsMe={false}
+        link={null}
+      />
+    </RegistryContext.Provider>
+  );
+  await using screen = await render(catchUp("2026-02-02T00:00:00.000Z"));
+  await expect.element(screen.getByText("The release is ready.")).toBeVisible();
+  await screen.rerender(catchUp("2026-01-31T00:00:00.000Z"));
+  await expect.element(screen.getByText("The release is ready.")).not.toBeInTheDocument();
+});
 
 it.each([
   ["live", "connected", null, "running", "The lead has not replied yet.", "Working"],
