@@ -406,6 +406,10 @@ header + .pulse-canvas > .pulse-content {
 .pulse-canvas .pulse-primary:hover {
   background: color-mix(in srgb, var(--pulse-ink) 88%, var(--pulse-bg));
 }
+/* Its text is the page's color, so a ring in it would vanish against the card. */
+.pulse-canvas .pulse-primary:focus-visible {
+  outline-color: var(--pulse-ink);
+}
 
 .pulse-phone,
 .pulse-phone-heading,

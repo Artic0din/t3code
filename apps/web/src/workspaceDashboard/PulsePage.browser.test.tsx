@@ -1,5 +1,8 @@
+import "~/index.css";
 import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 import { fakeTimers, render } from "../../test/render";
+import { getThemeSnapshot, setAppearanceMode } from "../hooks/useTheme";
 import { PulsePage } from "./PulsePage";
 import { environmentCatalog } from "../connection/catalog";
 import {
@@ -539,6 +542,106 @@ it("U5: links to the simulator holder on its owning machine", async () => {
     .element(screen.getByRole("link", { name: "Open thread" }))
     .toHaveAttribute("href", "/fixture-machine/fixture-holder");
 });
+
+it.each(["light", "dark"] as const)(
+  "U1: draws every focus ring at 3:1 against what sits behind it in %s",
+  async (mode) => {
+    setup();
+    const { appearanceMode } = getThemeSnapshot();
+    using _mode = { [Symbol.dispose]: () => void setAppearanceMode(appearanceMode) };
+    setAppearanceMode(mode);
+    scenario.report = {
+      version: 1,
+      services: [{ name: "Fixture service", healthy: true }],
+      wallets: [
+        {
+          name: "Credit A",
+          description: "Prepaid",
+          low: true,
+          billingUrl: "https://example.com/a",
+        },
+        {
+          name: "Credit B",
+          description: "Prepaid",
+          low: false,
+          billingUrl: "https://example.com/b",
+        },
+      ],
+      subscriptions: [
+        { name: "Plan A", description: "Monthly", billingUrl: "https://example.com/plan" },
+      ],
+      ledger: [
+        {
+          id: "1",
+          title: "Test A",
+          device: "Phone A",
+          state: "active",
+          owner: {
+            environmentId: EnvironmentId.make("fixture-machine"),
+            threadId: ThreadId.make("fixture-holder"),
+          },
+        },
+        { id: "2", title: "Test B", device: "Phone B", state: "recent" },
+      ],
+      sites: [
+        { domain: "a.example", visitors: 3, pageviews: 4, today: 1, days: [0, 1, 0, 2, 0, 0, 1] },
+        { domain: "b.example", visitors: 0, pageviews: 0, today: 0, days: [0, 0, 0, 0, 0, 0, 0] },
+      ],
+      gateway: [
+        { fingerprint: "12ab34cd", machine: "A", route: "alpha", requests: 4, cap: 9, errors: 0 },
+      ],
+    };
+    await using screen = await render(<PulsePage />);
+    await screen.getByRole("button", { name: "All", exact: true }).click();
+    await screen.getByRole("button", { name: /^Subscriptions & billing pages/ }).click();
+    await expect.element(screen.getByRole("link", { name: "Top up" })).toBeVisible();
+    const canvas = document.querySelector("[data-workspace-pulse]")!;
+    const rings = new Map<string, number>();
+    (document.activeElement as HTMLElement | null)?.blur();
+    const seen = new Set<Element>();
+    for (let step = 0; step < 80; step += 1) {
+      await userEvent.tab();
+      const focused = document.activeElement;
+      if (!(focused instanceof HTMLElement) || !canvas.contains(focused)) continue;
+      if (seen.has(focused)) break;
+      seen.add(focused);
+      const style = getComputedStyle(focused);
+      if (style.outlineStyle === "none") continue;
+      // A ring drawn inside the control sits over the control; one outside it, over what holds it.
+      const behind = Number.parseFloat(style.outlineOffset) < 0 ? focused : focused.parentElement!;
+      rings.set(
+        `${focused.tagName} ${focused.textContent?.trim() || focused.getAttribute("aria-label")}`,
+        contrastOver(behind, style.outlineColor),
+      );
+    }
+    expect([...rings.keys()]).toContain("A Top up");
+    for (const [control, ratio] of rings) expect(ratio, control).toBeGreaterThanOrEqual(3);
+  },
+);
+
+/** WCAG contrast of `color` over the first background painted at or above `element`. */
+function contrastOver(element: Element, color: string) {
+  const context = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+  const layers: string[] = [];
+  for (let at: Element | null = element; at; at = at.parentElement) {
+    layers.unshift(getComputedStyle(at).backgroundColor);
+  }
+  const luminance = (paint: readonly string[]) => {
+    context.clearRect(0, 0, 1, 1);
+    for (const layer of ["#fff", ...paint]) {
+      context.fillStyle = layer;
+      context.fillRect(0, 0, 1, 1);
+    }
+    const [red = 0, green = 0, blue = 0] = Array.from(
+      context.getImageData(0, 0, 1, 1).data,
+      (channel) =>
+        channel <= 10 ? channel / 255 / 12.92 : ((channel / 255 + 0.055) / 1.055) ** 2.4,
+    );
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue + 0.05;
+  };
+  const pair = [luminance(layers), luminance([...layers, color])];
+  return Math.max(...pair) / Math.min(...pair);
+}
 
 it("U19: flags a crashed service while keeping healthy services visible", async () => {
   setup();
