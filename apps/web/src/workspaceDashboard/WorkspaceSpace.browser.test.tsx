@@ -30,7 +30,7 @@ import * as Schema from "effect/Schema";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
-import { act, render } from "../../test/render";
+import { act, fakeTimers, render } from "../../test/render";
 
 import { fixtureTime, local, project, remote, shell, summary } from "./fixtures.test-support";
 
@@ -348,6 +348,57 @@ it("S4: leaves the count off Files when no chat holds one and the feed has none 
   await tabs.getByRole("button", { name: /^Files/ }).click();
   await expect.element(screen.getByText("Not connected", { exact: true })).toBeVisible();
   await expect.element(tabs.getByRole("button", { name: "Files", exact: true })).toBeVisible();
+});
+
+it("S4: keeps an open Space's feed counts fresh on every tab, reading its address once a minute", async () => {
+  using _clock = fakeTimers({ shouldAdvanceTime: true });
+  const owner = project("fresh", local, "Fresh");
+  const lead = shell("Fresh lead", owner);
+  const { registry, detailSubscription } = setup([lead], [owner]);
+  using _detail = detailSubscription;
+  using env = new DisposableStack();
+  vi.stubEnv("VITE_WORKSPACE_SPACE_FEED_PATH", "/__space-test-feed");
+  env.defer(() => void vi.unstubAllEnvs());
+  let meetings: unknown[] = [];
+  using fetch = vi.spyOn(window, "fetch").mockImplementation(async (input) => {
+    const url = new URL(String(input), window.location.origin);
+    if (url.pathname !== "/__space-test-feed") return new Response(null, { status: 404 });
+    return Response.json({
+      project: {
+        environmentId: url.searchParams.get("environmentId"),
+        projectId: url.searchParams.get("projectId"),
+      },
+      files: [],
+      meetings,
+      catchUp: { text: "The plan is agreed.", updatedAt: new Date().toISOString() },
+    });
+  });
+  const reads = () =>
+    fetch.mock.calls.filter(([input]) => String(input).includes("/__space-test-feed")).length;
+  await using screen = await render(
+    <RegistryContext.Provider value={registry}>
+      <WorkspaceSpace projectRef={{ environmentId: owner.environmentId, projectId: owner.id }} />
+    </RegistryContext.Provider>,
+  );
+  const tabs = screen.getByRole("navigation", { name: "Space sections" });
+  // The lead's catch-up comes from the same address, which is read once.
+  await expect.element(screen.getByText("The plan is agreed.")).toBeVisible();
+  await expect.element(tabs.getByRole("button", { name: "Meetings 0" })).toBeVisible();
+  expect(reads()).toBe(1);
+  await tabs.getByRole("button", { name: /^Meetings/ }).click();
+  await tabs.getByRole("button", { name: /^Chats/ }).click();
+  meetings = [
+    {
+      id: "kickoff",
+      title: "Kickoff",
+      heldAt: "2026-02-01T10:00:00.000Z",
+      recap: "Agreed the plan.",
+      decisions: [],
+    },
+  ];
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  await expect.element(tabs.getByRole("button", { name: "Meetings 1" })).toBeVisible();
+  expect(reads()).toBe(2);
 });
 
 it("S14: keeps a replaced lead's files, PRs and finished chats across a reload", async () => {

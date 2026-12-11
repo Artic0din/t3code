@@ -36,11 +36,14 @@ export function useSpaceResources(
     feedPath,
     copies,
     enabled = true,
+    lead,
   }: {
     readonly data?: SpaceResourceData;
     readonly feedPath?: string;
     readonly copies?: readonly FeedProject[];
     readonly enabled?: boolean;
+    /** The copy that holds the lead chat, whose feed carries the lead's catch-up. */
+    readonly lead?: FeedProject;
   } = {},
 ): SpaceResourceState {
   const projects = new Map<string, FeedProject>();
@@ -121,7 +124,10 @@ export function useSpaceResources(
   if (available.length === 0 && failures > 0)
     return { status: offline ? "offline" : "unavailable", project, retry };
 
-  const catchUp = available[0]?.catchUp;
+  // Another copy's catch-up was written by another chat.
+  const catchUp = lead
+    ? result.read.data[[...projects.keys()].indexOf(feedKey(lead))]?.catchUp
+    : undefined;
   const trouble =
     failures === 0
       ? undefined

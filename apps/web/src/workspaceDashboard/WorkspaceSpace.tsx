@@ -72,15 +72,12 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
       copy.environmentId === lead?.ref.environmentId && copy.projectId === lead.thread.projectId,
   );
   const feedPath = import.meta.env.VITE_WORKSPACE_SPACE_FEED_PATH;
+  // Read on every tab: the tab counts and the lead's catch-up come from it.
   const resources = useSpaceResources(projectRef, {
     feedPath,
     ...(copies ? { copies } : {}),
-    enabled: tab === "files" || tab === "meetings",
-  });
-  const leadFeed = useSpaceResources(leadCopy ?? projectRef, {
-    feedPath,
-    ...(leadCopy ? { copies: [leadCopy] } : {}),
-    enabled: tab === "overview" && leadCopy !== undefined,
+    ...(leadCopy ? { lead: leadCopy } : {}),
+    enabled: space !== undefined,
   });
   const machines = environments.filter((environment) =>
     space?.copies.some((copy) => copy.environmentId === environment.environmentId),
@@ -195,7 +192,7 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
         {tab === "overview" && lead && (
           <LeadCatchUp
             lead={lead}
-            catchUp={leadFeed.status === "ready" ? leadFeed.data.catchUp : undefined}
+            catchUp={resources.status === "ready" ? resources.data.catchUp : undefined}
             needsMe={space.waiting.length + openDecisions > 0}
             link={
               <Link to="/$environmentId/$threadId" params={buildThreadRouteParams(lead.ref)}>
