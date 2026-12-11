@@ -59,6 +59,7 @@ function serveFeeds({ feeds }: Stack, { projects, threads }: World) {
     return project ? spaceFeed(project) : {};
   });
   feeds.set("pulse", () => pulseFeed(scope));
+  feeds.set("friday", () => scope);
 }
 
 async function takePictures(page: Page, stack: Stack, world: World, folder: string) {

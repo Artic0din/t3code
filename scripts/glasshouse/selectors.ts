@@ -21,9 +21,14 @@ export const sidebarSection = (page: Page, name: string) =>
 export const needsMeItem = (page: Page, title: string) =>
   sidebarSection(page, "Needs me").getByRole("link").filter({ hasText: title });
 
-/** A Space's row in the sidebar. */
-export const spaceRow = (page: Page, name: string) =>
-  sidebarSection(page, "Spaces").getByRole("link", { name: new RegExp(`^${escape(name)}\\b`) });
+/** A Space's row in the sidebar, or in one of the owner's groups there. */
+export const spaceRow = (page: Page, name: string, group?: string) => {
+  const section = sidebarSection(page, "Spaces");
+  return (group ? section.getByRole("list", { name: group, exact: true }) : section).getByRole(
+    "link",
+    { name: new RegExp(`^${escape(name)}\\b`) },
+  );
+};
 
 /** A chat's row in the sidebar's Recents, whose name starts with the chat's title. */
 export const recentRow = (page: Page, title: string) => {

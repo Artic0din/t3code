@@ -41,6 +41,9 @@ import {
   type EnvironmentPresentation,
 } from "../state/environments";
 import { useThreadShell } from "../state/entities";
+import { serverEnvironment } from "../state/server";
+import { useAtomCommand } from "../state/use-atom-command";
+import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { useUsage, type UsageView } from "../state/usage";
 import { buildThreadRouteParams } from "../threadRoutes";
 import {
@@ -528,6 +531,11 @@ export function PulsePage() {
   if (machineObservation.snapshot !== machineSnapshot) {
     setMachineObservation({ snapshot: machineSnapshot, at: now });
   }
+  const askMachine = useAtomQueryRunner(serverEnvironment.hostResources, {
+    refresh: true,
+    reportFailure: false,
+  });
+  const retryMachine = useAtomCommand(environmentCatalog.retryNow, { reportFailure: false });
   const machineTime = environments.length > 0 ? machineObservation.at : null;
   const usageTime = usage.selectedEnvironments.reduce<string | null>((latest, { summary }) => {
     if (!summary || !hasUsageSource(summary)) return latest;
@@ -612,8 +620,23 @@ export function PulsePage() {
     setRange({ days: range.days, window });
     void usage.refresh(window);
   }
+  async function refreshMachines() {
+    for (const env of environments) {
+      if (env.connection.phase !== "connected") void retryMachine(env.environmentId);
+    }
+    const answers = await Promise.all(
+      connected.map(({ environmentId }) =>
+        askMachine({ environmentId, input: {} }, { signal: AbortSignal.timeout(5_000) }),
+      ),
+    );
+    if (answers.some((answer) => answer._tag === "Success")) {
+      const at = new Date().toISOString();
+      setMachineObservation((current) => ({ ...current, at }));
+    }
+  }
   function refresh() {
     feed.refreshReport();
+    if (shows("machines")) void refreshMachines();
     if (shows("devices")) {
       for (const env of connected) appAtomRegistry.refresh(deviceHostProbeAtom(env.environmentId));
     }

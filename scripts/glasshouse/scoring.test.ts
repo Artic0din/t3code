@@ -7,7 +7,7 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import { describe, expect, it } from "vite-plus/test";
 
-import { FEED_BUILD_ENV, FEEDS_FILE } from "./feeds.ts";
+import { FEED_BUILD_ENV, FEEDS_FILE, spaceGroupsServer } from "./feeds.ts";
 import { readClaims } from "./files.ts";
 import { assertOutsideLiveInstall, isolatedEnvironment, lockCheckout } from "./isolation.ts";
 import {
@@ -299,6 +299,28 @@ describe("the bundle to install has a feed", () => {
     if (file) NodeFS.writeFileSync(NodePath.join(dist, FEEDS_FILE), file);
     expect(bundleHasFeeds(dist)).toBe(expected);
     NodeFS.rmSync(dist, { recursive: true });
+  });
+});
+
+describe("the fixture server of Space groups", () => {
+  it("keeps an edit of its latest revision, and refuses any other", () => {
+    const ask = spaceGroupsServer();
+    const post = (revision: number, ...names: string[]) => {
+      const groups = names.map((name) => ({ id: name, name, spaces: [] }));
+      return ask({ method: "POST", body: JSON.stringify({ version: 1, revision, groups }) });
+    };
+    const none = { version: 1, revision: 0, groups: [] };
+    expect(ask({ method: "GET", body: "" })).toEqual({ status: 200, value: none });
+
+    const { status, value } = post(0, "Work");
+    expect([status, value]).toEqual([200, expect.objectContaining({ revision: 1 })]);
+    expect(post(0, "Other")).toEqual({
+      status: 409,
+      value: { error: "conflict", current: value },
+    });
+    expect(post(0, "Work")).toEqual({ status: 200, value });
+    expect(ask({ method: "POST", body: "not groups" }).status).toBe(400);
+    expect(ask({ method: "GET", body: "" })).toEqual({ status: 200, value });
   });
 });
 
