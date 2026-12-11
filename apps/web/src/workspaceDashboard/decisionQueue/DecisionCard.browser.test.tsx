@@ -319,6 +319,32 @@ describe("the shared decision card", () => {
     expect(after!.clientRequestId).not.toBe(before!.clientRequestId);
   });
 
+  it("warns that an earlier reply may have arrived before it sends any other", async () => {
+    using _unsent = unsentReplies();
+    const sendHandoff = vi
+      .fn<SendDecisionHandoff>()
+      .mockRejectedValueOnce(new Error("Connection interrupted"))
+      .mockResolvedValueOnce({ messageId: "accepted" });
+    const storage = decisionStorageFixture();
+    const queue = (updatedAt: number) => (
+      <Queue candidates={[{ ...card, updatedAt }]} sendHandoff={sendHandoff} storage={storage} />
+    );
+    await using screen = await render(queue(card.updatedAt));
+    const warning = article(screen).getByText("Your earlier reply may already have arrived.");
+    await article(screen).getByRole("button", { name: "Use the short cover" }).click();
+    await article(screen).getByRole("button", { name: "Confirm and send" }).click();
+    await expect.element(article(screen).getByRole("alert")).toBeVisible();
+    await expect.element(warning).not.toBeInTheDocument();
+    await screen.rerender(queue(card.updatedAt + 1));
+    await article(screen).getByRole("button", { name: "Use the short cover" }).click();
+    await expect.element(article(screen).getByText("Send to Fixture thread?")).toBeVisible();
+    await expect.element(warning).toBeVisible();
+    await article(screen).getByRole("button", { name: "Confirm and send" }).click();
+    await expect.element(article(screen).getByRole("status")).toBeVisible();
+    const [first, second] = sendHandoff.mock.calls.map(([request]) => request.clientRequestId);
+    expect(second).not.toBe(first);
+  });
+
   it("keeps a reply under review when its card changes, for another look", async () => {
     using _unsent = unsentReplies();
     const sendHandoff = vi.fn<SendDecisionHandoff>().mockResolvedValue({ messageId: "accepted" });

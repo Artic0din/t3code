@@ -165,7 +165,9 @@ function OpenControls({
     sendingHere;
   const [failure, setError] = useState("");
   const replying = panel?.type === "reply" || panel?.type === "confirm";
-  const error = failure || (replying && unsent && !sending ? unsentMessage() : "");
+  // This one goes as another message, since it answers something newer.
+  const mayRepeat = panel?.type === "confirm" && unsent && !current && !unsent.refused;
+  const error = failure || (replying && unsent && !sending && !mayRepeat ? unsentMessage() : "");
   const panelId = useId();
   const panelNode = useRef<HTMLDivElement>(null);
   const panelTrigger = useRef<HTMLElement | null>(null);
@@ -382,6 +384,7 @@ function OpenControls({
             <>
               <p>{threadLabel ? `Send to ${threadLabel}?` : "Send to owning thread?"}</p>
               <p data-decision-draft="">{panel.text}</p>
+              {mayRepeat && <p role="alert">Your earlier reply may already have arrived.</p>}
               <div data-decision-actions="">
                 <button
                   type="button"
