@@ -1,6 +1,7 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Workspace dashboard copy is English-only. */
 import { CalendarDaysIcon } from "lucide-react";
 
+import { Button } from "~/components/ui/button";
 import { formatRelativeTimeLabel } from "~/timestampFormat";
 
 import type { SpaceResourceState } from "./model";
@@ -12,25 +13,50 @@ export function SpaceMeetings({ resources }: { readonly resources: SpaceResource
         Loading meetings…
       </p>
     );
-  if (resources.status === "unavailable" || resources.data.notConnected?.includes("meetings"))
+  const issue = resources.status === "ready" ? resources.trouble : resources.status;
+  const status =
+    issue === "offline"
+      ? "The meeting feed is offline."
+      : issue === "unavailable"
+        ? "Meetings are unavailable."
+        : issue === "partial"
+          ? "Some meetings are unavailable."
+          : null;
+  if (
+    resources.status === "disconnected" ||
+    (resources.status === "ready" && !status && resources.data.notConnected?.includes("meetings"))
+  )
     return (
       <p role="status" className="text-sm text-muted-foreground">
-        Meetings are unavailable.
+        Not connected
       </p>
     );
-  if (resources.data.meetings.length === 0) {
+  const meetings = resources.status === "ready" ? resources.data.meetings : [];
+  const notice = status ? (
+    <div>
+      <p role="status">{status}</p>
+      {resources.retry ? (
+        <Button variant="ghost" size="sm" onClick={resources.retry}>
+          Retry meetings
+        </Button>
+      ) : null}
+    </div>
+  ) : null;
+  if (meetings.length === 0) {
+    if (notice) return notice;
     return <p className="text-sm text-muted-foreground">No meetings yet.</p>;
   }
   return (
     <section>
+      {notice}
       <h2 className="mb-2 flex items-baseline gap-2 text-sm font-semibold">
         Meetings{" "}
         <span className="text-xs font-normal tabular-nums text-muted-foreground">
-          {resources.data.meetings.length}
+          {meetings.length}
         </span>
       </h2>
       <ul className="space-y-3">
-        {resources.data.meetings.map((meeting) => (
+        {meetings.map((meeting) => (
           <li key={meeting.id} className="rounded-xl border border-border bg-card px-4 py-3">
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
               <h3 className="flex min-w-0 items-center gap-2 text-sm font-medium wrap-anywhere">

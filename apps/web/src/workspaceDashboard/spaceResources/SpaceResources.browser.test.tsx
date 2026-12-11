@@ -1,20 +1,37 @@
-import type { ScopedProjectRef } from "@t3tools/contracts";
+import { MessageId, RunId, ThreadId, type ScopedProjectRef } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, fakeTimers, render } from "../../../test/render";
 import { fixtureProject, fixtureResources, otherEnvironment } from "./fixtures.test-support";
+import { makeThreadProjectionFixture } from "../../test-fixtures";
 import { SpaceFiles, SpaceMeetings, useSpaceResources, type SpaceResourceData } from "./index";
+import { filesFromThread } from "./spaceInventory";
+
+const asset = vi.hoisted(() => ({ url: "" }));
+vi.mock("/src/assets/assetUrls.ts", () => ({
+  useAssetUrlState: (_environmentId: unknown, resource: { readonly disposition?: string }) => ({
+    _tag: "Success",
+    url: asset.url + (resource.disposition ? `/${resource.disposition}` : ""),
+  }),
+}));
 
 function Panels({
   project = fixtureProject,
   data,
   feedPath,
+  copies,
 }: {
   readonly project?: ScopedProjectRef;
   readonly data?: SpaceResourceData;
   readonly feedPath?: string;
+  readonly copies?: readonly (ScopedProjectRef & { readonly repository?: string })[];
 }) {
-  const options = { ...(data ? { data } : {}), ...(feedPath ? { feedPath } : {}) };
+  const options = {
+    ...(data ? { data } : {}),
+    ...(feedPath ? { feedPath } : {}),
+    ...(copies ? { copies } : {}),
+  };
   const resources = useSpaceResources(project, options);
   return (
     <>
@@ -24,7 +41,7 @@ function Panels({
   );
 }
 
-it("filters available file categories, keeps pinned docs and previews quoted CSV cells", async () => {
+it("S21: filters available file categories, keeps pinned docs and previews quoted CSV cells", async () => {
   await using screen = await render(<Panels data={fixtureResources} />);
   await expect
     .element(screen.getByRole("button", { name: "All 4" }))
@@ -45,7 +62,7 @@ it("filters available file categories, keeps pinned docs and previews quoted CSV
   await expect.element(screen.getByRole("button", { name: "Window diagram.svg" })).toBeVisible();
 });
 
-it("renders static HTML in a restricted frame and an SVG as an image", async () => {
+it("S20: renders static HTML in a restricted frame and an SVG as an image", async () => {
   const messages: string[] = [];
   const receive = (event: MessageEvent) => {
     if (event.data === "space-preview-script") messages.push(event.data);
@@ -90,11 +107,15 @@ it("renders static HTML in a restricted frame and an SVG as an image", async () 
   }
 });
 
-it("keeps files and decisions during lead changes and drops data when the environment changes", async () => {
+it("keeps a preview open on a resource refresh and clears it on a different environment", async () => {
   await using screen = await render(<Panels data={fixtureResources} />);
   await screen.getByRole("button", { name: "Tables 1" }).click();
   await screen.getByRole("button", { name: "Smoke matrix.csv" }).click();
-  await screen.rerender(<Panels data={fixtureResources} />);
+  await screen.rerender(
+    <Panels
+      data={{ ...fixtureResources, files: fixtureResources.files.map((file) => ({ ...file })) }}
+    />,
+  );
   await expect
     .element(
       screen
@@ -123,11 +144,11 @@ it("keeps files and decisions during lead changes and drops data when the enviro
 
   const unfed = { ...fixtureResources, files: [], meetings: [] };
   await screen.rerender(<Panels data={{ ...unfed, notConnected: ["files", "meetings"] }} />);
-  await expect.element(screen.getByText("Files are unavailable.")).toBeVisible();
-  await expect.element(screen.getByText("Meetings are unavailable.")).toBeVisible();
+  await expect.element(screen.getByText("Not connected").first()).toBeVisible();
+  await expect.element(screen.getByText("Not connected").nth(1)).toBeVisible();
 });
 
-it("renders offline feed states and ignores an old project's late response", async () => {
+it("S17: renders offline feed states and ignores an old project's late response", async () => {
   const waiting = Promise.withResolvers<Response>();
   const fetch = vi.spyOn(window, "fetch").mockImplementation((input) => {
     const url = new URL(String(input));
@@ -157,6 +178,39 @@ it("renders offline feed states and ignores an old project's late response", asy
   }
 });
 
+it("S17: reads pinned documents and meeting recaps from every copy of a Space", async () => {
+  using _mockFetch = vi.spyOn(window, "fetch").mockImplementation((input) => {
+    const url = new URL(String(input), window.location.origin);
+    if (url.pathname === "/workspace-feeds.json")
+      return Promise.resolve(new Response(null, { status: 404 }));
+    const copy = url.searchParams.get("environmentId");
+    if (copy === fixtureProject.environmentId)
+      return Promise.resolve(Response.json(fixtureResources));
+    return Promise.resolve(
+      Response.json({
+        project: otherEnvironment,
+        files: [{ id: "handoff", name: "Remote handoff.md", pinned: true }],
+        meetings: [
+          {
+            id: "review",
+            title: "Remote meeting",
+            heldAt: "2026-11-03T10:00:00.000Z",
+            recap: "Review the translated screens.",
+            decisions: [],
+          },
+        ],
+      }),
+    );
+  });
+  await using screen = await render(
+    <Panels feedPath="/__space-test-feed" copies={[fixtureProject, otherEnvironment]} />,
+  );
+  await expect.element(screen.getByRole("button", { name: "Release handoff.md" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Remote handoff.md" })).toBeVisible();
+  await expect.element(screen.getByText("Installer review")).toBeVisible();
+  await expect.element(screen.getByText("Remote meeting")).toBeVisible();
+});
+
 it("tries again after a failed read", async () => {
   using _clock = fakeTimers();
   let working = false;
@@ -176,4 +230,221 @@ it("tries again after a failed read", async () => {
   } finally {
     fetch.mockRestore();
   }
+});
+
+it.each([{ loading: true }, { older: true }, { offline: ["Studio"] }, { unavailable: ["Studio"] }])(
+  "leaves the counts off files that are not all of them: %o",
+  async (missing) => {
+    await using screen = await render(
+      <SpaceFiles
+        resources={{ status: "ready", project: fixtureProject, data: fixtureResources }}
+        {...missing}
+      />,
+    );
+    await expect.element(screen.getByRole("button", { name: "All", exact: true })).toBeVisible();
+    await expect
+      .element(screen.getByRole("heading", { name: "Media & files", exact: true }))
+      .toBeVisible();
+  },
+);
+
+it("requests a repository feed once across machines and reports partial outages", async () => {
+  const copies = [
+    { ...fixtureProject, repository: "example/repo" },
+    { ...otherEnvironment, repository: "example/repo" },
+    { ...otherEnvironment, projectId: fixtureProject.projectId, repository: "example/other" },
+  ];
+  const fetch = vi.spyOn(window, "fetch").mockImplementation(async (input) => {
+    const url = new URL(String(input), window.location.origin);
+    if (url.pathname === "/workspace-feeds.json") return new Response(null, { status: 404 });
+    if (url.searchParams.get("repository") === "example/repo")
+      return Response.json(fixtureResources);
+    return new Response(null, { status: 503 });
+  });
+  try {
+    await using screen = await render(<Panels feedPath="/__space-test-feed" copies={copies} />);
+    await expect.element(screen.getByRole("button", { name: "Release handoff.md" })).toBeVisible();
+    await expect.element(screen.getByText("Some files are unavailable.")).toBeVisible();
+    await expect.element(screen.getByText("Installer review")).toBeVisible();
+    expect(
+      fetch.mock.calls.filter(([url]) => String(url).includes("repository=example%2Frepo")),
+    ).toHaveLength(1);
+  } finally {
+    fetch.mockRestore();
+  }
+});
+
+it("keeps attachment playback and focus while the signed URL renews", async () => {
+  const wave = new ArrayBuffer(44 + 80_000);
+  const header = new DataView(wave);
+  header.setUint32(0, 0x52494646);
+  header.setUint32(4, wave.byteLength - 8, true);
+  header.setUint32(8, 0x57415645);
+  header.setUint32(12, 0x666d7420);
+  header.setUint32(16, 16, true);
+  header.setUint16(20, 1, true);
+  header.setUint16(22, 1, true);
+  header.setUint32(24, 8000, true);
+  header.setUint32(28, 8000, true);
+  header.setUint16(32, 1, true);
+  header.setUint16(34, 8, true);
+  header.setUint32(36, 0x64617461);
+  header.setUint32(40, 80_000, true);
+  new Uint8Array(wave, 44).fill(128);
+  using fetch = vi
+    .spyOn(window, "fetch")
+    .mockImplementation(
+      async () => new Response(wave, { headers: { "content-type": "audio/wav" } }),
+    );
+  const file = {
+    id: "recording",
+    name: "Recording.wav",
+    mimeType: "audio/wav",
+    asset: {
+      environmentId: fixtureProject.environmentId,
+      resource: {
+        _tag: "attachment" as const,
+        attachmentId: "recording",
+        fileName: "Recording.wav",
+        mimeType: "audio/wav",
+      },
+    },
+  };
+  const panel = () => (
+    <SpaceFiles
+      resources={{ status: "ready", project: fixtureProject, data: fixtureResources }}
+      files={[{ ...file }]}
+    />
+  );
+  asset.url = "/__attachment/recording-v1";
+  await using screen = await render(panel());
+  await screen.getByRole("button", { name: file.name }).click();
+  const preview = screen.getByRole("region", { name: "File preview" });
+  await expect.element(preview).toHaveFocus();
+  await vi.waitFor(() =>
+    expect(screen.container.querySelector("audio")?.readyState).toBeGreaterThan(0),
+  );
+  const player = screen.container.querySelector("audio")!;
+  const source = player.src;
+  await player.play();
+  asset.url = "/__attachment/recording-v2";
+  await screen.rerender(panel());
+  await expect.element(preview).toHaveFocus();
+  expect(screen.container.querySelector("audio")).toBe(player);
+  expect(player.src).toBe(source);
+  expect(player.paused).toBe(false);
+  expect(
+    fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.includes("recording")),
+  ).toEqual(["/__attachment/recording-v1"]);
+});
+
+it("rejects an attachment whose response type disagrees with its file type", async () => {
+  asset.url = "/__attachment/table";
+  using _fetch = vi
+    .spyOn(window, "fetch")
+    .mockResolvedValue(
+      new Response("Column,Value\nRelease,Ready", { headers: { "content-type": "image/png" } }),
+    );
+  const file = {
+    id: "bad-table",
+    name: "Bad table.csv",
+    mimeType: "text/csv",
+    asset: {
+      environmentId: fixtureProject.environmentId,
+      resource: {
+        _tag: "attachment" as const,
+        attachmentId: "bad-table",
+        fileName: "Bad table.csv",
+        mimeType: "text/csv",
+      },
+    },
+  };
+  await using screen = await render(
+    <SpaceFiles
+      resources={{ status: "ready", project: fixtureProject, data: fixtureResources }}
+      files={[file]}
+    />,
+  );
+  await screen.getByRole("button", { name: file.name }).click();
+  await expect.element(screen.getByText("Preview unavailable.")).toBeVisible();
+  await expect.element(screen.getByRole("cell", { name: "Ready" })).not.toBeInTheDocument();
+});
+
+it.each([
+  ["checklist.html", "text/html", "<h1>Release checklist</h1><script>alert(1)</script>"],
+  [
+    "diagram.svg",
+    "image/svg+xml",
+    '<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>',
+  ],
+])("previews a chat's %s attachment without running it", async (name, mimeType, body) => {
+  const threadId = ThreadId.make("release");
+  const when = DateTime.makeUnsafe("2026-11-03T10:00:00.000Z");
+  const files = filesFromThread(
+    { environmentId: fixtureProject.environmentId, threadId },
+    {
+      ...makeThreadProjectionFixture(),
+      messages: [
+        {
+          id: MessageId.make("prompt"),
+          threadId,
+          runId: null,
+          nodeId: null,
+          role: "user",
+          createdBy: "user",
+          creationSource: "web",
+          text: "",
+          attachments: [{ type: "file", id: name, name, mimeType, sizeBytes: body.length }],
+          streaming: false,
+          createdAt: when,
+          updatedAt: when,
+        },
+      ],
+    },
+  );
+  // T3's server sends a script-capable type as a download unless it was asked for inline.
+  asset.url = "/__attachment";
+  using _fetch = vi.spyOn(window, "fetch").mockImplementation(async (input) => {
+    const type = String(input).endsWith("/inline") ? mimeType : "application/octet-stream";
+    return new Response(body, { headers: { "content-type": type } });
+  });
+  await using screen = await render(
+    <SpaceFiles resources={{ status: "disconnected", project: fixtureProject }} files={files} />,
+  );
+  await screen.getByRole("button", { name }).click();
+  const preview = screen.getByRole("region", { name: "File preview" });
+  if (mimeType === "text/html") {
+    await vi.waitFor(() => {
+      const frame = preview.element().querySelector("iframe");
+      expect(frame?.srcdoc).toContain("<h1>Release checklist</h1>");
+      expect(frame?.srcdoc).not.toContain("<script");
+      expect(frame?.getAttribute("sandbox")).toBe("");
+    });
+  } else {
+    await expect.element(preview.getByRole("img", { name })).toBeVisible();
+  }
+});
+
+it("S19: labels each diff by file and chat and pages back through recent changes", async () => {
+  const ref = { environmentId: fixtureProject.environmentId, threadId: ThreadId.make("release") };
+  const files = Array.from({ length: 13 }, (_, index) => {
+    const path = `change-${index + 1}.md`;
+    return {
+      id: path,
+      name: path,
+      thread: { ref, projectId: fixtureProject.projectId, title: "Release chat" },
+      change: { ref, runId: RunId.make("run"), path },
+    };
+  });
+  await using screen = await render(
+    <SpaceFiles resources={{ status: "disconnected", project: fixtureProject }} files={files} />,
+  );
+  expect(screen.getByText("change-13.md").query()).toBeNull();
+  await expect
+    .element(screen.getByRole("link", { name: "Open diff for change-1.md in Release chat" }))
+    .toBeVisible();
+  await screen.getByRole("button", { name: "Show older changes" }).click();
+  await expect
+    .element(screen.getByRole("link", { name: "Open diff for change-13.md in Release chat" }))
+    .toBeVisible();
 });

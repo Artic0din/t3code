@@ -11,6 +11,7 @@ import {
 } from "../state/entities";
 
 import { usePrimaryEnvironmentId } from "../state/environments";
+import { useKnownLeads, useRememberLeads } from "./knownLeads";
 import { deriveWorkspace, requestKey } from "./model";
 import { useHiddenRequests } from "./hiddenRequests";
 import { pendingSidebarRemovalKeysAtom } from "./pendingSidebarRemovals";
@@ -27,6 +28,7 @@ export function useWorkspace() {
   const { isHidden, hide } = useHiddenRequests();
   const grouping = useClientSettings(selectProjectGroupingSettings);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const knownLeads = useKnownLeads();
   const workspace = deriveWorkspace(
     projects,
     threads,
@@ -34,7 +36,10 @@ export function useWorkspace() {
     isHidden,
     grouping,
     primaryEnvironmentId,
+    knownLeads,
   );
+  // Before every machine's list is in, a chat can lead only until the real lead arrives.
+  useRememberLeads(bootstrapped ? workspace.spaces : [], knownLeads);
   function showHidden() {
     for (const request of workspace.hidden) hide(requestKey(request), 0);
   }

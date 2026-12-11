@@ -24,6 +24,7 @@ import { environmentThreadDetails } from "../state/threads";
 const state = vi.hoisted(() => ({
   threads: [] as readonly EnvironmentThreadShell[],
   projects: [] as readonly EnvironmentProject[],
+  useThreads: vi.fn<() => readonly EnvironmentThreadShell[]>(),
   approve: vi.fn(),
   detailStream: vi.fn(),
   answer: vi.fn(),
@@ -37,7 +38,7 @@ const state = vi.hoisted(() => ({
 vi.mock("/src/env.ts", () => ({ isElectron: true }));
 vi.mock("/src/state/entities.ts", async (original) => ({
   ...(await original<typeof import("~/state/entities")>()),
-  useQuietThreadShells: () => state.threads,
+  useQuietThreadShells: () => state.useThreads(),
   useProjects: () => state.projects,
   useAllEnvironmentShellsBootstrapped: () => true,
   readProject: () => state.projects[0] ?? null,
@@ -113,6 +114,7 @@ export function setup(
     return existing;
   };
   state.threads = threads;
+  state.useThreads.mockReset().mockImplementation(() => state.threads);
   state.projects = projects;
   const detailSubscription = vi
     .spyOn(environmentThreadDetails, "pendingRequestsAtom")

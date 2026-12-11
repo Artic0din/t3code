@@ -5,54 +5,142 @@ import { feedOrigin } from "../feedOrigin";
 import { sameProject, type SpaceResourceData, type SpaceResourceState } from "./model";
 import { loadSpaceResources, spaceFeedUrl } from "./resourceFetch";
 
+type FeedProject = ScopedProjectRef & { readonly repository?: string };
+type FeedRead = {
+  readonly data: readonly (SpaceResourceData | null)[];
+  readonly failures: number;
+  readonly offline: boolean;
+};
+
+function scopeFeedEntries(data: SpaceResourceData, key: string): SpaceResourceData {
+  const scopedId = (id: string) => JSON.stringify([key, id]);
+  return {
+    ...data,
+    files: data.notConnected?.includes("files")
+      ? []
+      : data.files.map((file) => ({ ...file, id: scopedId(file.id) })),
+    meetings: data.notConnected?.includes("meetings")
+      ? []
+      : data.meetings.map((meeting) => ({ ...meeting, id: scopedId(meeting.id) })),
+  };
+}
+
+function feedKey(project: FeedProject) {
+  return project.repository ?? JSON.stringify([project.environmentId, project.projectId]);
+}
+
 export function useSpaceResources(
   project: ScopedProjectRef,
   {
     data,
     feedPath,
-    repository,
+    copies,
+    enabled = true,
   }: {
     readonly data?: SpaceResourceData;
     readonly feedPath?: string;
-    readonly repository?: string;
+    readonly copies?: readonly FeedProject[];
+    readonly enabled?: boolean;
   } = {},
 ): SpaceResourceState {
-  const { environmentId, projectId } = project;
-  const url =
-    data === undefined && feedPath && typeof window !== "undefined"
-      ? spaceFeedUrl(feedPath, window.location.origin, project, repository)
-      : null;
+  const projects = new Map<string, FeedProject>();
+  for (const copy of copies ?? [project]) {
+    const key = feedKey(copy);
+    if (!projects.has(key)) projects.set(key, copy);
+  }
+  const sources = data === undefined && feedPath ? JSON.stringify([...projects.entries()]) : "";
   const [result, setResult] = useState<{
-    readonly url: string;
-    readonly data: SpaceResourceData | null;
-  } | null>(null);
+    readonly key: string;
+    readonly attempt: number;
+    readonly read: FeedRead;
+  }>();
+  const [attempt, setAttempt] = useState(0);
+  const retry = () => setAttempt((value) => value + 1);
+  const key = JSON.stringify([project.environmentId, project.projectId, feedPath, sources]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A feed read follows the selected project and aborts when its scope changes.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read each unique feed and stop its retries when the tab closes.
   useEffect(() => {
-    if (url === null || !feedPath) return;
+    if (!enabled || !sources || !feedPath) return;
     const controller = new AbortController();
-    const project = { environmentId, projectId };
-    const current = url;
-    let retry: number | undefined;
+    const sourcesToRead = JSON.parse(sources) as readonly (readonly [string, FeedProject])[];
+    let scheduled: number | undefined;
     async function read(path: string) {
       const origin = await feedOrigin();
-      const source = origin === null ? null : spaceFeedUrl(path, origin, project, repository);
-      const data = source ? await loadSpaceResources(source, project, controller.signal) : null;
       if (controller.signal.aborted) return;
-      setResult({ url: current, data });
-      if (data === null) retry = window.setTimeout(() => void read(path), 60_000);
+      const next = await Promise.all(
+        sourcesToRead.map(async ([sourceKey, copy]) => {
+          const url = origin === null ? null : spaceFeedUrl(path, origin, copy, copy.repository);
+          const found =
+            url === null ? null : await loadSpaceResources(url, copy, controller.signal);
+          return found && scopeFeedEntries(found, sourceKey);
+        }),
+      );
+      if (controller.signal.aborted) return;
+      const failures = next.filter((entry) => entry === null).length;
+      setResult((previous) => ({
+        key,
+        attempt,
+        read: {
+          data: next.map(
+            (entry, index) =>
+              entry ?? (previous?.key === key ? (previous.read.data[index] ?? null) : null),
+          ),
+          failures,
+          offline: !navigator.onLine,
+        },
+      }));
+      if (failures > 0) scheduled = window.setTimeout(() => void read(path), 60_000);
     }
+    function reconnect() {
+      setAttempt((value) => value + 1);
+    }
+    window.addEventListener("online", reconnect);
     void read(feedPath);
     return () => {
       controller.abort();
-      window.clearTimeout(retry);
+      window.clearTimeout(scheduled);
+      window.removeEventListener("online", reconnect);
     };
-  }, [url, feedPath, environmentId, projectId, repository]);
+  }, [enabled, sources, feedPath, key, attempt]);
 
-  if (data === undefined && url !== null && result?.url !== url) {
-    return { status: "loading", project };
+  if (data !== undefined) {
+    return sameProject(project, data.project)
+      ? { status: "ready", project, data }
+      : { status: "unavailable", project };
   }
-  const ready = data === undefined ? (url === null ? null : result?.data) : data;
-  if (ready && !sameProject(project, ready.project)) return { status: "unavailable", project };
-  return ready ? { status: "ready", project, data: ready } : { status: "unavailable", project };
+  if (!sources) return { status: "disconnected", project };
+  if (result?.key !== key) {
+    return navigator.onLine
+      ? { status: "loading", project }
+      : { status: "offline", project, retry };
+  }
+  const { failures, offline } = result.read;
+  const available = result.read.data.filter((entry) => entry !== null);
+  if (available.length === 0 && failures > 0)
+    return { status: offline ? "offline" : "unavailable", project, retry };
+
+  const catchUp = available[0]?.catchUp;
+  const trouble =
+    failures === 0
+      ? undefined
+      : failures < result.read.data.length
+        ? "partial"
+        : offline
+          ? "offline"
+          : "unavailable";
+  return {
+    status: "ready",
+    project,
+    ...(trouble ? { trouble, retry } : {}),
+    ...(result.attempt !== attempt ? { refreshing: true } : {}),
+    data: {
+      project,
+      files: available.flatMap((copy) => copy.files),
+      meetings: available.flatMap((copy) => copy.meetings),
+      notConnected: ["files", "meetings"].filter((type) =>
+        available.every((copy) => copy.notConnected?.includes(type)),
+      ),
+      ...(catchUp ? { catchUp } : {}),
+    },
+  };
 }
