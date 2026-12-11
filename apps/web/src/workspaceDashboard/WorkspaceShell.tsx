@@ -23,7 +23,6 @@ export function WorkspaceShell({
           "data-workspace-home": showSidebar ? "" : undefined,
           "data-workspace-chat": shownTarget ? "" : undefined,
         }}
-        hasInlineTrigger
       >
         {children}
       </AppSidebarLayout>
