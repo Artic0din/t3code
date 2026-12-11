@@ -1,16 +1,20 @@
-import { getRouteApi, Outlet, useChildMatches } from "@tanstack/react-router";
+import { getRouteApi, Outlet, useMatches } from "@tanstack/react-router";
 
+import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
 import { HostedEmptyState } from "../components/HostedEmptyState";
 import { useEnvironments } from "../state/environments";
 import { WorkspaceHome } from "./WorkspaceHome";
 
-const chatRoute = getRouteApi("/_chat");
+const rootRoute = getRouteApi("__root__");
 
 export function WorkspaceOutlet() {
-  const isHome = useChildMatches({ select: (matches) => matches[0]?.routeId === "/_chat/" });
-  const { authGateState } = chatRoute.useRouteContext();
+  const isHome = useMatches({ select: (matches) => matches.at(-1)?.routeId === "/_chat/" });
+  const { authGateState } = rootRoute.useRouteContext();
   return isHome ? (
-    <WorkspaceHomeRoute hosted={authGateState.status === "hosted-static"} />
+    <>
+      <WorkspaceHomeRoute hosted={authGateState.status === "hosted-static"} />
+      <GlobalVoiceInputIndicator hidden={false} />
+    </>
   ) : (
     <Outlet />
   );

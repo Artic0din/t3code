@@ -267,5 +267,3 @@ function SpaceActions({ space }: { readonly space: Space }) {
     </div>
   );
 }
-
-/** The opening line of a chat's latest message, without Markdown marks. */
