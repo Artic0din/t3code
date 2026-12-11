@@ -279,7 +279,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     }),
     delete: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:delete",
-      execute: deleteThread,
+      execute: withShellReceipt(deleteThread),
       scheduler,
       concurrency,
     }),
@@ -297,7 +297,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     }),
     archive: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:archive",
-      execute: archiveThread,
+      execute: withShellReceipt(archiveThread),
       scheduler,
       concurrency,
     }),
@@ -613,6 +613,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     }),
   });
   const optimistic = createOptimisticThreadLifecycle(triage.snapshotAtom, commandHistoryAtom);
+  const optimisticDelete = optimistic.wrap(commands.delete, "hide-row");
   const settle = optimistic.wrap(commands.settle, (thread, _input, now, accepted) =>
     applySettle(thread, now, accepted),
   );
@@ -655,11 +656,20 @@ export function createThreadEnvironmentAtoms<R, E>(
   };
   return {
     ...commands,
+    archive: optimistic.wrap(commands.archive, "hide-row"),
+    delete: {
+      label: optimisticDelete.label,
+      run: (registry, target) =>
+        target.input.onlyIfUnused === true
+          ? commands.delete.run(registry, target).pipe(Effect.map(({ value }) => value))
+          : optimisticDelete.run(registry, target),
+    } satisfies typeof optimisticDelete,
     regenerateTitle,
     rowActionsAtom,
     mcpSignedInAtom,
     snapshotAtom: optimistic.snapshotAtom,
     pendingThreadIdsAtom: optimistic.pendingThreadIdsAtom,
+    pendingRemovalIdsAtom: optimistic.pendingRemovalIdsAtom,
     pendingSyncAtom: triage.pendingSyncAtom,
     // Queued inside the optimistic update, so it stays shown until the queued entry replaces it.
     settle: optimistic.wrap(

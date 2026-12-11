@@ -45,6 +45,7 @@ export type VisibleThreadListThread = Pick<
 };
 
 export interface FilterVisibleThreadListOptions {
+  readonly pendingRemovalKeys?: ReadonlySet<string> | undefined;
   readonly environmentId?: EnvironmentId | null | undefined;
   readonly scopedProjectKeys?: ReadonlySet<string> | null | undefined;
   readonly delegatedUnderParent?: ReadonlySet<string> | undefined;
@@ -123,13 +124,12 @@ export function filterVisibleThreadListThreads<T extends VisibleThreadListThread
   );
   // Only a continuation the list shows hides its source; otherwise both would vanish.
   const movedCopies = movedThreadCopyKeys(listed);
-  if (movedCopies.size === 0) return listed;
-  return listed.filter(
-    (thread) =>
-      !movedCopies.has(
-        threadEntityKey({ environmentId: thread.environmentId, threadId: thread.id }),
-      ),
-  );
+  const removals = options.pendingRemovalKeys ?? EMPTY_KEYS;
+  if (movedCopies.size === 0 && removals.size === 0) return listed;
+  return listed.filter((thread) => {
+    const key = threadEntityKey({ environmentId: thread.environmentId, threadId: thread.id });
+    return !movedCopies.has(key) && !removals.has(key);
+  });
 }
 
 export function resolveThreadListSection(input: {
@@ -181,6 +181,7 @@ export type PartitionableThread = Pick<
 };
 
 export interface PartitionThreadListInput<T extends PartitionableThread> {
+  readonly pendingRemovalKeys?: ReadonlySet<string> | undefined;
   readonly threads: readonly T[];
   readonly now: string;
   readonly environmentId?: EnvironmentId | null | undefined;
@@ -220,6 +221,7 @@ export function partitionThreadList<T extends PartitionableThread>(
 ): ThreadListPartition<T> {
   const visibleThreads = filterVisibleThreadListThreads(input.threads, {
     environmentId: input.environmentId,
+    pendingRemovalKeys: input.pendingRemovalKeys,
     scopedProjectKeys: input.scopedProjectKeys,
     delegatedUnderParent: input.delegatedUnderParent,
   });

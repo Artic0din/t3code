@@ -165,7 +165,8 @@ import {
 import { environmentPresentations } from "../state/presentation";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { environmentProjects } from "../state/projects";
-import { threadEnvironment } from "../state/threads";
+import { threadKey as threadEntityKey } from "@t3tools/client-runtime/state/entities";
+import { pendingSidebarRemovalKeysAtom, threadEnvironment } from "../state/threads";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
 import { useThreadSearch } from "../state/queries";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
@@ -422,6 +423,7 @@ type SidebarOptimisticDrop = {
 };
 
 interface SidebarThreadPartitionInput {
+  readonly pendingRemovalKeys: ReadonlySet<string>;
   readonly threads: readonly EnvironmentThreadShell[];
   readonly scopedProjectKeys: ReadonlySet<string> | null;
   /** Tasks linked environments run for a listed thread; they show under it. */
@@ -540,7 +542,9 @@ function useSidebarThreads(input: {
       ? settledTail.count
       : THREAD_LIST_SETTLED_INITIAL_COUNT;
 
+  const pendingRemovalKeys = useAtomValue(pendingSidebarRemovalKeysAtom);
   const partition = partitionSidebarThreads({
+    pendingRemovalKeys,
     threads,
     scopedProjectKeys,
     delegatedUnderParent,
@@ -632,6 +636,7 @@ function useSidebarThreads(input: {
   }
   return {
     ...partition,
+    pendingRemovalKeys,
     threads,
     searchableThreads: [
       ...pinnedThreads,
@@ -706,6 +711,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
   const inboxObservation = inboxReturns.observe(workingShelfEnabled ? threads : null);
   // Availability gates dragging only; sorting stays consistent across clients.
   const partition = partitionThreadList({
+    pendingRemovalKeys: input.pendingRemovalKeys,
     threads,
     now: preciseNow,
     scopedProjectKeys,
@@ -1347,6 +1353,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
 
   const {
+    pendingRemovalKeys,
     pinnedThreads,
     draggableThreadKeys,
     activeThreads,
@@ -1426,7 +1433,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Unpin group also covers pinned members the outline hides (other projects, snoozed, settled),
   // since any of them would bring the group back to Pinned.
   const pinnedThreadsByGroup = threadGroups(
-    threads.filter((thread) => thread.archivedAt === null && thread.pinnedAt != null),
+    threads.filter(
+      (thread) =>
+        thread.archivedAt === null &&
+        thread.pinnedAt != null &&
+        !pendingRemovalKeys.has(threadEntityKey(scopeThreadRef(thread.environmentId, thread.id))),
+    ),
   );
   const groupPinTargets = (outline: Parameters<typeof SidebarThreadGroup>[0]["outline"]) =>
     outline.section === "pinned"
