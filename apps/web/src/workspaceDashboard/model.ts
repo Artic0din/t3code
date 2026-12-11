@@ -47,6 +47,7 @@ export interface Space {
   readonly copies: readonly EnvironmentProject[];
   readonly pinned: boolean;
   readonly lead: WorkspaceThread | null;
+  readonly threads: readonly WorkspaceThread[];
   readonly leadChildren: readonly WorkspaceThread[];
   readonly otherChats: readonly WorkspaceThread[];
   readonly waiting: readonly RequestNominee[];
@@ -198,6 +199,26 @@ export function deriveWorkspace(
     leadOwners.set(refKey, key);
   }
 
+  for (const row of rows) {
+    if (row.project.isScratch) continue;
+    const key = projectKey(projectRef(row.project));
+    if (leadsByProject.has(key)) continue;
+    const title = row.thread.title.trim().toLowerCase();
+    if (title !== `${row.project.title.trim().toLowerCase()} lead`) continue;
+    leadsByProject.set(key, row);
+    leadOwners.set(threadKey(row.ref), key);
+  }
+
+  const formerLeads = new Set<WorkspaceThread>();
+  for (const row of rows) {
+    const key = projectKey(projectRef(row.project));
+    const lead = leadsByProject.get(key);
+    if (lead && row !== lead && row.thread.title === lead.thread.title) {
+      formerLeads.add(row);
+      leadOwners.set(threadKey(row.ref), key);
+    }
+  }
+
   const resolvedLeadOwners = new Map<string, string | null>(leadOwners);
   function leadOwner(row: WorkspaceThread) {
     const visited = new Set<string>();
@@ -270,8 +291,14 @@ export function deriveWorkspace(
           !effectiveSnoozed(thread, clock));
       if (isActive) active = true;
       if (row !== lead) {
-        if (leadOwner(row) === key) leadChildren.push(row);
-        else if (isActive) otherChats.push(row);
+        if (formerLeads.has(row)) {
+          if (isWorking || thread.hasPendingApprovals || thread.hasPendingUserInput)
+            otherChats.push(row);
+        } else if (leadOwner(row) === key) {
+          leadChildren.push(row);
+        } else if (isActive || parentsByKey.get(threadKey(row.ref)) !== undefined) {
+          otherChats.push(row);
+        }
       }
       for (const link of visibleThreadPullRequests(thread.pullRequests)) {
         if (link.snapshot?.state === "open" && !openPullRequests.has(link.url)) {
@@ -298,6 +325,7 @@ export function deriveWorkspace(
       copies,
       pinned,
       lead,
+      threads,
       leadChildren,
       otherChats,
       waiting: requests,

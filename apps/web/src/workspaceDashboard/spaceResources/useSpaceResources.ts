@@ -5,48 +5,91 @@ import { feedOrigin } from "../feedOrigin";
 import { sameProject, type SpaceResourceData, type SpaceResourceState } from "./model";
 import { loadSpaceResources, spaceFeedUrl } from "./resourceFetch";
 
+type FeedProject = ScopedProjectRef & { readonly repository?: string };
+
+function scopeFeedEntries(data: SpaceResourceData): SpaceResourceData {
+  const { environmentId, projectId } = data.project;
+  const scopedId = (id: string) => JSON.stringify([environmentId, projectId, id]);
+  return {
+    ...data,
+    files: data.notConnected?.includes("files")
+      ? []
+      : data.files.map((file) => ({ ...file, id: scopedId(file.id) })),
+    meetings: data.notConnected?.includes("meetings")
+      ? []
+      : data.meetings.map((meeting) => ({ ...meeting, id: scopedId(meeting.id) })),
+  };
+}
+
 export function useSpaceResources(
   project: ScopedProjectRef,
   {
     data,
     feedPath,
-    repository,
+    copies,
+    catchUpProject = project,
   }: {
     readonly data?: SpaceResourceData;
     readonly feedPath?: string;
-    readonly repository?: string;
+    readonly copies?: readonly FeedProject[];
+    readonly catchUpProject?: ScopedProjectRef;
   } = {},
 ): SpaceResourceState {
-  const { environmentId, projectId } = project;
-  const url =
-    data === undefined && feedPath && typeof window !== "undefined"
-      ? spaceFeedUrl(feedPath, window.location.origin, project, repository)
-      : null;
+  const sources = data === undefined && feedPath ? JSON.stringify(copies ?? [project]) : "";
   const [result, setResult] = useState<{
-    readonly url: string;
-    readonly data: SpaceResourceData | null;
+    readonly sources: string;
+    readonly feedPath: string;
+    readonly data: readonly SpaceResourceData[];
   } | null>(null);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A feed read follows the selected project and aborts when its scope changes.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Abort the old feed reads when the Space's membership changes.
   useEffect(() => {
-    if (url === null || !feedPath) return;
+    if (!sources || !feedPath) return;
     const controller = new AbortController();
-    const project = { environmentId, projectId };
+    const projects = JSON.parse(sources) as readonly FeedProject[];
     void feedOrigin()
-      .then((origin) => {
-        const source = spaceFeedUrl(feedPath, origin, project, repository);
-        return source ? loadSpaceResources(source, project, controller.signal) : null;
-      })
+      .then((origin) =>
+        Promise.all(
+          projects.map((copy) => {
+            const url = spaceFeedUrl(feedPath, origin, copy, copy.repository);
+            return url ? loadSpaceResources(url, copy, controller.signal) : null;
+          }),
+        ),
+      )
       .then((data) => {
-        if (!controller.signal.aborted) setResult({ url, data });
+        if (!controller.signal.aborted)
+          setResult({
+            sources,
+            feedPath,
+            data: data.flatMap((copy) => (copy ? [scopeFeedEntries(copy)] : [])),
+          });
       });
     return () => controller.abort();
-  }, [url, feedPath, environmentId, projectId, repository]);
+  }, [sources, feedPath]);
 
-  if (data === undefined && url !== null && result?.url !== url) {
+  if (data !== undefined) {
+    return sameProject(project, data.project)
+      ? { status: "ready", project, data }
+      : { status: "unavailable", project };
+  }
+  if (!sources) return { status: "unavailable", project };
+  if (result?.sources !== sources || result.feedPath !== feedPath) {
     return { status: "loading", project };
   }
-  const ready = data === undefined ? (url === null ? null : result?.data) : data;
-  if (ready && !sameProject(project, ready.project)) return { status: "unavailable", project };
-  return ready ? { status: "ready", project, data: ready } : { status: "unavailable", project };
+  if (result.data.length === 0) return { status: "unavailable", project };
+
+  const catchUp = result.data.find((copy) => sameProject(copy.project, catchUpProject))?.catchUp;
+  return {
+    status: "ready",
+    project,
+    data: {
+      project,
+      files: result.data.flatMap((copy) => copy.files),
+      meetings: result.data.flatMap((copy) => copy.meetings),
+      notConnected: ["files", "meetings"].filter((type) =>
+        result.data.every((copy) => copy.notConnected?.includes(type)),
+      ),
+      ...(catchUp ? { catchUp } : {}),
+    },
+  };
 }

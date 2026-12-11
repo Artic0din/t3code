@@ -12,6 +12,10 @@ import {
 } from "lucide-react";
 import { useId, useRef, useState, type MouseEventHandler } from "react";
 
+import { Link } from "@tanstack/react-router";
+import { useDiffPanelStore } from "~/diffPanelStore";
+import { useRightPanelStore } from "~/rightPanelStore";
+import { buildThreadRouteParams } from "~/threadRoutes";
 import { Button } from "~/components/ui/button";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { formatRelativeTimeLabel } from "~/timestampFormat";
@@ -78,7 +82,8 @@ function FileTile({
     observer.observe(element);
     return () => observer.disconnect();
   }
-  const hasThumbnail = !pinned && file.preview && (kind === "image" || kind === "html");
+  const hasThumbnail =
+    !pinned && (file.preview || file.asset) && (kind === "image" || kind === "html");
   const extension = /\.([a-z0-9]{1,9})$/i.exec(file.name)?.[1]?.toUpperCase();
   const text = file.preview?.type === "text" ? file.preview.text : null;
   const size =
@@ -145,10 +150,13 @@ function FilesGallery({ files }: { readonly files: readonly SpaceFile[] }) {
   const previewId = useId();
   const trigger = useRef<HTMLButtonElement | null>(null);
   const focusPreview = useRef(false);
-  const { pinned, gallery, filters: available } = fileGroups(files);
+  const { pinned, gallery, recent, filters: available } = fileGroups(files);
   const active = available.some(({ value }) => value === filter) ? filter : "all";
   const visible =
     active === "all" ? gallery : gallery.filter((file) => describeFile(file).category === active);
+  const visibleChanges = recent.filter(
+    (file) => active === "all" || describeFile(file).category === active,
+  );
   const selected = files.find(({ id }) => id === selectedId);
 
   function tile(file: SpaceFile) {
@@ -212,12 +220,12 @@ function FilesGallery({ files }: { readonly files: readonly SpaceFile[] }) {
           {selected?.pinned ? preview : null}
         </section>
       ) : null}
-      {gallery.length > 0 ? (
+      {gallery.length > 0 || recent.length > 0 ? (
         <section>
           <h2 className="mb-2 flex items-baseline gap-2 text-sm font-semibold">
             Media &amp; files{" "}
             <span className="text-xs font-normal tabular-nums text-muted-foreground">
-              {gallery.length}
+              {gallery.length + recent.length}
             </span>
           </h2>
           <div
@@ -248,31 +256,68 @@ function FilesGallery({ files }: { readonly files: readonly SpaceFile[] }) {
             ))}
           </div>
           {selected && !selected.pinned ? preview : null}
-          <ul className={tileGrid}>{visible.map(tile)}</ul>
+          {visible.length > 0 ? <ul className={tileGrid}>{visible.map(tile)}</ul> : null}
+        </section>
+      ) : null}
+      {visibleChanges.length > 0 ? (
+        <section>
+          <h2 className="mb-2 text-sm font-semibold">Recent changes</h2>
+          <ul className="divide-y divide-border">
+            {visibleChanges.map(
+              ({ id, name, change }) =>
+                change && (
+                  <li key={id} className="flex items-center justify-between gap-3 py-2 text-sm">
+                    <span className="min-w-0 font-mono wrap-anywhere">{name}</span>
+                    <Link
+                      to="/$environmentId/$threadId"
+                      params={buildThreadRouteParams(change.ref)}
+                      className="shrink-0 underline"
+                      onClick={(event) => {
+                        if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey)
+                          return;
+                        useDiffPanelStore
+                          .getState()
+                          .selectTurn(change.ref, change.runId, change.path);
+                        useRightPanelStore.getState().open(change.ref, "diff");
+                      }}
+                    >
+                      Open diff
+                    </Link>
+                  </li>
+                ),
+            )}
+          </ul>
         </section>
       ) : null}
     </div>
   );
 }
 
-export function SpaceFiles({ resources }: { readonly resources: SpaceResourceState }) {
-  if (resources.status === "loading")
+export function SpaceFiles({
+  resources,
+  files,
+  loading = false,
+}: {
+  readonly resources: SpaceResourceState;
+  readonly files?: readonly SpaceFile[];
+  readonly loading?: boolean;
+}) {
+  const entries = files ?? (resources.status === "ready" ? resources.data.files : []);
+  if (entries.length > 0) {
+    const { environmentId, projectId } = resources.project;
+    return <FilesGallery key={JSON.stringify([environmentId, projectId])} files={entries} />;
+  }
+  if (loading || resources.status === "loading")
     return (
       <p role="status" className="text-sm text-muted-foreground">
         Loading files…
       </p>
     );
-  if (resources.status === "unavailable" || resources.data.notConnected?.includes("files"))
+  if (resources.status === "ready" && resources.data.notConnected?.includes("files"))
     return (
       <p role="status" className="text-sm text-muted-foreground">
-        Files are unavailable.
+        Not connected
       </p>
     );
-  if (resources.data.files.length > 0) {
-    const { environmentId, projectId } = resources.project;
-    return (
-      <FilesGallery key={JSON.stringify([environmentId, projectId])} files={resources.data.files} />
-    );
-  }
   return <p className="text-sm text-muted-foreground">No files yet.</p>;
 }

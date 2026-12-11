@@ -2,10 +2,12 @@
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import { lazy, Suspense, useEffect, useState } from "react";
 
+import { useAssetUrlState } from "~/assets/assetUrls";
 import { AudioPreview } from "~/components/files/AudioPreview";
 
 import { feedOrigin } from "../feedOrigin";
-import type { SpaceFile } from "./model";
+import { describeFile, SPACE_PREVIEW_TEXT_LIMIT, type SpaceFile } from "./model";
+import { readSpaceBody } from "./resourceFetch";
 import { loadSpacePreview, staticHtmlPreview } from "./preview";
 
 const BrowserDocumentFrame = lazy(() =>
@@ -79,12 +81,74 @@ export function SpaceCsvTable({
   );
 }
 
+type Content = Awaited<ReturnType<typeof loadSpacePreview>>;
+
+async function loadAssetPreview(
+  file: SpaceFile,
+  url: string,
+  signal: AbortSignal,
+  maxBytes = 24 * 1024 * 1024,
+): Promise<Content> {
+  const { kind } = describeFile(file);
+  if (kind === "unsupported") return null;
+  const text = kind === "text" || kind === "table" || kind === "html";
+  const limit = text ? Math.min(maxBytes, SPACE_PREVIEW_TEXT_LIMIT) : maxBytes;
+  if (file.sizeBytes !== undefined && file.sizeBytes > limit) return null;
+  const response = await fetch(url, {
+    signal: AbortSignal.any([signal, AbortSignal.timeout(12_000)]),
+    redirect: "error",
+    credentials: "omit",
+  });
+  const blob = await readSpaceBody(response, limit, file.mimeType);
+  if (!blob || blob.size === 0) return null;
+  return text ? { kind, text: await blob.text() } : { kind, blob };
+}
+
+function AssetPreview({
+  file,
+  asset,
+  thumbnail,
+}: {
+  readonly file: SpaceFile;
+  readonly asset: NonNullable<SpaceFile["asset"]>;
+  readonly thumbnail: boolean;
+}) {
+  const result = useAssetUrlState(asset.environmentId, asset.resource);
+  if (result._tag === "Success") {
+    return <LoadedPreview file={file} url={result.url} thumbnail={thumbnail} />;
+  }
+  if (thumbnail) return null;
+  return result._tag === "Failure" ? (
+    <p role="status" className="p-4 text-sm">
+      Preview unavailable.
+    </p>
+  ) : (
+    <PreviewLoading />
+  );
+}
+
 export function SpaceFilePreview({
   file,
   thumbnail = false,
 }: {
   readonly file: SpaceFile;
   readonly thumbnail?: boolean;
+}) {
+  return file.asset ? (
+    <AssetPreview file={file} asset={file.asset} thumbnail={thumbnail} />
+  ) : (
+    <LoadedPreview file={file} thumbnail={thumbnail} />
+  );
+}
+
+function LoadedPreview({
+  file,
+  url,
+  thumbnail,
+}: {
+  readonly file: SpaceFile;
+  readonly url?: string;
+  readonly thumbnail: boolean;
 }) {
   const [loaded, setLoaded] = useState<{
     readonly file: SpaceFile;
@@ -96,24 +160,24 @@ export function SpaceFilePreview({
   useEffect(() => {
     const controller = new AbortController();
     let objectUrl: string | undefined;
-    void feedOrigin()
-      .then((origin) =>
-        loadSpacePreview(file, origin, controller.signal, thumbnail ? 512 * 1024 : undefined),
-      )
-      .then((preview) => {
-        if (controller.signal.aborted) return;
-        if (preview === null || "text" in preview) {
-          setLoaded({ file, preview });
-        } else {
-          objectUrl = URL.createObjectURL(preview.blob);
-          setLoaded({ file, preview: { kind: preview.kind, url: objectUrl } });
-        }
-      });
+    const maxBytes = thumbnail ? 512 * 1024 : undefined;
+    const load = url
+      ? loadAssetPreview(file, url, controller.signal, maxBytes).catch(() => null)
+      : feedOrigin().then((origin) => loadSpacePreview(file, origin, controller.signal, maxBytes));
+    void load.then((preview) => {
+      if (controller.signal.aborted) return;
+      if (preview === null || "text" in preview) {
+        setLoaded({ file, preview });
+      } else {
+        objectUrl = URL.createObjectURL(preview.blob);
+        setLoaded({ file, preview: { kind: preview.kind, url: objectUrl } });
+      }
+    });
     return () => {
       controller.abort();
       if (objectUrl !== undefined) URL.revokeObjectURL(objectUrl);
     };
-  }, [file, thumbnail]);
+  }, [file, thumbnail, url]);
 
   function unavailable() {
     setLoaded({ file, preview: null });

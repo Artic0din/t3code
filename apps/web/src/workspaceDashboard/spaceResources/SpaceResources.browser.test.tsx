@@ -9,12 +9,18 @@ function Panels({
   project = fixtureProject,
   data,
   feedPath,
+  copies,
 }: {
   readonly project?: ScopedProjectRef;
   readonly data?: SpaceResourceData;
   readonly feedPath?: string;
+  readonly copies?: readonly ScopedProjectRef[];
 }) {
-  const options = { ...(data ? { data } : {}), ...(feedPath ? { feedPath } : {}) };
+  const options = {
+    ...(data ? { data } : {}),
+    ...(feedPath ? { feedPath } : {}),
+    ...(copies ? { copies } : {}),
+  };
   const resources = useSpaceResources(project, options);
   return (
     <>
@@ -24,7 +30,7 @@ function Panels({
   );
 }
 
-it("filters available file categories, keeps pinned docs and previews quoted CSV cells", async () => {
+it("S21: filters available file categories, keeps pinned docs and previews quoted CSV cells", async () => {
   await using screen = await render(<Panels data={fixtureResources} />);
   await expect
     .element(screen.getByRole("button", { name: "All 4" }))
@@ -45,7 +51,7 @@ it("filters available file categories, keeps pinned docs and previews quoted CSV
   await expect.element(screen.getByRole("button", { name: "Window diagram.svg" })).toBeVisible();
 });
 
-it("renders static HTML in a restricted frame and an SVG as an image", async () => {
+it("S20: renders static HTML in a restricted frame and an SVG as an image", async () => {
   const messages: string[] = [];
   const receive = (event: MessageEvent) => {
     if (event.data === "space-preview-script") messages.push(event.data);
@@ -90,7 +96,7 @@ it("renders static HTML in a restricted frame and an SVG as an image", async () 
   }
 });
 
-it("keeps files and decisions during lead changes and drops data when the environment changes", async () => {
+it("S14: keeps files and decisions during lead changes and drops data when the environment changes", async () => {
   await using screen = await render(<Panels data={fixtureResources} />);
   await screen.getByRole("button", { name: "Tables 1" }).click();
   await screen.getByRole("button", { name: "Smoke matrix.csv" }).click();
@@ -105,8 +111,8 @@ it("keeps files and decisions during lead changes and drops data when the enviro
   await expect.element(screen.getByText(fixtureResources.meetings[0]!.decisions[0]!)).toBeVisible();
 
   await screen.rerender(<Panels project={otherEnvironment} data={fixtureResources} />);
-  await expect.element(screen.getByText("Files are unavailable.")).toBeVisible();
-  await expect.element(screen.getByText("Meetings are unavailable.")).toBeVisible();
+  await expect.element(screen.getByText("No files yet.")).toBeVisible();
+  await expect.element(screen.getByText("Not connected")).toBeVisible();
   await expect.element(screen.getByText("Installer review")).not.toBeInTheDocument();
   await expect
     .element(screen.getByRole("region", { name: "File preview" }))
@@ -123,11 +129,11 @@ it("keeps files and decisions during lead changes and drops data when the enviro
 
   const unfed = { ...fixtureResources, files: [], meetings: [] };
   await screen.rerender(<Panels data={{ ...unfed, notConnected: ["files", "meetings"] }} />);
-  await expect.element(screen.getByText("Files are unavailable.")).toBeVisible();
-  await expect.element(screen.getByText("Meetings are unavailable.")).toBeVisible();
+  await expect.element(screen.getByText("Not connected").first()).toBeVisible();
+  await expect.element(screen.getByText("Not connected").nth(1)).toBeVisible();
 });
 
-it("renders offline feed states and ignores an old project's late response", async () => {
+it("S17: renders offline feed states and ignores an old project's late response", async () => {
   const waiting = Promise.withResolvers<Response>();
   const fetch = vi.spyOn(window, "fetch").mockImplementation((input) => {
     const url = new URL(String(input));
@@ -143,8 +149,8 @@ it("renders offline feed states and ignores an old project's late response", asy
     await using screen = await render(<Panels feedPath={feedPath} />);
     await expect.element(screen.getByText("Loading files…")).toBeVisible();
     await screen.rerender(<Panels project={otherEnvironment} feedPath={feedPath} />);
-    await expect.element(screen.getByText("Files are unavailable.")).toBeVisible();
-    await expect.element(screen.getByText("Meetings are unavailable.")).toBeVisible();
+    await expect.element(screen.getByText("No files yet.")).toBeVisible();
+    await expect.element(screen.getByText("Not connected")).toBeVisible();
     waiting.resolve(Response.json(fixtureResources));
     await waiting.promise;
     expect(fetch).toHaveBeenCalledWith(
@@ -155,4 +161,37 @@ it("renders offline feed states and ignores an old project's late response", asy
   } finally {
     fetch.mockRestore();
   }
+});
+
+it("S17: reads pinned documents and meeting recaps from every copy of a Space", async () => {
+  using _mockFetch = vi.spyOn(window, "fetch").mockImplementation((input) => {
+    const url = new URL(String(input), window.location.origin);
+    if (url.pathname === "/workspace-feeds.json")
+      return Promise.resolve(new Response(null, { status: 404 }));
+    const copy = url.searchParams.get("environmentId");
+    if (copy === fixtureProject.environmentId)
+      return Promise.resolve(Response.json(fixtureResources));
+    return Promise.resolve(
+      Response.json({
+        project: otherEnvironment,
+        files: [{ id: "handoff", name: "Remote handoff.md", pinned: true }],
+        meetings: [
+          {
+            id: "review",
+            title: "Remote meeting",
+            heldAt: "2026-11-03T10:00:00.000Z",
+            recap: "Review the translated screens.",
+            decisions: [],
+          },
+        ],
+      }),
+    );
+  });
+  await using screen = await render(
+    <Panels feedPath="/__space-test-feed" copies={[fixtureProject, otherEnvironment]} />,
+  );
+  await expect.element(screen.getByRole("button", { name: "Release handoff.md" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Remote handoff.md" })).toBeVisible();
+  await expect.element(screen.getByText("Installer review")).toBeVisible();
+  await expect.element(screen.getByText("Remote meeting")).toBeVisible();
 });

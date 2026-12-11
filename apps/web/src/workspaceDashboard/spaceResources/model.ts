@@ -1,5 +1,11 @@
 import { ScopedProjectRef } from "@t3tools/contracts";
-import type { ScopedProjectRef as ProjectRef } from "@t3tools/contracts";
+import type {
+  AssetResource,
+  EnvironmentId,
+  RunId,
+  ScopedThreadRef,
+  ScopedProjectRef as ProjectRef,
+} from "@t3tools/contracts";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import * as Option from "effect/Option";
@@ -40,7 +46,10 @@ const data = Schema.Struct({
 });
 
 export type SpaceResourceData = typeof data.Type;
-export type SpaceFile = typeof file.Type;
+export type SpaceFile = typeof file.Type & {
+  readonly asset?: { readonly environmentId: EnvironmentId; readonly resource: AssetResource };
+  readonly change?: { readonly ref: ScopedThreadRef; readonly runId: RunId; readonly path: string };
+};
 export type SpaceMeeting = typeof meeting.Type;
 
 export type SpaceResourceState =
@@ -101,22 +110,23 @@ export function describeFile(file: SpaceFile) {
 export function fileGroups(files: readonly SpaceFile[]) {
   const pinned: SpaceFile[] = [];
   const gallery: SpaceFile[] = [];
+  const recent: SpaceFile[] = [];
   const counts = new Map<FileCategory, number>();
   for (const file of files) {
     if (file.pinned) {
       pinned.push(file);
       continue;
     }
-    gallery.push(file);
+    (file.change ? recent : gallery).push(file);
     const { category } = describeFile(file);
     counts.set(category, (counts.get(category) ?? 0) + 1);
   }
   const filters = [
-    { value: "all" as const, count: gallery.length },
+    { value: "all" as const, count: gallery.length + recent.length },
     ...fileCategories.flatMap((value) => {
       const count = counts.get(value);
       return count === undefined ? [] : [{ value, count }];
     }),
   ];
-  return { pinned, gallery, filters };
+  return { pinned, gallery, recent, filters };
 }

@@ -1,13 +1,14 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Workspace dashboard copy is English-only. */
 import { type ScopedProjectRef, resolveEnvironmentMachineKind } from "@t3tools/contracts";
 import { type Space, spaceHolds } from "./model";
-import { latestMessage, ThreadRows } from "./WorkspaceThreadRows";
+import { ThreadRows } from "./WorkspaceThreadRows";
 import { ProjectDecision, useWorkspaceDecisions } from "./WorkspaceDecisions";
 
 import { decisionAnchor } from "./decisionQueue";
-import { SpaceCatchUp, SpaceFiles, SpaceMeetings, useSpaceResources } from "./spaceResources";
+import { LeadCatchUp, SpaceFiles, SpaceMeetings, useSpaceResources } from "./spaceResources";
 
-import { SpaceAutomations } from "./SpaceAutomations";
+import { useSpaceInventory } from "./spaceResources/useSpaceInventory";
+import { SpaceAutomations, useSpaceAutomations } from "./SpaceAutomations";
 import { useSpaceMenu } from "./useSpaceMenu";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { projectKey } from "@t3tools/client-runtime/state/entities";
@@ -38,28 +39,41 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
   const focusedRequest = useLocation({ select: (location) => location.hash });
   const key = projectKey(projectRef);
   const space = workspace.spaces.find((candidate) => spaceHolds(candidate, projectRef));
-  const repository = space?.project.repositoryIdentity?.canonicalKey;
+  const lead = space?.lead;
+  const copies = space?.copies.map((copy) => {
+    const repository = copy.repositoryIdentity?.canonicalKey;
+    return {
+      ...scopeProjectRef(copy.environmentId, copy.id),
+      ...(repository ? { repository } : {}),
+    };
+  });
+  const catchUpProject = lead && scopeProjectRef(lead.ref.environmentId, lead.thread.projectId);
   const resources = useSpaceResources(projectRef, {
     feedPath: import.meta.env.VITE_WORKSPACE_SPACE_FEED_PATH,
-    ...(repository ? { repository } : {}),
+    ...(copies ? { copies } : {}),
+    ...(catchUpProject ? { catchUpProject } : {}),
   });
   const machines = environments.filter((environment) =>
     space?.copies.some((copy) => copy.environmentId === environment.environmentId),
   );
   const decisions = useWorkspaceDecisions(space ? [space] : []);
+  const inventory = useSpaceInventory(space?.threads ?? []);
+  const automations = useSpaceAutomations(copies ?? []);
+  const feedFiles = resources.status === "ready" ? resources.data.files : [];
+  const files = [...feedFiles, ...inventory.files];
 
   if (!space && !bootstrapped) return null;
 
   const title = space?.project.title ?? "Space unavailable";
-  const lead = space?.lead;
-  const leadMessage = lead ? latestMessage(lead) : undefined;
   const chats = space ? [...(lead ? [lead] : []), ...space.leadChildren, ...space.otherChats] : [];
   const pullRequests = space?.openPullRequests ?? [];
   const openDecisions = decisions.filter((row) => row.card.status === "open").length;
   const counts: Readonly<Record<string, number>> = {
+    overview: (space?.waiting.length ?? 0) + openDecisions,
     chats: chats.length,
     prs: pullRequests.length,
-    files: resources.status === "ready" ? resources.data.files.length : 0,
+    files: files.length,
+    automations: automations.reduce((sum, row) => sum + row.tasks.length, 0),
     meetings: resources.status === "ready" ? resources.data.meetings.length : 0,
   };
   const tab = selected.key === key && selected.hash === focusedRequest ? selected.tab : "overview";
@@ -114,19 +128,15 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
                 aria-pressed={tab === id}
                 onClick={() => setSelected({ key, hash: focusedRequest, tab: id })}
               >
-                {label}
-                {counts[id] ? <small>{counts[id]}</small> : null}
+                {label} <small>{counts[id]}</small>
               </button>
             ))}
           </nav>
         )}
         {tab === "overview" && lead && (
-          <SpaceCatchUp
-            title={lead.thread.title}
-            catchUp={
-              (resources.status === "ready" ? resources.data.catchUp : undefined) ??
-              (leadMessage?.role === "assistant" ? leadMessage : undefined)
-            }
+          <LeadCatchUp
+            lead={lead}
+            catchUp={resources.status === "ready" ? resources.data.catchUp : undefined}
             needsMe={space.waiting.length + openDecisions > 0}
             link={
               <Link to="/$environmentId/$threadId" params={buildThreadRouteParams(lead.ref)}>
@@ -137,24 +147,16 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
           />
         )}
         {tab === "overview" && space && !lead && <p>Pin a thread to set a lead.</p>}
-        {tab === "files" && <SpaceFiles resources={resources} />}
+        {tab === "files" && (
+          <SpaceFiles resources={resources} files={files} loading={inventory.loading} />
+        )}
         {tab === "meetings" && <SpaceMeetings resources={resources} />}
-        {tab === "automations" &&
-          space?.copies.map((copy) => {
-            const ref = scopeProjectRef(copy.environmentId, copy.id);
-            return (
-              <SpaceAutomations
-                key={projectKey(ref)}
-                project={ref}
-                machine={
-                  machines.length > 1
-                    ? machines.find((machine) => machine.environmentId === copy.environmentId)
-                        ?.label
-                    : undefined
-                }
-              />
-            );
-          })}
+        {tab === "automations" && (
+          <SpaceAutomations
+            groups={automations}
+            machineLabel={(id) => machines.find((machine) => machine.environmentId === id)?.label}
+          />
+        )}
         {tab === "chats" && chats.length === 0 && <p>No active chats</p>}
         {tab === "prs" && pullRequests.length === 0 && <p>No open pull requests</p>}
         {tab === "overview" && space && (space.waiting.length > 0 || decisions.length > 0) ? (
@@ -225,6 +227,23 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
                         <i data-tone="removed">−{link.snapshot.deletions}</i>
                       </small>
                     ) : null}
+                    <small
+                      data-tone={
+                        link.snapshot?.checksState === "passing"
+                          ? "added"
+                          : link.snapshot?.checksState === "failing"
+                            ? "removed"
+                            : undefined
+                      }
+                    >
+                      {link.snapshot?.checksState === "passing"
+                        ? "Checks passed"
+                        : link.snapshot?.checksState === "failing"
+                          ? "Checks failed"
+                          : link.snapshot?.checksState === "pending"
+                            ? "Checks pending"
+                            : "No check status"}
+                    </small>
                   </Link>
                 </li>
               ))}
@@ -269,5 +288,3 @@ function SpaceActions({ space }: { readonly space: Space }) {
     </div>
   );
 }
-
-/** The opening line of a chat's latest message, without Markdown marks. */
