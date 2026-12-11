@@ -1,6 +1,6 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { ThreadId } from "@t3tools/contracts";
+import { ChatAttachmentId, ThreadId } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { BUILT_IN_THEME_IDS } from "@t3tools/shared/themePalettes";
 import type * as Context from "effect/Context";
@@ -264,7 +264,7 @@ it("keeps Home, chat, and bubble tails on the same canvas in every appearance", 
         version: 1,
         name: "Loud test",
         appearance: "light",
-        colors: { canvas: "#ff00ff" },
+        colors: { canvas: "#ff00ff", toolbar: "#000000", toolbarForeground: "#ffffff" },
         variants: { dark: { canvas: "#00ff00" } },
         css: `
         [data-workspace-area="conversation"], [data-workspace-home-canvas], [data-chat-header] {
@@ -306,8 +306,12 @@ it("keeps Home, chat, and bubble tails on the same canvas in every appearance", 
       const { sent, received } = bubblesIn(root);
       expect(getComputedStyle(root).backgroundColor, theme).toBe(canvas);
       expect(getComputedStyle(root).backgroundImage, theme).toBe("none");
+      const toggle = screen.container.querySelector(
+        "[data-panel-layout-controls] [data-slot='toggle']",
+      )!;
+      expect(contrastOn(root, toggle), theme).toBeGreaterThan(3);
       if (theme === own.id) {
-        expect(getComputedStyle(sent).color).toBe("rgb(255, 255, 255)");
+        expect(getComputedStyle(sent).color).toBe("oklch(1 0 0)");
         expect(getComputedStyle(sent, "::after").backgroundImage).toContain(canvas);
         expect(getComputedStyle(received, "::before").backgroundImage).toContain(canvas);
       } else if (theme === loud.id) {
@@ -335,6 +339,98 @@ it("keeps Home, chat, and bubble tails on the same canvas in every appearance", 
       },
     });
     await expect.element(conversation.getByText("theme-check: question 0")).toBeVisible();
+  }
+});
+
+/** WCAG contrast of an element's text over `surface` and its own background. */
+function contrastOn(surface: Element, text: Element) {
+  const context = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+  const luminance = (layers: readonly string[]) => {
+    for (const layer of layers) {
+      context.fillStyle = layer;
+      context.fillRect(0, 0, 1, 1);
+    }
+    const [red = 0, green = 0, blue = 0] = Array.from(
+      context.getImageData(0, 0, 1, 1).data,
+      (channel) =>
+        channel <= 10 ? channel / 255 / 12.92 : ((channel / 255 + 0.055) / 1.055) ** 2.4,
+    );
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue + 0.05;
+  };
+  const ground = [surface, text].map((element) => getComputedStyle(element).backgroundColor);
+  const pair = [luminance(ground), luminance([...ground, getComputedStyle(text).color])];
+  return Math.max(...pair) / Math.min(...pair);
+}
+
+it("reads the sent bubble's colors from the theme and keeps every kind of text legible", async () => {
+  const base = threadWithHistory("bubble-text", 2);
+  await using _desktop = await desktopViewport();
+  const thread = {
+    ...base,
+    // Two messages in a row, so T3 puts the first one's time beside its bubble.
+    items: base.items.flatMap((item) =>
+      item.type !== "user_message"
+        ? []
+        : item.id.endsWith("0")
+          ? { ...item, text: "# Title\n\n[a link](https://example.com) and `code`" }
+          : {
+              ...item,
+              text: "",
+              attachments: [
+                {
+                  type: "image" as const,
+                  id: ChatAttachmentId.make("photo"),
+                  name: "photo.png",
+                  mimeType: "image/png",
+                  sizeBytes: 1,
+                },
+              ],
+            },
+    ),
+  };
+  using _environment = installFakeEnvironment([thread]);
+  const router = openWorkspace(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await router.load();
+  await using screen = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const { theme: selectedTheme, appearanceMode } = getThemeSnapshot();
+  const bundled = parseThemeImport(bubbles);
+  const own = installCustomTheme(bundled);
+  const recolored = installCustomTheme({
+    ...bundled,
+    id: "recolored",
+    colors: { ...bundled.colors, messageSurface: "#ffe08a", messageForeground: "#1b1a18" },
+  });
+  using _themes = {
+    [Symbol.dispose]() {
+      setTheme(selectedTheme);
+      setAppearanceMode(appearanceMode);
+      removeCustomTheme(own.id);
+      removeCustomTheme(recolored.id);
+    },
+  };
+  await expect.element(screen.getByRole("heading", { name: "Title" })).toBeVisible();
+  const [bubble, photo] = screen.container.querySelectorAll("[data-user-message-bubble]");
+  for (const [theme, mode] of [
+    [own, "light"],
+    [own, "dark"],
+    [recolored, "light"],
+  ] as const) {
+    setTheme(theme.id);
+    setAppearanceMode(mode);
+    for (const text of bubble!.querySelectorAll(".chat-markdown :is(h1, h2, h3, p, a, code)")) {
+      expect(contrastOn(bubble!, text), `${theme.id} ${mode} ${text.tagName}`).toBeGreaterThan(4.5);
+    }
+    expect(getComputedStyle(bubble!, "::after").backgroundImage).toContain(
+      getComputedStyle(bubble!).backgroundColor,
+    );
+    const beside = bubble!.querySelector(".end-full .text-muted-foreground")!;
+    const canvas = screen.container.querySelector("[data-chat-column]")!;
+    expect(contrastOn(canvas, beside), `${theme.id} ${mode} time`).toBeGreaterThan(4.5);
+    expect(getComputedStyle(photo!).backgroundColor).toBe("rgba(0, 0, 0, 0)");
+    expect(getComputedStyle(photo!, "::after").backgroundImage).toBe("none");
   }
 });
 

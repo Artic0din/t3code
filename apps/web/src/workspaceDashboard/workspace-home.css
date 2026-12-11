@@ -99,6 +99,10 @@
   outline: 2px solid var(--contrast-ring);
   outline-offset: -2px;
 }
+[data-workspace-home-overview] [data-home-active-spaces] > header a:focus-visible {
+  border-radius: 2px;
+  outline-offset: 2px;
+}
 [data-home-active-spaces] {
   margin-top: 30px;
   font-size: 13px;

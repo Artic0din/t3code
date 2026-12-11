@@ -12,6 +12,12 @@
   background-image: none !important;
 }
 
+/* The header's icons take the theme's toolbar color, which was chosen for the toolbar's own fill. */
+[data-workspace-chat] > [data-slot="sidebar-inset"] {
+  --contrast-toolbar-foreground: var(--contrast-foreground);
+  --toolbar-background: var(--workspace-canvas);
+}
+
 @media (min-width: 768px) {
   [data-workspace-chat][data-workspace-home] > [data-slot="sidebar-inset"] {
     border-color: var(--workspace-canvas-border);
