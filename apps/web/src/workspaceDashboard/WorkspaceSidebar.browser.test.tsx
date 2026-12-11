@@ -11,6 +11,7 @@ import {
   type OrchestrationV2ShellStreamItem,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { SettingsIcon } from "lucide-react";
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -37,7 +38,15 @@ import {
   rejectPendingCommand,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
+import { look } from "../../test/look";
 import { act, render } from "../../test/render";
+import {
+  SidebarFooter,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarProvider,
+} from "../components/ui/sidebar";
 import { fixtureTime, project, shell, summary } from "./fixtures.test-support";
 import type { SpaceGroup } from "./spaceGroups";
 import { spaceGroups } from "./workspaceSync";
@@ -705,6 +714,41 @@ it("steps through the list from the keyboard", async () => {
   await vi.waitFor(() => expect(app.path()).toBe(first));
   await press("[", "BracketLeft", true);
   await vi.waitFor(() => expect(app.path()).toBe(threadPath(atlasLead.id)));
+});
+
+it("draws the footer and the sidebar toggle as T3 draws them", async () => {
+  await using app = await openApp({});
+  // The dashboard's colors, and none of its rules for the rail.
+  await using plain = await render(
+    <SidebarProvider>
+      <div data-workspace-area="space">
+        <SidebarFooter data-testid="footer">
+          <SidebarMenu data-testid="menu">
+            <SidebarMenuItem>
+              <SidebarMenuButton size="sm" data-testid="settings">
+                <SettingsIcon />
+                <span>Settings</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          </SidebarMenu>
+        </SidebarFooter>
+      </div>
+    </SidebarProvider>,
+  );
+  const settings = app.sidebar.getByRole("button", { name: "Settings", exact: true });
+  await expect.element(settings).toBeVisible();
+  expect(look(settings.element())).toEqual(look(plain.getByTestId("settings").element()));
+  const box = (element: Element) => {
+    const { padding, gap, borderTopWidth } = getComputedStyle(element);
+    return { padding, gap, borderTopWidth };
+  };
+  for (const slot of ["footer", "menu"]) {
+    const own = settings.element().closest(`[data-sidebar="${slot}"]`)!;
+    expect(box(own), slot).toEqual(box(plain.getByTestId(slot).element()));
+  }
+  const toggle = app.sidebar.getByRole("button", { name: "Toggle main sidebar" });
+  const parts = [...toggle.element().querySelector("svg")!.children];
+  expect(parts.map((part) => getComputedStyle(part).display)).not.toContain("none");
 });
 
 it("opens over a narrow window and closes on a choice", async () => {

@@ -125,18 +125,10 @@
   margin-top: 10px;
   margin-bottom: -2px;
 }
-/* Only the panel, without T3's arrow in it. */
-[data-home-rail-brand] [data-sidebar="trigger"] svg > :last-child {
-  display: none;
-}
 [data-home-rail-sections] {
   padding: 14px 8px 8px;
 }
-[data-workspace-home-rail] [data-sidebar="footer"] {
-  padding: 0 8px 5.5px;
-}
-[data-workspace-home-rail] [data-sidebar="footer"] [data-sidebar="menu"] {
-  gap: 0;
+[data-home-rail-footer-menu] {
   padding-top: 7px;
   border-top: 1px solid var(--dashboard-hairline);
 }
@@ -145,11 +137,6 @@
 }
 [data-workspace-home-rail] [data-sidebar="footer"] [data-sidebar="menu-item"]:first-child {
   inset-inline-start: -2.5px;
-}
-[data-workspace-home-rail] [data-sidebar="footer"] [data-sidebar="menu-button"] {
-  color: var(--muted-foreground);
-  font-size: 12.5px;
-  font-weight: 400;
 }
 [data-home-rail-section] {
   position: relative;

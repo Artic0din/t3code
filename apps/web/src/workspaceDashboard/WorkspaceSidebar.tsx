@@ -428,22 +428,24 @@ function RailFooter() {
         <SidebarProviderUpdatePill />
         <SidebarUpdateArchitectureWarning />
       </div>
-      <SidebarMenu className="flex-row items-center">
-        <SidebarMenuItem className="min-w-0 flex-1">
-          <SidebarMenuButton onClick={() => open("/settings")}>
-            <SettingsIcon />
-            <span>Settings</span>
-          </SidebarMenuButton>
-        </SidebarMenuItem>
-        <FooterShortcut label="Usage" onClick={() => open("/usage")}>
-          <ChartColumnIcon />
-        </FooterShortcut>
-        <FooterShortcut label="Keyboard shortcuts" onClick={() => open("/settings/keybindings")}>
-          <KeyboardIcon />
-        </FooterShortcut>
-        <SidebarThreadUndoNotice />
-        <SidebarUpdatePill />
-      </SidebarMenu>
+      <div data-home-rail-footer-menu="">
+        <SidebarMenu className="flex-row items-center">
+          <SidebarMenuItem className="min-w-0 flex-1">
+            <SidebarMenuButton size="sm" onClick={() => open("/settings")}>
+              <SettingsIcon />
+              <span>Settings</span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+          <FooterShortcut label="Usage" onClick={() => open("/usage")}>
+            <ChartColumnIcon />
+          </FooterShortcut>
+          <FooterShortcut label="Keyboard shortcuts" onClick={() => open("/settings/keybindings")}>
+            <KeyboardIcon />
+          </FooterShortcut>
+          <SidebarThreadUndoNotice />
+          <SidebarUpdatePill />
+        </SidebarMenu>
+      </div>
     </SidebarFooter>
   );
 }
