@@ -170,10 +170,8 @@ export function spaceShows(
   { ref, project }: { readonly ref: ScopedThreadRef; readonly project: ScopedProjectRef },
 ) {
   const key = threadKey(ref);
-  const owner = spaces.find(({ lead, retiredLeads, leadChildren }) =>
-    [...(lead ? [lead] : []), ...retiredLeads, ...leadChildren].some(
-      (row) => threadKey(row.ref) === key,
-    ),
+  const owner = spaces.find(({ leads, leadChildren }) =>
+    [...leads, ...leadChildren].some((row) => threadKey(row.ref) === key),
   );
   return owner ? owner === space : spaceHolds(space, project);
 }
