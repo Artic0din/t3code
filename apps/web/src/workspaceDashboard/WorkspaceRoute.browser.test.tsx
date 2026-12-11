@@ -2,14 +2,21 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 
-import { installFakeEnvironment, type FakeDriver } from "../../test/fakeEnvironment";
+import {
+  dispatchedCommands,
+  ENVIRONMENT_ID,
+  installFakeEnvironment,
+  rejectPendingCommand,
+  threadWithHistory,
+  type FakeDriver,
+} from "../../test/fakeEnvironment";
 import { act, render } from "../../test/render";
 
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
@@ -73,4 +80,41 @@ it("hands a photo from the Home composer to the native draft", async () => {
   await userEvent.click(screen.getByRole("button", { name: "Open Friday draft" }));
   await expect.element(screen.getByRole("img", { name: "friday-shot.png" })).toBeVisible();
   expect(router.state.location.pathname).toMatch(/^\/draft\//);
+});
+
+it("puts a refused archive back in the sidebar and keeps the chat open", async () => {
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(1280, 800);
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  const thread = { ...threadWithHistory("refused-archive", 1), title: "Refused archive" };
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    holdCommand: (command) => command.type === "thread.archive",
+  });
+  const chatPath = `/${ENVIRONMENT_ID}/${thread.id}`;
+  const router = openWorkspace(chatPath);
+  await router.load();
+  await using screen = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const row = screen.getByRole("button", { name: /^Refused archive/ });
+  const message = screen.getByText("refused-archive: question 0", { exact: true });
+  await expect.element(message).toBeVisible();
+  await expect.element(row).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Thread actions for Refused archive" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Archive thread", exact: true }));
+  await expect.element(row).not.toBeInTheDocument();
+  await vi.waitFor(() => {
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({ type: "thread.archive" }),
+    );
+  });
+
+  await rejectPendingCommand("Archive refused");
+  await expect.element(row).toBeVisible();
+  await expect.element(message).toBeVisible();
+  expect(router.state.location.pathname).toBe(chatPath);
 });

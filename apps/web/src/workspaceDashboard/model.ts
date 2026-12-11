@@ -8,7 +8,7 @@ import {
   buildProjectGroups,
   type ProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
-import { movedThreadCopyKeys } from "@t3tools/client-runtime/state/thread-list";
+import { movedThreadCopyKeys } from "@t3tools/client-runtime/state/threads";
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import { sortPinnedThreadsByOrderKey } from "@t3tools/client-runtime/state/thread-sort";
