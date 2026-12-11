@@ -12,14 +12,20 @@ const WorkspaceAccount = lazy(() => import("./WorkspaceAccount"));
 
 export function WorkspaceOutlet() {
   const isHome = useMatches({ select: (matches) => matches.at(-1)?.routeId === "/_chat/" });
+  const inChat = useMatches({
+    select: (matches) => matches.some((match) => match.routeId === "/_chat"),
+  });
   const { authGateState } = rootRoute.useRouteContext();
-  return isHome ? (
+  return (
     <>
-      <WorkspaceHomeRoute hosted={authGateState.status === "hosted-static"} />
-      <GlobalVoiceInputIndicator hidden={false} />
+      {isHome ? (
+        <WorkspaceHomeRoute hosted={authGateState.status === "hosted-static"} />
+      ) : (
+        <Outlet />
+      )}
+      {/* Stays mounted between Home and a chat, so a dictation survives the move. */}
+      {inChat ? <GlobalVoiceInputIndicator hidden={!isHome} /> : null}
     </>
-  ) : (
-    <Outlet />
   );
 }
 

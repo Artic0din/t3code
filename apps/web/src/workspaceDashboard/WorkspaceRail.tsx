@@ -16,16 +16,47 @@ import {
   ZapIcon,
 } from "lucide-react";
 
-import { useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { openCommandPalette } from "../commandPaletteBus";
 import { CompactTime } from "./CompactTime";
-import { SidebarTrigger } from "../components/ui/sidebar";
+import { SidebarTrigger, useSidebar } from "../components/ui/sidebar";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { requestAnchor } from "./RequestQueue";
 import { useWorkspace } from "./useWorkspace";
 import { fridayComposerId, useWorkspaceDraft } from "./useWorkspaceDraft";
 
 import { CompactSpaceLink } from "./WorkspaceRows";
+
+/** T3's own toggle is hidden while this one shows, so focus moves to whichever is in use. */
+function RailToggle() {
+  const { open, isMobile, onCollapse } = useSidebar();
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const heldFocusRef = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads focus before the collapsing sidebar turns inert and drops it
+  useEffect(
+    () =>
+      onCollapse(() => {
+        const sidebar = toggleRef.current?.closest('[data-slot="sidebar"]');
+        heldFocusRef.current = sidebar?.contains(document.activeElement) ?? false;
+      }),
+    [onCollapse],
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves DOM focus once the toggle taking over can receive it
+  useLayoutEffect(() => {
+    const heldFocus = heldFocusRef.current;
+    heldFocusRef.current = false;
+    if (isMobile) return;
+    const outer = document.querySelector<HTMLElement>(
+      '[data-sidebar-control] [data-sidebar="trigger"]',
+    );
+    if (!open) {
+      if (heldFocus) outer?.focus({ preventScroll: true });
+    } else if (outer !== null && outer === document.activeElement) {
+      toggleRef.current?.focus({ preventScroll: true });
+    }
+  }, [isMobile, open]);
+  return <SidebarTrigger ref={toggleRef} aria-label="Toggle main sidebar" data-home-rail-icon="" />;
+}
 
 function RailHeader() {
   const pathname = useLocation({ select: (location) => location.pathname });
@@ -60,7 +91,7 @@ function RailHeader() {
           <b>T3</b>
           <i>custom</i>
         </Link>
-        <SidebarTrigger aria-label="Toggle main sidebar" data-home-rail-icon="" />
+        <RailToggle />
         <button
           type="button"
           data-home-rail-icon=""
