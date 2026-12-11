@@ -38,9 +38,13 @@ import {
   makeThreadTriageOutboxStore,
   ThreadTriageOutboxStore,
 } from "../platform/threadTriageOutboxStore.ts";
+import { threadKey } from "./entities.ts";
+import { presentThreadShell } from "./models.ts";
+import { createEnvironmentThreadShellAtoms } from "./threadShell.ts";
 import type { EnvironmentShellState, EnvironmentShellStatus } from "./shell.ts";
 import { createThreadEnvironmentAtoms } from "./threadCommands.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
+import { filterVisibleThreadListThreads } from "./threadList.ts";
 
 const ENVIRONMENT_ID = EnvironmentId.make("remote");
 const THREAD_ID = ThreadId.make("thread");
@@ -467,6 +471,212 @@ describe("remote thread lifecycle commands", () => {
       expect(h.registry.get(h.visibleAtom)).toBe(confirmed);
       h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), { ...SNAPSHOT, snapshotSequence: 4 });
       expect(h.registry.get(h.visibleAtom)?.threads[0]?.settledOverride).toBeNull();
+    }),
+  );
+});
+
+describe("thread removal from the sidebar", () => {
+  const actions = ["archive", "delete"] as const;
+  const target = { environmentId: ENVIRONMENT_ID, input: { threadId: THREAD_ID } };
+
+  const targetRef = { environmentId: ENVIRONMENT_ID, threadId: THREAD_ID };
+
+  const removalKeys = (
+    h: Effect.Success<ReturnType<typeof makeHarness>>,
+    environments = [ENVIRONMENT_ID],
+  ) =>
+    new Set(
+      environments.flatMap((environmentId) =>
+        [...h.registry.get(h.commands.pendingRemovalIdsAtom(environmentId))].map((threadId) =>
+          threadKey({ environmentId, threadId }),
+        ),
+      ),
+    );
+
+  const listedThreadIds = (h: Effect.Success<ReturnType<typeof makeHarness>>) =>
+    filterVisibleThreadListThreads(
+      (h.registry.get(h.visibleAtom)?.threads ?? []).map((thread) =>
+        presentThreadShell(ENVIRONMENT_ID, thread),
+      ),
+      { pendingRemovalKeys: removalKeys(h) },
+    ).map((thread) => thread.id);
+
+  it.effect.each(actions)(
+    "hides the row while %s is pending and restores it on refusal",
+    (action) =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        const pending = h.commands.pendingThreadIdsAtom(ENVIRONMENT_ID);
+        const otherId = ThreadId.make("other");
+        const thread = SNAPSHOT.threads[0]!;
+        h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), {
+          ...SNAPSHOT,
+          threads: [
+            thread,
+            { ...thread, id: otherId, lineage: { ...thread.lineage, rootThreadId: otherId } },
+          ],
+        });
+        expect(listedThreadIds(h)).toEqual([THREAD_ID, otherId]);
+
+        const result = yield* Effect.forkChild(
+          Effect.exit(h.commands[action].run(h.registry, target)),
+        );
+        const request = yield* Queue.take(h.requests);
+        expect(request.command).toMatchObject({ type: `thread.${action}`, threadId: THREAD_ID });
+        expect(listedThreadIds(h)).toEqual([otherId]);
+        expect(h.registry.get(h.visibleAtom)?.threads[0]).toBe(thread);
+
+        yield* Deferred.fail(request.reply, new Error("Remote refused to remove the thread"));
+        expect((yield* Fiber.join(result))._tag).toBe("Failure");
+        expect(listedThreadIds(h)).toEqual([THREAD_ID, otherId]);
+        expect(h.registry.get(pending).size).toBe(0);
+      }),
+  );
+
+  it.effect.each(actions)(
+    "%s hides only the target when it has a delegated task and a departed handoff copy",
+    (action) =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        const otherEnvironment = EnvironmentId.make("other-machine");
+        const environments = [ENVIRONMENT_ID, otherEnvironment];
+        const parent = SNAPSHOT.threads[0]!;
+        h.registry.mount(h.snapshotAtom(otherEnvironment));
+        h.registry.set(h.snapshotAtom(otherEnvironment), {
+          ...SNAPSHOT,
+          threads: [
+            { ...parent, title: "Same id on another machine" },
+            {
+              ...parent,
+              id: ThreadId.make("task"),
+              title: "Delegated task",
+              delegatedFrom: { ...targetRef, title: parent.title },
+            },
+            {
+              ...parent,
+              id: ThreadId.make("old-copy"),
+              title: "Departed copy",
+              handoff: { ...targetRef, state: "departed", handoffId: "move", label: "Remote" },
+            },
+          ],
+        });
+        const shells = createEnvironmentThreadShellAtoms({
+          snapshotAtom: h.commands.snapshotAtom,
+          catalogValueAtom: Atom.make({
+            isReady: true,
+            entries: new Map(
+              environments.map((environmentId) => [
+                environmentId,
+                {
+                  target: new BearerConnectionTarget({
+                    environmentId,
+                    label: "Test",
+                    connectionId: "test",
+                  }),
+                  profile: Option.none(),
+                  enabled: true,
+                },
+              ]),
+            ),
+          }),
+          connectionPhaseAtom: () => Atom.make("connected" as const),
+          threadGroupsEnabledAtom: () => Atom.make(true),
+          hiddenThreadTagsAtom: () => Atom.make(null),
+        });
+        h.registry.mount(shells.quietThreadShellsAtom);
+        h.registry.mount(shells.delegatedUnderParentAtom);
+        const rows = () =>
+          filterVisibleThreadListThreads(h.registry.get(shells.quietThreadShellsAtom), {
+            delegatedUnderParent: h.registry.get(shells.delegatedUnderParentAtom),
+            pendingRemovalKeys: removalKeys(h, environments),
+          }).map((thread) => thread.title);
+        const before = [parent.title, "Same id on another machine"];
+        expect(rows()).toEqual(before);
+        const result = yield* Effect.forkChild(
+          Effect.exit(h.commands[action].run(h.registry, target)),
+        );
+        const request = yield* Queue.take(h.requests);
+        expect(rows()).toEqual(["Same id on another machine"]);
+        yield* Deferred.fail(request.reply, new Error("Refused"));
+        expect((yield* Fiber.join(result))._tag).toBe("Failure");
+        expect(rows()).toEqual(before);
+
+        const retry = yield* Effect.forkChild(h.commands[action].run(h.registry, target));
+        const accepted = yield* Queue.take(h.requests);
+        yield* Deferred.succeed(accepted.reply, { sequence: 3 });
+        yield* Fiber.join(retry);
+        h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), { ...SNAPSHOT, snapshotSequence: 2 });
+        expect(rows()).toEqual(["Same id on another machine"]);
+        h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), {
+          ...SNAPSHOT,
+          snapshotSequence: 3,
+          threads: [],
+        });
+        expect(rows()).toEqual(["Same id on another machine", "Delegated task", "Departed copy"]);
+      }),
+  );
+
+  it.effect.each(actions)("keeps the row hidden after %s until the shell catches up", (action) =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const source = h.snapshotAtom(ENVIRONMENT_ID);
+      const pending = h.commands.pendingThreadIdsAtom(ENVIRONMENT_ID);
+      const rowActions = h.commands.rowActionsAtom(ENVIRONMENT_ID);
+      const before = h.registry.get(rowActions);
+
+      const result = yield* Effect.forkChild(h.commands[action].run(h.registry, target));
+      const request = yield* Queue.take(h.requests);
+      expect(h.registry.get(rowActions)).toBe(before + 1);
+      yield* Deferred.succeed(request.reply, { sequence: 3 });
+      expect(yield* Fiber.join(result)).toEqual({ sequence: 3 });
+
+      expect(listedThreadIds(h)).toEqual([]);
+      expect(h.registry.get(source)).toBe(SNAPSHOT);
+      h.registry.set(source, null);
+      expect(removalKeys(h)).toEqual(new Set([threadKey(targetRef)]));
+      h.registry.set(source, { ...SNAPSHOT, snapshotSequence: 2 });
+      expect(listedThreadIds(h)).toEqual([]);
+      expect(h.registry.get(pending)).toEqual(new Set([THREAD_ID]));
+
+      const confirmed = { ...SNAPSHOT, snapshotSequence: 3, threads: [] };
+      h.registry.set(source, confirmed);
+      expect(listedThreadIds(h)).toEqual([]);
+      expect(h.registry.get(h.visibleAtom)).toBe(confirmed);
+      expect(h.registry.get(pending).size).toBe(0);
+      expect(h.registry.get(rowActions)).toBe(before + 1);
+    }),
+  );
+
+  it.effect("keeps an onlyIfUnused delete visible until server reconciliation", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const source = h.snapshotAtom(ENVIRONMENT_ID);
+      const pending = h.commands.pendingThreadIdsAtom(ENVIRONMENT_ID);
+      const rowActions = h.commands.rowActionsAtom(ENVIRONMENT_ID);
+      const before = h.registry.get(rowActions);
+      const result = yield* Effect.forkChild(
+        h.commands.delete.run(h.registry, {
+          ...target,
+          input: { ...target.input, onlyIfUnused: true },
+        }),
+      );
+      const request = yield* Queue.take(h.requests);
+      expect(request.command).toMatchObject({
+        type: "thread.delete",
+        threadId: THREAD_ID,
+        onlyIfUnused: true,
+      });
+      expect(listedThreadIds(h)).toEqual([THREAD_ID]);
+      expect(h.registry.get(pending).size).toBe(0);
+      expect(h.registry.get(rowActions)).toBe(before + 1);
+
+      yield* Deferred.succeed(request.reply, { sequence: 2 });
+      expect(yield* Fiber.join(result)).toEqual({ sequence: 2 });
+      expect(listedThreadIds(h)).toEqual([THREAD_ID]);
+      expect(h.registry.get(pending).size).toBe(0);
+
+      h.registry.set(source, { ...SNAPSHOT, snapshotSequence: 2, threads: [] });
+      expect(listedThreadIds(h)).toEqual([]);
     }),
   );
 });
