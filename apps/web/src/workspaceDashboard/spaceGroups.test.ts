@@ -12,9 +12,16 @@ function world() {
   const server: Stored & {
     /** What happens to the next requests, in order: none, an outage, a status, or a lost reply. */
     faults: ("none" | "offline" | "lost" | number)[];
+    address: string | null;
     writes: number;
     onWrite?: () => void;
-  } = { revision: 0, groups: [], faults: [], writes: 0 };
+  } = {
+    revision: 0,
+    groups: [],
+    faults: [],
+    address: "https://groups.example",
+    writes: 0,
+  };
   const reply = (status: number, body: unknown) =>
     new Response(JSON.stringify(body), {
       status,
@@ -49,7 +56,7 @@ function world() {
         getItem: (key) => saved.get(key) ?? null,
         setItem: (key, value) => void saved.set(key, value),
       },
-      origin: async () => "https://groups.example",
+      origin: async () => server.address,
       request,
       newId: () => `${saved.size}-${(id += 1)}-${machines}`,
     });
@@ -165,6 +172,20 @@ it("drops an edit to a group another machine deleted", async () => {
   laptop.assign(["repo/a"], gone);
   await laptop.sync();
   expect(laptop.shown()).toEqual([]);
+});
+
+it("keeps the groups, and edits to them, while the server's address can't be read", async () => {
+  const { server, machine } = world();
+  const here = machine();
+  here.create("Garden");
+  await here.sync();
+  server.address = null;
+  here.create("Boats");
+  expect(await here.sync()).toBe("again");
+  expect(here.shown()).toEqual([["Garden"], ["Boats"]]);
+  server.address = "https://groups.example";
+  expect(await here.sync()).toBe("done");
+  expect(names(server.groups)).toEqual(["Garden", "Boats"]);
 });
 
 it("does not repeat an edit whose reply was lost", async () => {

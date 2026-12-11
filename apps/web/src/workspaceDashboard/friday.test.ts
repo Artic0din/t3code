@@ -4,6 +4,7 @@ import { createFriday } from "./friday";
 
 function friday(saved = new Map<string, string>()) {
   let answer: () => Response = () => Response.json({});
+  let address: string | null = "https://friday.example";
   const asked: string[] = [];
   const store = createFriday({
     storage: {
@@ -11,13 +12,19 @@ function friday(saved = new Map<string, string>()) {
       setItem: (key, value) => void saved.set(key, value),
       removeItem: (key) => void saved.delete(key),
     },
-    origin: async () => "https://friday.example",
+    origin: async () => address,
     request: async (url) => {
       asked.push(url);
       return answer();
     },
   });
-  return { ...store, saved, asked, answers: (next: () => Response) => (answer = next) };
+  return {
+    ...store,
+    saved,
+    asked,
+    answers: (next: () => Response) => (answer = next),
+    loseAddress: () => (address = null),
+  };
 }
 const chat = { environmentId: "home", threadId: "thread:friday" };
 
@@ -52,6 +59,16 @@ it.each([
   await app.sync();
   expect(app.read()).toEqual(chat);
   expect(friday(app.saved).read()).toEqual(chat);
+});
+
+it("keeps the last good answer while the server's address can't be read", async () => {
+  const app = friday();
+  app.answers(() => Response.json(chat));
+  await app.sync();
+  app.loseAddress();
+  await app.sync();
+  expect(app.read()).toEqual(chat);
+  expect(app.asked).toHaveLength(1);
 });
 
 it("forgets the chat once the assistant is not set up", async () => {

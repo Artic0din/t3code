@@ -74,7 +74,7 @@ function applyChange(groups: readonly SpaceGroup[], change: Change): readonly Sp
 /** The owner's groups of Spaces: kept here, edited at once, and matched with every machine. */
 export function createSpaceGroups(deps: {
   readonly storage: Pick<Storage, "getItem" | "setItem">;
-  readonly origin: () => Promise<string>;
+  readonly origin: () => Promise<string | null>;
   readonly request: (url: string, init?: RequestInit) => Promise<Response>;
   readonly newId: () => string;
   readonly onEdit?: () => void;
@@ -108,7 +108,9 @@ export function createSpaceGroups(deps: {
   }
 
   async function send(body?: string) {
-    const response = await deps.request(new URL("/v1/space-groups", await deps.origin()).href, {
+    const origin = await deps.origin();
+    if (origin === null) throw new TypeError("The server's address can't be read.");
+    const response = await deps.request(new URL("/v1/space-groups", origin).href, {
       cache: "no-store",
       redirect: "error",
       signal: AbortSignal.timeout(10_000),

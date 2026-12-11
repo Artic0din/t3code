@@ -10,7 +10,7 @@ const STORAGE_KEY = "t3code:workspace-friday:v1";
 /** Which chat is the assistant's right now: the last good answer, or null when it is not set up. */
 export function createFriday(deps: {
   readonly storage: Pick<Storage, "getItem" | "setItem" | "removeItem">;
-  readonly origin: () => Promise<string>;
+  readonly origin: () => Promise<string | null>;
   readonly request: (url: string, init?: RequestInit) => Promise<Response>;
 }) {
   const listeners = new Set<() => void>();
@@ -37,7 +37,9 @@ export function createFriday(deps: {
     },
     async sync() {
       try {
-        const response = await deps.request(new URL("/v1/friday", await deps.origin()).href, {
+        const origin = await deps.origin();
+        if (origin === null) return;
+        const response = await deps.request(new URL("/v1/friday", origin).href, {
           cache: "no-store",
           redirect: "error",
           signal: AbortSignal.timeout(10_000),

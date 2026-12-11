@@ -317,31 +317,36 @@ it("takes a Space's lead from its name when nothing is pinned", () => {
   expect(leadsOf([plain, helper]).lead).toBeUndefined();
 });
 
-it("lists only the newest lead after a rollover, whether or not the pin has moved yet", () => {
+it("lists only the new lead after a rollover", () => {
   const owner = project("app", local, "My App");
-  const old = { id: ThreadId.make("old"), createdAt: early };
-  const next = { id: ThreadId.make("next"), createdAt: date };
-  const rolledOver = { lead: next.id, retired: [old.id], chats: [] };
   const name = "My App lead";
+  const old = { id: ThreadId.make("old"), createdAt: early };
+  const next = { id: ThreadId.make("next"), createdAt: recent };
+  const rolledOver = { lead: next.id, retired: [old.id], chats: [] };
 
   expect(leadsOf([shell(name, owner, old), shell(name, owner, next)])).toEqual(rolledOver);
-  expect(
-    leadsOf([shell(name, owner, { ...old, pinnedAt: recent }), shell(name, owner, next)]),
-  ).toEqual(rolledOver);
-  expect(
-    leadsOf([
-      shell(name, owner, { ...old, pinnedAt: recent, pinOrderKey: "a0" }),
-      shell(name, owner, { ...next, pinnedAt: date, pinOrderKey: "a1" }),
-    ]),
-  ).toEqual(rolledOver);
+  // Settling the old one changes it last, which must not bring it back.
+  const settled = {
+    ...old,
+    settledAt: date,
+    settledOverride: "settled" as const,
+    updatedAt: later,
+  };
+  expect(leadsOf([shell(name, owner, settled), shell(name, owner, next)])).toEqual(rolledOver);
   expect(
     leadsOf([shell("Captain", owner, old), shell("Captain", owner, { ...next, pinnedAt: date })]),
   ).toEqual(rolledOver);
+  // Until the pin moves, it holds, and the new chat stays in reach.
   expect(
-    leadsOf([shell(name, owner, { ...old, pinnedAt: later }), shell(name, owner, next)]),
-  ).toEqual({ lead: old.id, retired: [next.id], chats: [] });
-  // Once the replacement is archived, the one it replaced is the lead again.
-  expect(leadsOf([shell(name, owner, old)])).toEqual({ lead: old.id, retired: [], chats: [] });
+    leadsOf([shell(name, owner, { ...old, pinnedAt: date }), shell(name, owner, next)]),
+  ).toEqual({ lead: old.id, retired: [], chats: [next.id] });
+  // Once the new one is put away, the one it replaced is the lead again.
+  const away = { ...next, settledAt: date, settledOverride: "settled" as const };
+  expect(leadsOf([shell(name, owner, old), shell(name, owner, away)])).toEqual({
+    lead: old.id,
+    retired: [],
+    chats: [],
+  });
 });
 
 it("keeps a replaced lead's work and requests", () => {

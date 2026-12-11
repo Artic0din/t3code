@@ -86,6 +86,14 @@ function plainName(title: string) {
   return title.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 }
 
+function isOpen(thread: EnvironmentThreadShell, clock: Parameters<typeof effectiveSnoozed>[1]) {
+  return (
+    thread.settledAt === null &&
+    thread.settledOverride !== "settled" &&
+    !effectiveSnoozed(thread, clock)
+  );
+}
+
 function newestFirst(left: WorkspaceThread, right: WorkspaceThread) {
   return (
     right.thread.updatedAt.localeCompare(left.thread.updatedAt) ||
@@ -201,27 +209,19 @@ export function deriveWorkspace(
     const key = projectKey(projectRef(representative));
     const isHere = (row: WorkspaceThread) => row.project === representative;
     const names = new Set(["lead", ...copies.map((copy) => plainName(copy.title + " lead"))]);
-    const isNamed = ({ thread }: WorkspaceThread) =>
-      parentRef(thread) === null && names.has(plainName(thread.title));
-    const named = rows
-      .filter((row) => isHere(row) && isNamed(row))
+    const topLevel = rows
+      .filter((row) => isHere(row) && parentRef(row.thread) === null)
       .sort((left, right) => right.thread.createdAt.localeCompare(left.thread.createdAt));
-    const pin = pinned.find(isHere);
-    const newest = named[0];
-    // A new thread with the lead's name takes over even while the pin is still on the old one.
-    const rolledOver =
-      pin && newest && isNamed(pin) && newest.thread.createdAt > (pin.thread.pinnedAt ?? "");
-    const lead = pin && !rolledOver ? pin : newest;
+    const lead =
+      pinned.find(isHere) ??
+      topLevel.find(({ thread }) => names.has(plainName(thread.title)) && isOpen(thread, clock));
     if (!lead) continue;
-    const retired = rows.filter(
-      (row) =>
-        row !== lead &&
-        isHere(row) &&
-        (isNamed(row) ||
-          (row.thread.pinnedAt === null &&
-            parentRef(row.thread) === null &&
-            plainName(row.thread.title) === plainName(lead.thread.title) &&
-            row.thread.createdAt < lead.thread.createdAt)),
+    names.add(plainName(lead.thread.title));
+    const retired = topLevel.filter(
+      ({ thread }) =>
+        thread.createdAt < lead.thread.createdAt &&
+        thread.pinnedAt === null &&
+        names.has(plainName(thread.title)),
     );
     leadsByProject.set(key, lead);
     retiredByProject.set(key, retired);
@@ -294,11 +294,7 @@ export function deriveWorkspace(
       const { thread } = row;
       const isWorking = working.has(row);
       if (isWorking) workingCount += 1;
-      const isActive =
-        isWorking ||
-        (thread.settledAt === null &&
-          thread.settledOverride !== "settled" &&
-          !effectiveSnoozed(thread, clock));
+      const isActive = isWorking || isOpen(thread, clock);
       const isRetired = retiredLeads.includes(row);
       if (isActive && !isRetired) active = true;
       if (row !== lead && !isRetired) {
