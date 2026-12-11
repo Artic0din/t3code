@@ -5,7 +5,8 @@
     "claim": "Runs as T3's whole web app",
     "source": "plain",
     "baseline": "MATCH",
-    "knownGap": false
+    "knownGap": false,
+    "note": "Desktop setting points at your folder"
   },
   {
     "id": "L2",
@@ -13,7 +14,8 @@
     "claim": "Built from matching tag",
     "source": "plain",
     "baseline": "MATCH",
-    "knownGap": false
+    "knownGap": false,
+    "note": "Both 20261210.6030"
   },
   {
     "id": "L3",
@@ -21,7 +23,8 @@
     "claim": "Screens in one folder",
     "source": "plain",
     "baseline": "MATCH",
-    "knownGap": false
+    "knownGap": false,
+    "note": "workspaceDashboard"
   },
   {
     "id": "L4",
@@ -29,7 +32,8 @@
     "claim": "6-line entry",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": true
+    "knownGap": true,
+    "note": "About 115 lines in AppSidebarLayout.tsx"
   },
   {
     "id": "L5",
@@ -37,7 +41,8 @@
     "claim": "T3 barely touched",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": true
+    "knownGap": true,
+    "note": "77 files changed in total"
   },
   {
     "id": "L6",
@@ -45,7 +50,8 @@
     "claim": "Hash router, stock thread route",
     "source": "plain",
     "baseline": "MATCH",
-    "knownGap": false
+    "knownGap": false,
+    "note": "appInit.tsx:270"
   },
   {
     "id": "L7",
@@ -53,7 +59,8 @@
     "claim": "Feeds on private HTTPS name",
     "source": "feed",
     "baseline": "MISSING",
-    "knownGap": true
+    "knownGap": true,
+    "note": "No addresses in bundle; EP:157"
   },
   {
     "id": "L8",
@@ -61,7 +68,8 @@
     "claim": "Feedless screens say offline",
     "source": "feed",
     "baseline": "MATCH",
-    "knownGap": false
+    "knownGap": false,
+    "note": "\"Offline\" shown throughout Pulse"
   },
   {
     "id": "N1",
@@ -69,7 +77,8 @@
     "claim": "Four nav items",
     "source": "plain",
     "baseline": "MATCH",
-    "knownGap": false
+    "knownGap": false,
+    "note": "Skills opens a draft; WD:272"
   },
   {
     "id": "N2",
@@ -77,7 +86,8 @@
     "claim": "Named assistant",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": true
+    "knownGap": true,
+    "note": "Friday only focuses Home; WD:259"
   },
   {
     "id": "N3",
@@ -85,7 +95,8 @@
     "claim": "Needs me: count, reason, age",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": false
+    "knownGap": false,
+    "note": "Seen; WD:325"
   },
   {
     "id": "N4",
@@ -93,7 +104,8 @@
     "claim": "Shows sent, then clears",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": true
+    "knownGap": true,
+    "note": "Clears with no sent state"
   },
   {
     "id": "N5",
@@ -101,7 +113,8 @@
     "claim": "Question opens thread",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": false
+    "knownGap": false,
+    "note": "WD:347"
   },
   {
     "id": "N6",
@@ -109,7 +122,8 @@
     "claim": "Item opens Space, card focused",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": false
+    "knownGap": false,
+    "note": "Focus landed on the card"
   },
   {
     "id": "N7",
@@ -117,7 +131,8 @@
     "claim": "Never pastes a canned prompt",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": false
+    "knownGap": false,
+    "note": "Links only; WD:325"
   },
   {
     "id": "N8",
@@ -125,7 +140,8 @@
     "claim": "Work/Personal groups",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": true
+    "knownGap": true,
+    "note": "Pinned/Other instead; WD:308"
   },
   {
     "id": "N9",
@@ -133,7 +149,8 @@
     "claim": "Space row opens lead",
     "source": "plain",
     "baseline": "MATCH",
-    "knownGap": false
+    "knownGap": false,
+    "note": "Seen with a pinned lead"
   },
   {
     "id": "N10",
@@ -141,7 +158,8 @@
     "claim": "Hover grid opens overview",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": false
+    "knownGap": false,
+    "note": "Seen; WD:202"
   },
   {
     "id": "N11",
@@ -149,7 +167,8 @@
     "claim": "Leads and retired leads hidden",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": true
+    "knownGap": true,
+    "note": "Retired leads aren't hidden"
   },
   {
     "id": "N12",
@@ -157,7 +176,8 @@
     "claim": "Plain-title Recents",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": true
+    "knownGap": true,
+    "note": "Search and status labels remain"
   },
   {
     "id": "N13",
@@ -165,7 +185,8 @@
     "claim": "Settings + two shortcuts",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": true
+    "knownGap": true,
+    "note": "Four shortcuts"
   },
   {
     "id": "N14",
@@ -173,7 +194,8 @@
     "claim": "Instant archive/delete",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": false
+    "knownGap": false,
+    "note": "34 tests pass; not clicked"
   },
   {
     "id": "N15",
@@ -181,7 +203,8 @@
     "claim": "Rolls back on refusal",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": true
+    "knownGap": true,
+    "note": "Lost-reply case open, #70"
   },
   {
     "id": "H1",
@@ -189,7 +212,8 @@
     "claim": "Greeting + name",
     "source": "plain",
     "baseline": "MATCH",
-    "knownGap": false
+    "knownGap": false,
+    "note": "Copy had no account name; WD:644"
   },
   {
     "id": "H2",
@@ -197,7 +221,8 @@
     "claim": "Things-ready count",
     "source": "plain",
     "baseline": "MATCH",
-    "knownGap": false
+    "knownGap": false,
+    "note": "Zero, one and two seen"
   },
   {
     "id": "H3",
@@ -205,7 +230,8 @@
     "claim": "Handled items struck through",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": true
+    "knownGap": true,
+    "note": "They disappear"
   },
   {
     "id": "H4",
@@ -213,7 +239,8 @@
     "claim": "Two columns",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": false
+    "knownGap": false,
+    "note": "Seen"
   },
   {
     "id": "H5",
@@ -221,7 +248,8 @@
     "claim": "Running work below",
     "source": "plain",
     "baseline": "MATCH",
-    "knownGap": false
+    "knownGap": false,
+    "note": "\"Running chats\" seen"
   },
   {
     "id": "H6",
@@ -229,7 +257,8 @@
     "claim": "Floating composer with +",
     "source": "plain",
     "baseline": "MATCH",
-    "knownGap": false
+    "knownGap": false,
+    "note": "Seen"
   },
   {
     "id": "H7",
@@ -237,7 +266,8 @@
     "claim": "Open chat",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": false
+    "knownGap": false,
+    "note": "Button seen; not clicked"
   },
   {
     "id": "H8",
@@ -245,7 +275,8 @@
     "claim": "Light and dark",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": false
+    "knownGap": false,
+    "note": "Light Home, dark Space seen"
   },
   {
     "id": "H9",
@@ -253,7 +284,8 @@
     "claim": "Warm canvas, serif, inset",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": false
+    "knownGap": false,
+    "note": "Seen; CSS:1"
   },
   {
     "id": "D1",
@@ -261,7 +293,8 @@
     "claim": "Real command/file",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": false
+    "knownGap": false,
+    "note": "File path seen; command not tested"
   },
   {
     "id": "D2",
@@ -269,7 +302,8 @@
     "claim": "Approve/Always/Decline",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": false
+    "knownGap": false,
+    "note": "Always depends on provider; RQ:93"
   },
   {
     "id": "D3",
@@ -277,7 +311,8 @@
     "claim": "Question chips",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": false
+    "knownGap": false,
+    "note": "Browser tests pass"
   },
   {
     "id": "D4",
@@ -285,7 +320,8 @@
     "claim": "Other…",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": false
+    "knownGap": false,
+    "note": "Browser tests pass"
   },
   {
     "id": "D5",
@@ -293,7 +329,8 @@
     "claim": "Answers go to agent",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": false
+    "knownGap": false,
+    "note": "Fake approval reached server"
   },
   {
     "id": "D6",
@@ -301,7 +338,8 @@
     "claim": "Reply sends to thread",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": true
+    "knownGap": true,
+    "note": "Declines instead; RQ:442"
   },
   {
     "id": "D7",
@@ -309,7 +347,8 @@
     "claim": "Same card in both places",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": false
+    "knownGap": false,
+    "note": "Seen on Home and Space"
   },
   {
     "id": "D8",
@@ -317,7 +356,8 @@
     "claim": "Sent, time, View",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": true
+    "knownGap": true,
+    "note": "Only a \"Handed off\" toast"
   },
   {
     "id": "D9",
@@ -325,7 +365,8 @@
     "claim": "Snooze and resolve icons",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": false
+    "knownGap": false,
+    "note": "Seen; not clicked"
   },
   {
     "id": "D10",
@@ -333,7 +374,8 @@
     "claim": "Dismiss reasons",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": true
+    "knownGap": true,
+    "note": "Live cards discard them; RQ:318"
   },
   {
     "id": "D11",
@@ -341,7 +383,8 @@
     "claim": "Optional note",
     "source": "feed",
     "baseline": "EMPTY",
-    "knownGap": true
+    "knownGap": true,
+    "note": "Feed cards only; DC:380"
   },
   {
     "id": "D12",
@@ -349,7 +392,8 @@
     "claim": "Reason reaches queue",
     "source": "feed",
     "baseline": "EMPTY",
-    "knownGap": true
+    "knownGap": true,
+    "note": "Feedback path off"
   },
   {
     "id": "D13",
@@ -357,7 +401,8 @@
     "claim": "Bounded ranking nudge",
     "source": "feed",
     "baseline": "EMPTY",
-    "knownGap": true
+    "knownGap": true,
+    "note": "DM:219; model half not built"
   },
   {
     "id": "D14",
@@ -365,7 +410,8 @@
     "claim": "Learning log",
     "source": "feed",
     "baseline": "MISSING",
-    "knownGap": true
+    "knownGap": true,
+    "note": "No receiver"
   },
   {
     "id": "D15",
@@ -373,7 +419,8 @@
     "claim": "Agents post stable IDs",
     "source": "feed",
     "baseline": "MISSING",
-    "knownGap": true
+    "knownGap": true,
+    "note": "No posting tool"
   },
   {
     "id": "D16",
@@ -381,7 +428,8 @@
     "claim": "Sweep finds missed asks",
     "source": "feed",
     "baseline": "MISSING",
-    "knownGap": true
+    "knownGap": true,
+    "note": "No sweep"
   },
   {
     "id": "D17",
@@ -389,7 +437,8 @@
     "claim": "Sweep checks replies",
     "source": "feed",
     "baseline": "MISSING",
-    "knownGap": true
+    "knownGap": true,
+    "note": "No sweep"
   },
   {
     "id": "D18",
@@ -397,7 +446,8 @@
     "claim": "Identity in code",
     "source": "feed",
     "baseline": "EMPTY",
-    "knownGap": true
+    "knownGap": true,
+    "note": "DM:153"
   },
   {
     "id": "D19",
@@ -405,7 +455,8 @@
     "claim": "Resolved stays gone 7 days",
     "source": "feed",
     "baseline": "EMPTY",
-    "knownGap": true
+    "knownGap": true,
+    "note": "DM:105"
   },
   {
     "id": "D20",
@@ -413,7 +464,8 @@
     "claim": ".65/.55/.45 thresholds",
     "source": "feed",
     "baseline": "EMPTY",
-    "knownGap": true
+    "knownGap": true,
+    "note": "DM:176"
   },
   {
     "id": "D21",
@@ -421,7 +473,8 @@
     "claim": "Code ranking",
     "source": "feed",
     "baseline": "EMPTY",
-    "knownGap": true
+    "knownGap": true,
+    "note": "DM:219"
   },
   {
     "id": "D22",
@@ -429,7 +482,8 @@
     "claim": "Confirm instruction first",
     "source": "feed",
     "baseline": "EMPTY",
-    "knownGap": true
+    "knownGap": true,
+    "note": "DC:364"
   },
   {
     "id": "D23",
@@ -437,7 +491,8 @@
     "claim": "\"Mine to do\" records only",
     "source": "feed",
     "baseline": "EMPTY",
-    "knownGap": true
+    "knownGap": true,
+    "note": "Browser test passes"
   },
   {
     "id": "D24",
@@ -445,7 +500,8 @@
     "claim": "Draft styling",
     "source": "feed",
     "baseline": "EMPTY",
-    "knownGap": true
+    "knownGap": true,
+    "note": "DC:297"
   },
   {
     "id": "D25",
@@ -453,7 +509,8 @@
     "claim": "Tests replay real data",
     "source": "feed",
     "baseline": "MISSING",
-    "knownGap": true
+    "knownGap": true,
+    "note": "Synthetic fixtures only"
   },
   {
     "id": "S1",
@@ -461,7 +518,8 @@
     "claim": "Lineage grouping",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": false
+    "knownGap": false,
+    "note": "M:203; tests pass"
   },
   {
     "id": "S2",
@@ -469,7 +527,8 @@
     "claim": "Leads from pins and names",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": true
+    "knownGap": true,
+    "note": "Pins only; M:188"
   },
   {
     "id": "S3",
@@ -477,7 +536,8 @@
     "claim": "Header icon/title/chips",
     "source": "plain",
     "baseline": "MATCH",
-    "knownGap": false
+    "knownGap": false,
+    "note": "Seen"
   },
   {
     "id": "S4",
@@ -485,7 +545,8 @@
     "claim": "Six tabs with counts",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": true
+    "knownGap": true,
+    "note": "No Automations count"
   },
   {
     "id": "S5",
@@ -493,7 +554,8 @@
     "claim": "Lead's catch-up",
     "source": "feed",
     "baseline": "PARTIAL",
-    "knownGap": true
+    "knownGap": true,
+    "note": "Fallback exists; showed blank; WD:910"
   },
   {
     "id": "S6",
@@ -501,7 +563,8 @@
     "claim": "Waiting cards in Space",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": false
+    "knownGap": false,
+    "note": "Seen"
   },
   {
     "id": "S7",
@@ -509,7 +572,8 @@
     "claim": "Chats: Lead/machine/age",
     "source": "plain",
     "baseline": "MATCH",
-    "knownGap": false
+    "knownGap": false,
+    "note": "Seen"
   },
   {
     "id": "S8",
@@ -517,7 +581,8 @@
     "claim": "PR diff size + checks",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": true
+    "knownGap": true,
+    "note": "No checks; WD:1025"
   },
   {
     "id": "S9",
@@ -525,7 +590,8 @@
     "claim": "Paste file",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": false
+    "knownGap": false,
+    "note": "Seen"
   },
   {
     "id": "S10",
@@ -533,7 +599,8 @@
     "claim": "Drop file",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": false
+    "knownGap": false,
+    "note": "Not dropped"
   },
   {
     "id": "S11",
@@ -541,7 +608,8 @@
     "claim": "+ picker",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": false
+    "knownGap": false,
+    "note": "Button seen; picker not opened"
   },
   {
     "id": "S12",
@@ -549,7 +617,8 @@
     "claim": "Removable thumbnails",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": false
+    "knownGap": false,
+    "note": "Seen; not removed"
   },
   {
     "id": "S13",
@@ -557,7 +626,8 @@
     "claim": "T3 upload pipeline",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": false
+    "knownGap": false,
+    "note": "File reached the draft; not sent"
   },
   {
     "id": "S14",
@@ -565,7 +635,8 @@
     "claim": "Survives rollover",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": false
+    "knownGap": false,
+    "note": "Space is the T3 project"
   },
   {
     "id": "S15",
@@ -573,7 +644,8 @@
     "claim": "Old lead leaves list",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": true
+    "knownGap": true,
+    "note": "Stays until settled; M:270"
   },
   {
     "id": "S16",
@@ -581,7 +653,8 @@
     "claim": "Meetings",
     "source": "feed",
     "baseline": "EMPTY",
-    "knownGap": true
+    "knownGap": true,
+    "note": "\"Meetings are unavailable.\""
   },
   {
     "id": "S17",
@@ -589,7 +662,8 @@
     "claim": "Pinned docs",
     "source": "feed",
     "baseline": "EMPTY",
-    "knownGap": true
+    "knownGap": true,
+    "note": "\"Files are unavailable.\""
   },
   {
     "id": "S18",
@@ -597,7 +671,8 @@
     "claim": "Media grid",
     "source": "feed",
     "baseline": "EMPTY",
-    "knownGap": true
+    "knownGap": true,
+    "note": "SpaceFiles.tsx:50"
   },
   {
     "id": "S19",
@@ -605,7 +680,8 @@
     "claim": "Recent changes + Open diff",
     "source": "feed",
     "baseline": "MISSING",
-    "knownGap": true
+    "knownGap": true,
+    "note": "No code found"
   },
   {
     "id": "S20",
@@ -613,7 +689,8 @@
     "claim": "Inline previews",
     "source": "feed",
     "baseline": "EMPTY",
-    "knownGap": true
+    "knownGap": true,
+    "note": "SpaceFilePreview.tsx"
   },
   {
     "id": "S21",
@@ -621,7 +698,8 @@
     "claim": "Type filter",
     "source": "feed",
     "baseline": "EMPTY",
-    "knownGap": true
+    "knownGap": true,
+    "note": "SpaceFiles.tsx:146"
   },
   {
     "id": "S22",
@@ -629,7 +707,8 @@
     "claim": "All-Spaces page",
     "source": "plain",
     "baseline": "MATCH",
-    "knownGap": false
+    "knownGap": false,
+    "note": "Seen"
   },
   {
     "id": "S23",
@@ -637,7 +716,8 @@
     "claim": "Automations tab",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": false
+    "knownGap": false,
+    "note": "Seen, no tasks"
   },
   {
     "id": "U1",
@@ -645,7 +725,8 @@
     "claim": "Seven tabs, counts, alerts",
     "source": "feed",
     "baseline": "PARTIAL",
-    "knownGap": true
+    "knownGap": true,
+    "note": "Alerts on Wallets only; PP:374"
   },
   {
     "id": "U2",
@@ -653,7 +734,8 @@
     "claim": "Time + Refresh",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": true
+    "knownGap": true,
+    "note": "Refresh only appears on All and Devices"
   },
   {
     "id": "U3",
@@ -661,7 +743,8 @@
     "claim": "Phone",
     "source": "feed",
     "baseline": "EMPTY",
-    "knownGap": true
+    "knownGap": true,
+    "note": "Offline; PR:10"
   },
   {
     "id": "U4",
@@ -669,7 +752,8 @@
     "claim": "Simulators across machines",
     "source": "plain",
     "baseline": "MATCH",
-    "knownGap": false
+    "knownGap": false,
+    "note": "No devices in the copy"
   },
   {
     "id": "U5",
@@ -677,7 +761,8 @@
     "claim": "Holder opens thread",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": false
+    "knownGap": false,
+    "note": "PP:60"
   },
   {
     "id": "U6",
@@ -685,7 +770,8 @@
     "claim": "Device ledger",
     "source": "feed",
     "baseline": "EMPTY",
-    "knownGap": true
+    "knownGap": true,
+    "note": "Offline; PR:34"
   },
   {
     "id": "U7",
@@ -693,7 +779,8 @@
     "claim": "Spend/tokens/share",
     "source": "plain",
     "baseline": "MATCH",
-    "knownGap": false
+    "knownGap": false,
+    "note": "Only \"Loading usage\" seen"
   },
   {
     "id": "U8",
@@ -701,7 +788,8 @@
     "claim": "Requests vs cap",
     "source": "feed",
     "baseline": "EMPTY",
-    "knownGap": true
+    "knownGap": true,
+    "note": "Offline; PR:288"
   },
   {
     "id": "U9",
@@ -709,7 +797,8 @@
     "claim": "Top models by route",
     "source": "feed",
     "baseline": "PARTIAL",
-    "knownGap": true
+    "knownGap": true,
+    "note": "By provider"
   },
   {
     "id": "U10",
@@ -717,7 +806,8 @@
     "claim": "Errors grouped by key",
     "source": "feed",
     "baseline": "EMPTY",
-    "knownGap": true
+    "knownGap": true,
+    "note": "Offline; PR:276"
   },
   {
     "id": "U11",
@@ -725,7 +815,8 @@
     "claim": "Gateway filter",
     "source": "feed",
     "baseline": "EMPTY",
-    "knownGap": true
+    "knownGap": true,
+    "note": "PR:263"
   },
   {
     "id": "U12",
@@ -733,7 +824,8 @@
     "claim": "8-char fingerprints",
     "source": "feed",
     "baseline": "EMPTY",
-    "knownGap": true
+    "knownGap": true,
+    "note": "Enforced in pulseFeed.ts"
   },
   {
     "id": "U13",
@@ -741,7 +833,8 @@
     "claim": "Site rows + sparkline",
     "source": "feed",
     "baseline": "EMPTY",
-    "knownGap": true
+    "knownGap": true,
+    "note": "Monogram only; PR:131"
   },
   {
     "id": "U14",
@@ -749,7 +842,8 @@
     "claim": "Analytics totals",
     "source": "feed",
     "baseline": "EMPTY",
-    "knownGap": true
+    "knownGap": true,
+    "note": "PR:103"
   },
   {
     "id": "U15",
@@ -757,7 +851,8 @@
     "claim": "Quiet sites collapse",
     "source": "feed",
     "baseline": "EMPTY",
-    "knownGap": true
+    "knownGap": true,
+    "note": "PR:153"
   },
   {
     "id": "U16",
@@ -765,7 +860,8 @@
     "claim": "Favicons leak to Google",
     "source": "feed",
     "baseline": "BETTER",
-    "knownGap": false
+    "knownGap": false,
+    "note": "Pulse makes no favicon request; PR:136"
   },
   {
     "id": "U17",
@@ -773,7 +869,8 @@
     "claim": "Low-credit alerts",
     "source": "feed",
     "baseline": "EMPTY",
-    "knownGap": true
+    "knownGap": true,
+    "note": "\"Credit balances offline\""
   },
   {
     "id": "U18",
@@ -781,7 +878,8 @@
     "claim": "Subscriptions fold",
     "source": "feed",
     "baseline": "EMPTY",
-    "knownGap": true
+    "knownGap": true,
+    "note": "Fold seen, no data"
   },
   {
     "id": "U19",
@@ -789,7 +887,8 @@
     "claim": "Service crash flags",
     "source": "feed",
     "baseline": "EMPTY",
-    "knownGap": true
+    "knownGap": true,
+    "note": "Offline"
   },
   {
     "id": "U20",
@@ -797,7 +896,8 @@
     "claim": "Shared collapsible row",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": true
+    "knownGap": true,
+    "note": "Plain browser folds"
   },
   {
     "id": "U21",
@@ -805,7 +905,8 @@
     "claim": "Machines tab",
     "source": "plain",
     "baseline": "MATCH",
-    "knownGap": false
+    "knownGap": false,
+    "note": "One machine connected"
   },
   {
     "id": "U22",
@@ -813,7 +914,8 @@
     "claim": "Shipping",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": true
+    "knownGap": true,
+    "note": "Only chat-linked PRs"
   },
   {
     "id": "C1",
@@ -821,7 +923,8 @@
     "claim": "Theme-editor iMessage theme",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": true
+    "knownGap": true,
+    "note": "Hard-coded in CSS"
   },
   {
     "id": "C2",
@@ -829,7 +932,8 @@
     "claim": "Canvas holds under custom theme",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": false
+    "knownGap": false,
+    "note": "Not tried with one"
   },
   {
     "id": "C3",
@@ -837,7 +941,8 @@
     "claim": "Tails match canvas",
     "source": "plain",
     "baseline": "PARTIAL",
-    "knownGap": false
+    "knownGap": false,
+    "note": "Seen in dark"
   },
   {
     "id": "C4",
@@ -845,6 +950,7 @@
     "claim": "Spaces breadcrumb",
     "source": "plain",
     "baseline": "MISSING",
-    "knownGap": true
+    "knownGap": true,
+    "note": "Shows the project; opens a new thread"
   }
 ]
