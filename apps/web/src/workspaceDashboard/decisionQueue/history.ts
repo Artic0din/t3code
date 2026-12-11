@@ -161,17 +161,27 @@ export async function flushDecisionFeedback(
 ): Promise<UnsentFeedback> {
   async function send() {
     const held = new Set<string>();
-    const refused: string[] = [];
+    const refused = new Map<string, string>();
     for (const item of waitingFeedback(storage)) {
       // A card's answers stay in order, because the feed's last one wins.
       if (held.has(item.cardId)) continue;
       const result = await postDecisionFeedback(path, origin, item, signal, request);
       if (result === "offline") break;
-      if (result === "saved") storage.removeItem(feedbackPrefix + item.eventId);
-      if (result === "refused") refused.push(item.eventId);
-      if (result === "failed") held.add(item.cardId);
+      if (result === "failed") {
+        held.add(item.cardId);
+        continue;
+      }
+      // A newer answer to the card replaces one the feed won't take.
+      const replaced = refused.get(item.cardId);
+      if (replaced) storage.removeItem(feedbackPrefix + replaced);
+      refused.delete(item.cardId);
+      if (result === "refused") refused.set(item.cardId, item.eventId);
+      else storage.removeItem(feedbackPrefix + item.eventId);
     }
-    return { unsaved: waitingFeedback(storage).length - refused.length, refused };
+    return {
+      unsaved: waitingFeedback(storage).length - refused.size,
+      refused: [...refused.values()],
+    };
   }
   // One window sends at a time, so no answer goes out twice.
   return globalThis.navigator?.locks

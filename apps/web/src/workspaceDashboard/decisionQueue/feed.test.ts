@@ -238,13 +238,10 @@ describe("disposition history", () => {
     queueDecisionFeedback(storage, decisionFeedback(other));
     storage.setItem("t3.workspace.decision-feedback.v1.broken", "{");
     for (const [status, posted] of [
-      // This one may still get through, so what came after it on the same card has to wait.
+      // It may still get through, so what came after it on the same card has to wait.
       [401, ["dismissed", "other"]],
       [403, ["dismissed"]],
       [500, ["dismissed"]],
-      // This one never will.
-      [400, ["dismissed", "restored"]],
-      [409, ["dismissed"]],
     ] as const) {
       const ids: string[] = [];
       const request = vi.fn<typeof fetch>().mockImplementation(async (_, init) => {
@@ -254,13 +251,31 @@ describe("disposition history", () => {
       });
       const left = await flushDecisionFeedback(storage, "/feedback", origin, signal, request);
       expect(ids).toEqual(posted);
-      expect(left).toEqual(
-        status === 400 || status === 409
-          ? { unsaved: 0, refused: ["dismissed"] }
-          : { unsaved: 2, refused: [] },
-      );
+      expect(left).toEqual({ unsaved: 2, refused: [] });
     }
-    expect(waitingAnswers(storage)).toEqual([dismissed]);
+  });
+
+  it("keeps an answer the feed will never accept until there is a newer one", async () => {
+    const storage = decisionStorageFixture();
+    const statuses: Record<string, number> = { dismissed: 400, snoozed: 409, restored: 200 };
+    const request = vi
+      .fn<typeof fetch>()
+      .mockImplementation(async (_, init) =>
+        Response.json(
+          { version: 1, result: "created" },
+          { status: statuses[JSON.parse(String(init?.body)).eventId] ?? 500 },
+        ),
+      );
+    const flush = () => flushDecisionFeedback(storage, "/feedback", origin, signal, request);
+    queueDecisionFeedback(storage, decisionFeedback(dismissed));
+    queueDecisionFeedback(storage, decisionFeedback({ ...dismissed, eventId: "x", cardId: "x" }));
+    expect(await flush()).toEqual({ unsaved: 1, refused: ["dismissed"] });
+    const snoozed = { ...base, eventId: "snoozed", type: "snoozed", until: fixtureNow } as const;
+    queueDecisionFeedback(storage, decisionFeedback({ ...snoozed, at: fixtureNow + 1 }));
+    expect(await flush()).toEqual({ unsaved: 1, refused: ["snoozed"] });
+    queueDecisionFeedback(storage, restoredFeedback(dismissed, fixtureNow + 2, "restored"));
+    expect(await flush()).toEqual({ unsaved: 1, refused: [] });
+    expect(waitingAnswers(storage)).toMatchObject([{ eventId: "x" }]);
   });
 
   it("applies answers given on another device, where the last one the feed got wins", () => {

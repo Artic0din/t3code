@@ -35,7 +35,8 @@ export function useSpaceResources(
     const current = url;
     let retry: number | undefined;
     async function read(path: string) {
-      const source = spaceFeedUrl(path, await feedOrigin(), project, repository);
+      const origin = await feedOrigin();
+      const source = origin === null ? null : spaceFeedUrl(path, origin, project, repository);
       const data = source ? await loadSpaceResources(source, project, controller.signal) : null;
       if (controller.signal.aborted) return;
       setResult({ url: current, data });
