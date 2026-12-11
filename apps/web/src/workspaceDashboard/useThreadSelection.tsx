@@ -1,6 +1,6 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Workspace dashboard copy is English-only. */
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import {
   isAtomCommandInterrupted,
   settlePromise,
@@ -32,9 +32,33 @@ import type { useThreadShortcuts } from "./useThreadShortcuts";
 type Action = "settle" | "archive" | "delete";
 type Result = AtomCommandResult<unknown, unknown> | null;
 
-/** Selecting several of the sidebar's chats, listed here in order, and acting on them together. */
+/** The sidebar's chats in order, without those in a collapsed section. */
+function keysOnScreen() {
+  const rows = document.querySelectorAll<HTMLElement>(
+    "[data-workspace-home-rail] [data-thread-item]",
+  );
+  return [...rows].filter((row) => row.checkVisibility()).map((row) => row.dataset.threadItem!);
+}
+
+function selectedOnScreen() {
+  const { selectedThreadKeys } = useThreadSelectionStore.getState();
+  return keysOnScreen().filter((key) => selectedThreadKeys.has(key));
+}
+
+let isActing = false;
+/** Another press while one action is being confirmed or carried out does nothing. */
+async function oneAtATime(act: () => Promise<void>) {
+  if (isActing) return;
+  isActing = true;
+  try {
+    await act();
+  } finally {
+    isActing = false;
+  }
+}
+
+/** Selecting several of the sidebar's chats and acting on them together. */
 export function useThreadSelection(
-  chats: ReadonlyMap<string, ScopedThreadRef>,
   openKey: string | null,
   { settleQuietly }: ReturnType<typeof useThreadShortcuts>,
 ) {
@@ -48,9 +72,10 @@ export function useThreadSelection(
     event.preventDefault();
     event.stopPropagation();
     const selection = useThreadSelectionStore.getState();
-    const start = openKey !== null && chats.has(openKey) ? openKey : null;
+    const keys = keysOnScreen();
+    const start = openKey !== null && keys.includes(openKey) ? openKey : null;
     if (toggles) selection.toggleThread(threadKey(ref), start);
-    else selection.rangeSelectTo(threadKey(ref), [...chats.keys()], start);
+    else selection.rangeSelectTo(threadKey(ref), keys, start);
   });
 
   async function archive(ref: ScopedThreadRef): Promise<Result> {
@@ -63,6 +88,8 @@ export function useThreadSelection(
     const failed: { readonly key: string; readonly text: string }[] = [];
     async function act(ref: ScopedThreadRef, send: () => Promise<Result>) {
       const key = threadKey(ref);
+      // Another machine may have archived or removed it since it was picked.
+      if (!selectedOnScreen().includes(key)) return null;
       const title = readThreadShell(ref)?.title ?? "Thread";
       const result = await send();
       if (result?._tag === "Success") useThreadSelectionStore.getState().removeFromSelection([key]);
@@ -103,10 +130,7 @@ export function useThreadSelection(
     async (position: { readonly x: number; readonly y: number }, source: ContextMenuSource) => {
       const api = readLocalApi();
       if (!api) return;
-      const { selectedThreadKeys } = useThreadSelectionStore.getState();
-      const selected = [...chats].flatMap(([key, ref]) =>
-        selectedThreadKeys.has(key) ? [ref] : [],
-      );
+      const selected = selectedOnScreen().map(parseThreadKey);
       const unsettled = selected.filter(
         (ref) => readThreadShell(ref)?.settledOverride !== "settled",
       );
@@ -138,19 +162,24 @@ export function useThreadSelection(
       );
       if (clicked._tag === "Failure" || clicked.value === null) return;
       const action = clicked.value;
-      if (action === "settle") return run(action, unsettled);
-      if (action === "archive" ? confirmArchive : confirmDelete) {
-        const confirmed = await settlePromise(() =>
-          action === "archive"
-            ? api.dialogs.confirm(`Archive ${threads(selected.length)}?`)
-            : api.dialogs.confirm(
-                `Delete ${threads(selected.length)}?\nThis permanently clears conversation history for these threads.`,
-                { variant: "destructive" },
-              ),
-        );
-        if (confirmed._tag === "Failure" || !confirmed.value) return;
-      }
-      await run(action, selected);
+      await oneAtATime(async () => {
+        if (action === "settle") return run(action, unsettled);
+        const stillSelected = new Set(selectedOnScreen());
+        const refs = selected.filter((ref) => stillSelected.has(threadKey(ref)));
+        if (refs.length === 0) return;
+        if (action === "archive" ? confirmArchive : confirmDelete) {
+          const confirmed = await settlePromise(() =>
+            action === "archive"
+              ? api.dialogs.confirm(`Archive ${threads(refs.length)}?`)
+              : api.dialogs.confirm(
+                  `Delete ${threads(refs.length)}?\nThis permanently clears conversation history for these threads.`,
+                  { variant: "destructive" },
+                ),
+          );
+          if (confirmed._tag === "Failure" || !confirmed.value) return;
+        }
+        await run(action, refs);
+      });
     },
   );
 

@@ -94,6 +94,7 @@ export function useThreadMenu(ref: ScopedThreadRef, onRename?: () => void) {
   return {
     /** For the thread's row: selecting it, right-click, and the keyboard's menu key. */
     rowProps: {
+      "data-thread-item": key,
       "data-selected": isSelected || undefined,
       onClick: (event: MouseEvent) => clickRow(event, ref),
       onContextMenu: (event: MouseEvent) => {

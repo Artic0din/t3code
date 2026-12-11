@@ -126,7 +126,7 @@ async function openApp({
     acceptCommands: true,
     holdCommand: hold,
   });
-  const feeds = { groups, fault: null as null | "offline" | 403 | 404 };
+  const feeds = { groups, fault: null as null | "offline" | "read-only" | 403 | 404 };
   const otherFetch = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
     const { pathname } = new URL(
@@ -137,8 +137,10 @@ async function openApp({
       return friday ? Response.json(friday) : new Response(null, { status: 404 });
     if (pathname !== "/v1/space-groups") return otherFetch(input, init);
     if (feeds.fault === "offline") throw new TypeError("offline");
-    if (feeds.fault) return new Response(null, { status: feeds.fault });
+    if (feeds.fault && feeds.fault !== "read-only")
+      return new Response(null, { status: feeds.fault });
     if (init?.method !== "POST") return Response.json(feeds.groups);
+    if (feeds.fault) return new Response(null, { status: 403 });
     const sent = JSON.parse(String(init.body)) as typeof groups;
     if (sent.revision !== feeds.groups.revision)
       return Response.json({ current: feeds.groups }, { status: 409 });
@@ -428,6 +430,16 @@ it("says when group edits are only on this machine, and only then", async () => 
   app.feeds.fault = null;
   await sync(() => expect(here.elements()).toHaveLength(0));
   expect(app.feeds.groups.groups.map(({ name }) => name)).toEqual(["Clients", "Garden"]);
+
+  // The feed is reset, and refuses to have the groups put back on it.
+  app.feeds.groups = { version: 1, revision: 0, groups: [] };
+  app.feeds.fault = "read-only";
+  await sync(() => expect(refused.elements()).toHaveLength(1));
+  await spaceGroups.sync();
+  app.feeds.fault = null;
+  await tryAgain.click();
+  await expect.element(refused).not.toBeInTheDocument();
+  expect(app.feeds.groups.groups.map(({ name }) => name)).toEqual(["Clients", "Garden"]);
 });
 
 it("names a new group from a Space's menu, from the keyboard", async () => {
@@ -566,11 +578,12 @@ it("moves on from settled chats past those that settled by themselves", async ()
   });
   await vi.waitFor(() => expect(app.recents()).toEqual(["Open chat", "Also chat", "Done chat"]));
   // The open chat settles while the other is still on its way.
+  const late = Promise.withResolvers<{ readonly sequence: number }>();
   using _ = answerRpc(
     ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
     (command: { readonly threadId: ThreadId }) =>
       command.threadId !== open.id
-        ? Effect.never
+        ? Effect.promise(() => late.promise)
         : Effect.promise(async () => {
             const done = { settledOverride: "settled", settledAt: day("03") } as const;
             await serve([atlasLead, chat("Open chat", "parked-1", done), also, settled]);
@@ -583,10 +596,16 @@ it("moves on from settled chats past those that settled by themselves", async ()
   await row.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Settle (2)" }).click();
   await vi.waitFor(() => expect(app.path()).toBe(threadPath(atlasLead.id)));
+  late.resolve({ sequence: server.sequence });
 });
 
 const several = (id: string) =>
   ["Ash", "Birch", "Cedar"].map((title) => chat(title, `${id}-${title}`));
+/** The chats that commands of this type went to, in order. */
+const sentTo = (type: string) =>
+  dispatchedCommands().flatMap((command) =>
+    command.type === type && "threadId" in command ? [command.threadId] : [],
+  );
 
 it("selects several chats with Cmd and Shift, until Escape or a plain click", async () => {
   await using app = await openApp({ threads: several("select") });
@@ -625,10 +644,7 @@ it.each([
     settings: { confirmThreadArchive: true, confirmThreadDelete: true },
   });
   const row = (name: string) => app.section("Recents").getByRole("link", { name });
-  const sent = () =>
-    dispatchedCommands().flatMap((command) =>
-      command.type === wanted.type && "threadId" in command ? [command.threadId] : [],
-    );
+  const sent = () => sentTo(wanted.type);
   await row("Ash").click({ modifiers: ["ControlOrMeta"] });
   await row("Birch").click({ modifiers: ["ControlOrMeta"] });
   const choose = async (answer: "Cancel" | "Confirm") => {
@@ -653,4 +669,101 @@ it.each([
   await row("Birch").click({ button: "right" });
   await expect.element(page.getByRole("menuitem", { name: `${wanted.action} (1)` })).toBeVisible();
   await userEvent.keyboard("{Escape}");
+});
+
+it("selects and acts on no chat that is off screen", async () => {
+  await using app = await openApp({
+    threads: [
+      ...several("shown"),
+      chat("Ship it", "shown-waiting", { pendingRuntimeRequest: summary("ok", "command") }),
+      chat("Done chat", "shown-done", { settledOverride: "settled", settledAt: day("02") }),
+    ],
+  });
+  const row = (name: string | RegExp) => app.sidebar.getByRole("link", { name });
+  await app.sidebar.getByRole("button", { name: "Show more" }).click();
+  await row("Done chat").click({ modifiers: ["ControlOrMeta"] });
+  await app.sidebar.getByRole("button", { name: "Show less" }).click();
+  await row(/Ship it/).click({ modifiers: ["ControlOrMeta"] });
+  await app.sidebar.getByText(/^Needs me/).click();
+  await expect.element(row(/Ship it/)).not.toBeInTheDocument();
+
+  await row("Birch").click({ modifiers: ["Shift"] });
+  await expect.element(row("Birch")).toHaveAttribute("data-selected");
+  await expect.element(row("Ash")).not.toHaveAttribute("data-selected");
+  await row("Birch").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Delete (1)" }).click();
+  await vi.waitFor(() => expect(sentTo("thread.delete")).toEqual(["shown-Birch"]));
+});
+
+it.each([
+  { action: "Archive", type: "thread.archive" },
+  { action: "Delete", type: "thread.delete" },
+])("$action leaves out a chat another machine took away first", async ({ action, type }) => {
+  const id = `taken-${type}`;
+  const threads = several(id);
+  await using app = await openApp({
+    threads,
+    hold: (command) => command.type === type,
+    settings: { confirmThreadArchive: true, confirmThreadDelete: true },
+  });
+  const row = (name: string) => app.section("Recents").getByRole("link", { name });
+  // A menu or dialog hides the rows' roles.
+  const title = (name: string) => page.getByText(name, { exact: true });
+  for (const name of ["Ash", "Birch", "Cedar"])
+    await row(name).click({ modifiers: ["ControlOrMeta"] });
+  await row("Ash").click({ button: "right" });
+  const item = page.getByRole("menuitem", { name: `${action} (3)` });
+  await expect.element(item).toBeVisible();
+  await serve(threads.slice(0, 2));
+  await expect.element(title("Cedar")).not.toBeInTheDocument();
+  await item.click();
+
+  const dialog = page.getByRole("alertdialog");
+  await expect.element(dialog.getByText(`${action} 2 threads?`)).toBeVisible();
+  await expect.element(title("Birch")).toBeInTheDocument();
+  await serve([threads[0]!, chat("Birch", `${id}-Birch`, { archivedAt: day("04") })]);
+  await expect.element(title("Birch")).not.toBeInTheDocument();
+  await dialog.getByRole("button", { name: "Confirm" }).click();
+  await vi.waitFor(() => expect(sentTo(type)).toContain(`${id}-Ash`));
+  await rejectPendingCommand("Not now");
+  await expect.element(page.getByText("Ash: Not now")).toBeVisible();
+  expect(sentTo(type)).toEqual([`${id}-Ash`]);
+});
+
+it("runs one bulk action at a time, and lets a failed one be tried again", async () => {
+  const threads = several("one");
+  await using app = await openApp({
+    threads,
+    hold: (command) =>
+      command.type === "thread.delete" && "threadId" in command && command.threadId === "one-Ash",
+    settings: { confirmThreadDelete: true },
+  });
+  const row = (name: string) => app.section("Recents").getByRole("link", { name });
+  const dialog = page.getByRole("alertdialog");
+  const choose = async (name: string, count: number) => {
+    await row(name).click({ button: "right" });
+    await page.getByRole("menuitem", { name: `Delete (${count})` }).click();
+  };
+  for (const name of ["Ash", "Birch", "Cedar"])
+    await row(name).click({ modifiers: ["ControlOrMeta"] });
+  await choose("Cedar", 3);
+  await dialog.getByRole("button", { name: "Confirm" }).click();
+  await vi.waitFor(() => expect(sentTo("thread.delete")).toEqual(["one-Ash"]));
+  await expect.element(dialog).not.toBeInTheDocument();
+
+  await choose("Cedar", 2);
+  await serve(threads.filter(({ title }) => title !== "Birch"));
+  await expect.element(page.getByText("Birch", { exact: true })).not.toBeInTheDocument();
+  await rejectPendingCommand("Not now");
+  await expect.element(page.getByText("Ash: Not now")).toBeVisible();
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(sentTo("thread.delete")).toEqual(["one-Ash", "one-Cedar"]);
+
+  await choose("Ash", 1);
+  await dialog.getByRole("button", { name: "Confirm" }).click();
+  await vi.waitFor(() =>
+    expect(sentTo("thread.delete")).toEqual(["one-Ash", "one-Cedar", "one-Ash"]),
+  );
+  await rejectPendingCommand("Still not now");
+  await expect.element(page.getByText("Ash: Still not now")).toBeVisible();
 });

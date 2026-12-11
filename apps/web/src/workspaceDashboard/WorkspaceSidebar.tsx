@@ -215,12 +215,7 @@ function RailSections({ routeReveal }: { readonly routeReveal: SidebarRouteRevea
     rows.set(threadKey(ref), { key: threadKey(ref), ref });
   for (const row of recentRows) rows.set(row.key, row);
   const shortcuts = useThreadShortcuts([...rows.values()], recentRows, open);
-  const chats = [...workspace.waiting.map(({ ref }) => ref), ...recentRefs];
-  const selection = useThreadSelection(
-    new Map(chats.map((ref) => [threadKey(ref), ref])),
-    open.rowKey,
-    shortcuts,
-  );
+  const selection = useThreadSelection(open.rowKey, shortcuts);
 
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const jumpLabels = new Map<string, string>();
