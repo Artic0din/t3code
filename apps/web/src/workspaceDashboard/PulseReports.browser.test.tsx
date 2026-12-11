@@ -1,7 +1,8 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../test/render";
+import styles from "./pulse.module.css";
 import {
   AnalyticsReport,
   GatewayReport,
@@ -256,6 +257,36 @@ it("U18: folds subscriptions behind a counted row", async () => {
   const plan = screen.getByRole("link", { name: "Plan" });
   await expect.element(plan).toHaveAttribute("href", "https://example.test/plan");
   await expect.element(plan).toHaveAttribute("target", "_blank");
+});
+
+it("U18: lays subscriptions and site visits out for a 375 px screen", async () => {
+  const before = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(375, 800);
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(before.width, before.height),
+  };
+  const subscription = (name: string) => ({
+    name,
+    description: "A subscription with a longer description",
+    billingUrl: "https://example.test/plan",
+  });
+  await using screen = await render(
+    <div className={styles["pulse-canvas"]}>
+      <div className={styles["pulse-surface"]}>
+        <WalletReport subscriptions={[subscription("First plan"), subscription("Second plan")]} />
+      </div>
+      <div className={styles["pulse-surface"]}>
+        <AnalyticsReport sites={sites} />
+      </div>
+    </div>,
+    { router: false }, // No navigation.
+  );
+  await screen.getByRole("button", { name: /^Subscriptions/ }).click();
+  await expect.element(screen.getByText("First plan")).toBeVisible();
+  const grid = screen.container.querySelector(`.${styles["pulse-subscriptions"]}`)!;
+  expect(getComputedStyle(grid).gridTemplateColumns.split(" ")).toHaveLength(1);
+  const visits = screen.container.querySelector(`.${styles["pulse-visits"]}`)!;
+  expect(getComputedStyle(visits).minWidth).toBe("0px");
 });
 
 it("U8: shows requests against a daily cap", async () => {

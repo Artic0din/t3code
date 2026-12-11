@@ -314,20 +314,6 @@ header + .pulse-canvas > .pulse-content {
   border-width: 2px;
   box-shadow: 0 4px 10px #0003;
 }
-@media (max-width: 700px) {
-  .pulse-content {
-    padding: 24px 16px 60px;
-  }
-  .pulse-row {
-    flex-wrap: wrap;
-  }
-  .pulse-visits {
-    min-width: 0;
-  }
-  .pulse-subscriptions {
-    grid-template-columns: 1fr;
-  }
-}
 .pulse-row:has(> .pulse-spark) {
   min-height: 58px;
 }
@@ -455,4 +441,20 @@ header + .pulse-canvas > .pulse-content {
 
 .pulse-disclosure button:focus-visible {
   outline-offset: -2px;
+}
+
+/* Last, so these win over the wide rules above. */
+@media (max-width: 700px) {
+  .pulse-content {
+    padding: 24px 16px 60px;
+  }
+  .pulse-row {
+    flex-wrap: wrap;
+  }
+  .pulse-visits {
+    min-width: 0;
+  }
+  .pulse-subscriptions {
+    grid-template-columns: 1fr;
+  }
 }
