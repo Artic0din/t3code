@@ -1,0 +1,38 @@
+[data-workspace-chat] {
+  --chat-canvas: var(--workspace-canvas);
+}
+
+/* Imported theme CSS is adopted after the app's stylesheet. Keep the canvas on these surfaces. */
+[data-workspace-home] [data-workspace-home-canvas],
+[data-workspace-chat] > [data-slot="sidebar-inset"],
+[data-workspace-chat]
+  :is([data-chat-header], [data-chat-column], [data-workspace-area="conversation"]) {
+  --background: var(--workspace-canvas) !important;
+  background-color: var(--workspace-canvas) !important;
+  background-image: none !important;
+}
+
+@media (min-width: 768px) {
+  [data-workspace-chat][data-workspace-home] > [data-slot="sidebar-inset"] {
+    border-color: var(--workspace-canvas-border);
+  }
+}
+
+[data-workspace-chat-crumb] {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  align-items: center;
+  gap: 6px;
+  padding-block: 4px;
+  border-radius: 4px;
+}
+
+[data-workspace-chat-crumb]:hover {
+  color: var(--foreground);
+}
+
+[data-workspace-chat-crumb]:focus-visible {
+  outline: 2px solid var(--contrast-ring);
+  outline-offset: -2px;
+}

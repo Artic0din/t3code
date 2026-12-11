@@ -1,5 +1,6 @@
 @import "./workspace-theme.css";
 @import "./workspace-home.css";
+@import "./workspace-chat.css";
 @import "./workspace-rows.css";
 @import "./workspace-cards.css";
 @import "./workspace-composer.css";
