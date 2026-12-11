@@ -47,6 +47,8 @@ export interface Space {
   readonly copies: readonly EnvironmentProject[];
   readonly pinned: boolean;
   readonly lead: WorkspaceThread | null;
+  /** Leads that `lead` replaced. */
+  readonly retiredLeads: readonly WorkspaceThread[];
   readonly leadChildren: readonly WorkspaceThread[];
   readonly otherChats: readonly WorkspaceThread[];
   readonly waiting: readonly RequestNominee[];
@@ -61,7 +63,7 @@ export interface Space {
   readonly quiet: boolean;
 }
 
-interface Workspace {
+export interface Workspace {
   readonly spaces: readonly Space[];
   readonly running: readonly WorkspaceThread[];
   readonly waiting: readonly RequestNominee[];
@@ -78,6 +80,21 @@ function parentRef(thread: EnvironmentThreadShell): ScopedThreadRef | null {
   const parentId =
     thread.forkedFrom?.type === "run" ? thread.forkedFrom.threadId : thread.lineage.parentThreadId;
   return parentId === null ? null : scopeThreadRef(thread.environmentId, parentId);
+}
+
+function plainName(title: string) {
+  return title.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+}
+
+export function isOpen(
+  thread: EnvironmentThreadShell,
+  clock: Parameters<typeof effectiveSnoozed>[1],
+) {
+  return (
+    thread.settledAt === null &&
+    thread.settledOverride !== "settled" &&
+    !effectiveSnoozed(thread, clock)
+  );
 }
 
 function newestFirst(left: WorkspaceThread, right: WorkspaceThread) {
@@ -184,18 +201,34 @@ export function deriveWorkspace(
     }),
   );
   const leadsByProject = new Map<string, WorkspaceThread>();
+  const retiredByProject = new Map<string, WorkspaceThread[]>();
   const leadOwners = new Map<string, string>();
   const pinned = sortPinnedThreadsByOrderKey(
     rows.filter((row) => row.thread.pinnedAt !== null).map((row) => row.thread),
+  ).flatMap(
+    (thread) => rowsByKey.get(threadKey(scopeThreadRef(thread.environmentId, thread.id))) ?? [],
   );
-  for (const thread of pinned) {
-    const refKey = threadKey(scopeThreadRef(thread.environmentId, thread.id));
-    const row = rowsByKey.get(refKey);
-    if (!row || row.project.isScratch) continue;
-    const key = projectKey(projectRef(row.project));
-    if (leadsByProject.has(key)) continue;
-    leadsByProject.set(key, row);
-    leadOwners.set(refKey, key);
+  for (const { representative, copies } of groups) {
+    const key = projectKey(projectRef(representative));
+    const isHere = (row: WorkspaceThread) => row.project === representative;
+    const names = new Set(["lead", ...copies.map((copy) => plainName(copy.title + " lead"))]);
+    const topLevel = rows
+      .filter((row) => isHere(row) && parentRef(row.thread) === null)
+      .sort((left, right) => right.thread.createdAt.localeCompare(left.thread.createdAt));
+    const lead =
+      pinned.find(isHere) ??
+      topLevel.find(({ thread }) => names.has(plainName(thread.title)) && isOpen(thread, clock));
+    if (!lead) continue;
+    names.add(plainName(lead.thread.title));
+    const retired = topLevel.filter(
+      ({ thread }) =>
+        thread.createdAt < lead.thread.createdAt &&
+        thread.pinnedAt === null &&
+        names.has(plainName(thread.title)),
+    );
+    leadsByProject.set(key, lead);
+    retiredByProject.set(key, retired);
+    for (const row of [lead, ...retired]) leadOwners.set(threadKey(row.ref), key);
   }
 
   const resolvedLeadOwners = new Map<string, string | null>(leadOwners);
@@ -254,6 +287,7 @@ export function deriveWorkspace(
     const threads = rowsBySpace.get(key) ?? [];
     const requests = waitingBySpace.get(key) ?? [];
     const lead = leadsByProject.get(key) ?? null;
+    const retiredLeads = retiredByProject.get(key) ?? [];
     const leadChildren: WorkspaceThread[] = [];
     const otherChats: WorkspaceThread[] = [];
     const openPullRequests = new Map<string, Space["openPullRequests"][number]>();
@@ -263,13 +297,10 @@ export function deriveWorkspace(
       const { thread } = row;
       const isWorking = working.has(row);
       if (isWorking) workingCount += 1;
-      const isActive =
-        isWorking ||
-        (thread.settledAt === null &&
-          thread.settledOverride !== "settled" &&
-          !effectiveSnoozed(thread, clock));
-      if (isActive) active = true;
-      if (row !== lead) {
+      const isActive = isWorking || isOpen(thread, clock);
+      const isRetired = retiredLeads.includes(row);
+      if (isActive && !isRetired) active = true;
+      if (row !== lead && !isRetired) {
         if (leadOwner(row) === key) leadChildren.push(row);
         else if (isActive) otherChats.push(row);
       }
@@ -298,6 +329,7 @@ export function deriveWorkspace(
       copies,
       pinned,
       lead,
+      retiredLeads,
       leadChildren,
       otherChats,
       waiting: requests,
