@@ -253,8 +253,17 @@ function RailSections({ routeReveal }: { readonly routeReveal: SidebarRouteRevea
             revealRow={useActiveRowReveal(routeReveal, open.rowKey, open.sentInPlace)}
           />
           {recents.hasMore ? (
-            <button type="button" data-home-rail-more="" onClick={recents.showMore}>
-              Show more
+            <button
+              type="button"
+              data-home-rail-more=""
+              aria-disabled={recents.isLoading}
+              onClick={recents.showMore}
+            >
+              {recents.isLoading
+                ? "Loading"
+                : recents.hasFailed
+                  ? "Could not load older threads. Retry"
+                  : "Show more"}
             </button>
           ) : null}
           {recents.showLess ? (

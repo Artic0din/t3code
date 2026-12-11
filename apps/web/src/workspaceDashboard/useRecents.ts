@@ -53,6 +53,7 @@ export function useRecents(workspace: Workspace, openKey: string | null) {
   );
   const isListed = (thread: EnvironmentThreadShell) => !elsewhere.has(keyOf(thread));
   const older = [...partition.snoozedThreads, ...settled].filter(isListed);
+  const hasFailed = shelf.failed && older.length <= olderShown;
   const open = older.slice(olderShown).filter((thread) => keyOf(thread) === openKey);
   return {
     threads: [
@@ -61,7 +62,14 @@ export function useRecents(workspace: Workspace, openKey: string | null) {
       ...open,
     ],
     hasMore: older.length > olderShown || shelf.unloadedCount(partition.visibleThreads) > 0,
-    showMore: () => setOlderShown(olderShown + THREAD_LIST_SETTLED_PAGE_COUNT),
+    isLoading: shelf.loading,
+    hasFailed,
+    showMore: () => {
+      if (shelf.loading) return;
+      shelf.retry();
+      // A failed page was already counted when it was first asked for.
+      if (!hasFailed) setOlderShown(olderShown + THREAD_LIST_SETTLED_PAGE_COUNT);
+    },
     showLess: olderShown > 0 ? () => setOlderShown(0) : null,
   };
 }

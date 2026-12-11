@@ -2,8 +2,10 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2GetShellSnapshotError,
   ThreadId,
   type OrchestrationV2Command,
+  type OrchestrationV2GetOlderSettledThreadsInput,
   type OrchestrationV2ShellStreamItem,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
@@ -54,6 +56,8 @@ const pinned = { pinnedAt: day("02"), createdAt: day("01") };
 const server = {
   sequence: 1_000,
   threads: [] as readonly EnvironmentThreadShell[],
+  /** Settled threads it counts but leaves out. */
+  older: 0,
   queue: null as Queue.Queue<OrchestrationV2ShellStreamItem> | null,
 };
 const snapshot = (): OrchestrationV2ShellStreamItem => ({
@@ -64,6 +68,13 @@ const snapshot = (): OrchestrationV2ShellStreamItem => ({
     projects: [atlas, borealis],
     threads: server.threads.map((thread) => thread.source),
     archivedThreads: [],
+    ...(server.older > 0 && {
+      olderSettled: {
+        before: "2026-01-02T00:00:00.000Z",
+        asOfSequence: server.sequence,
+        counts: [{ projectId: atlas.id, count: server.older }],
+      },
+    }),
   },
 });
 answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribeShell, () =>
@@ -75,8 +86,9 @@ answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribeShell, () =>
     }),
   ),
 );
-async function serve(threads: readonly EnvironmentThreadShell[]) {
+async function serve(threads: readonly EnvironmentThreadShell[], older = 0) {
   server.threads = threads;
+  server.older = older;
   server.sequence += 1;
   const { queue } = server;
   if (queue)
@@ -496,6 +508,49 @@ it("keeps settled and snoozed chats behind Show more", async () => {
   await vi.waitFor(() => expect(app.recents()).toEqual(["Plain chat", "Later chat", "Done chat"]));
   await app.sidebar.getByRole("button", { name: "Show less" }).click();
   await vi.waitFor(() => expect(app.recents()).toEqual(["Plain chat"]));
+});
+
+it("reads older chats again after they fail to load", async () => {
+  const settled = (count: number, from: DateTime.Utc) =>
+    Array.from({ length: count }, (_, index) => {
+      const settledAt = DateTime.subtract(from, { minutes: index });
+      return chat("Done chat", `settled-${DateTime.formatIso(settledAt)}`, {
+        settledOverride: "settled",
+        settledAt,
+      });
+    });
+  let isBroken = true;
+  const page = Promise.withResolvers<void>();
+  const older = settled(30, day("01")).map((thread) => thread.source);
+  using _ = answerRpc(
+    ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads,
+    ({ before, limit }: OrchestrationV2GetOlderSettledThreadsInput) => {
+      if (limit === 0) return Effect.never;
+      if (isBroken)
+        return Effect.fail(new OrchestrationV2GetShellSnapshotError({ message: "Not now" }));
+      const start = older.findIndex((thread) => thread.id === before.threadId) + 1;
+      const threads = older.slice(start, start + limit);
+      return Effect.promise(() => page.promise).pipe(
+        Effect.as({ snapshotSequence: server.sequence, counts: [], threads }),
+      );
+    },
+  );
+  await using app = await openApp({});
+  await serve([plain, ...settled(20, day("03"))], older.length);
+  const button = (name: string) => app.section("Recents").getByRole("button", { name });
+  await button("Show more").click();
+  const retry = button("Could not load older threads. Retry");
+  await expect.element(retry).toBeVisible();
+  isBroken = false;
+  await retry.click();
+  const loading = button("Loading");
+  await expect.element(loading).toBeVisible();
+  // A disabled button keeps a usual click waiting.
+  await act(() => (loading.element() as HTMLElement).click());
+  page.resolve();
+  // One press's worth, as neither later press asked for more.
+  await vi.waitFor(() => expect(app.recents()).toHaveLength(26));
+  await expect.element(button("Show more")).toBeVisible();
 });
 
 it("steps through the list from the keyboard", async () => {
