@@ -372,7 +372,10 @@ it("reads the sent bubble's colors from the theme and keeps every kind of text l
       item.type !== "user_message"
         ? []
         : item.id.endsWith("0")
-          ? { ...item, text: "# Title\n\n[a link](https://example.com) and `code`" }
+          ? {
+              ...item,
+              text: "# Title\n\n[a link](https://example.com) and `code`\n\n```text\nblock\n```",
+            }
           : {
               ...item,
               text: "",
@@ -420,9 +423,14 @@ it("reads the sent bubble's colors from the theme and keeps every kind of text l
   ] as const) {
     setTheme(theme.id);
     setAppearanceMode(mode);
-    for (const text of bubble!.querySelectorAll(".chat-markdown :is(h1, h2, h3, p, a, code)")) {
+    for (const text of bubble!.querySelectorAll(
+      ".chat-markdown :is(h1, h2, h3, p, a, :not(pre) > code)",
+    )) {
       expect(contrastOn(bubble!, text), `${theme.id} ${mode} ${text.tagName}`).toBeGreaterThan(4.5);
     }
+    const block = bubble!.querySelector(".chat-markdown-codeblock")!;
+    const copy = block.querySelector('[aria-label="Copy code"] svg')!;
+    expect(contrastOn(block, copy), `${theme.id} ${mode} copy icon`).toBeGreaterThan(3);
     expect(getComputedStyle(bubble!, "::after").backgroundImage).toContain(
       getComputedStyle(bubble!).backgroundColor,
     );
