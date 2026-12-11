@@ -15,7 +15,7 @@ import type { Backend, Project, Thread, ThreadState } from "./backend.ts";
 import { PROMPTS } from "./fake-agent.ts";
 import { FIXTURE_FEED_ORIGIN } from "./feeds.ts";
 import type { World } from "./seed.ts";
-import type { LiveProof, Outcome } from "./scoring.ts";
+import { evidenceProblem, type LiveProof, type Outcome } from "./scoring.ts";
 import * as find from "./selectors.ts";
 import { InfrastructureError, type FixtureFeeds, type Stack } from "./stack.ts";
 
@@ -79,6 +79,8 @@ export const recordCheck = (name: string, alsoNeeds?: (records: Records) => void
       alsoNeeds?.(records);
       const proof = records.proofs.find((entry) => entry.id === records.id);
       assert(proof, "no evidence record in live-proof.json");
+      const problem = evidenceProblem(proof);
+      assert(!problem, problem ?? "");
     },
   });
 

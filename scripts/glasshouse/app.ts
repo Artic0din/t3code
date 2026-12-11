@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// `vp run glasshouse:app`: the isolated app with made-up projects and chats, for people and for
+// `node scripts/glasshouse/app.ts`: the isolated app with made-up projects and chats, for people and for
 // agents that build dashboard features. See README.md.
 import { isIsolatedRun, runIsolated } from "./isolation.ts";
 

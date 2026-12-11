@@ -16,7 +16,7 @@ import { connectBackend, type Backend } from "./backend.ts";
 import { ratchetHistory, readClaims, readProofs, readRatchet, writeRatchet } from "./files.ts";
 import { registeredChecks, runCheck } from "./harness.ts";
 import { STATE_DIR, STOP_SIGNALS } from "./isolation.ts";
-import { grownRatchet, score, type Outcome } from "./scoring.ts";
+import { CEILING, DROPPED_IDS, grownRatchet, score, type Outcome } from "./scoring.ts";
 import { seed, type World } from "./seed.ts";
 import {
   buildBundle,
@@ -31,10 +31,12 @@ import {
 
 const REPORT = NodePath.join(STATE_DIR, "score.json");
 
-const USAGE = `vp run glasshouse:score [options]
+const NEVER = "no data source, dropped by the owner, see IMPOSSIBLE.md";
+
+const USAGE = `node scripts/glasshouse/score.ts [options]
   --only D6,D8       check only these claims
   --dist <folder>    test this built web app instead of building one
-  --final            also require 106 of 106, all proven on one installed build
+  --final            also require every claim that was not dropped, all proven on one installed build
   --update-ratchet   add everything that is green now to ratchet.json`;
 
 function options(args: ReadonlyArray<string>) {
@@ -153,7 +155,8 @@ export async function main(args: ReadonlyArray<string>): Promise<number> {
   console.log(`
 checks green  ${totals.green}/106
 proven live   ${totals.proven}/106 (installed build ${installed})
-SCORE         ${totals.score.done}/106 (plain ${totals.plain.done}/${totals.plain.of}, feed ${totals.feed.done}/${totals.feed.of})
+SCORE         ${totals.score.done}/106, ceiling ${CEILING} (plain ${totals.plain.done}/${totals.plain.of}, feed ${totals.feed.done}/${totals.feed.of})
+dropped       ${[...DROPPED_IDS].join(" ")} (${NEVER})
 regressions   ${result.regressions.length || "none"}${result.regressions.map((line) => `\n  ${line}`).join("")}`);
   if (result.failures.length > 0) {
     console.log(
@@ -161,7 +164,10 @@ regressions   ${result.regressions.length || "none"}${result.regressions.map((li
     );
   }
   const fresh = claims.filter(
-    (claim) => outcomes.get(claim.id)?.verdict === "green" && !run.ratchet.green.includes(claim.id),
+    (claim) =>
+      outcomes.get(claim.id)?.verdict === "green" &&
+      !run.ratchet.green.includes(claim.id) &&
+      !DROPPED_IDS.has(claim.id),
   );
   if (fresh.length > 0) {
     console.log(
@@ -171,7 +177,8 @@ regressions   ${result.regressions.length || "none"}${result.regressions.map((li
   console.log("\nid   check    live  claim");
   for (const row of result.rows) {
     if (only && !only.has(row.id)) continue;
-    const why = row.check === "green" ? "" : `  [${row.why}]`;
+    const reason = row.check === "dropped" ? NEVER : row.why;
+    const why = row.check === "green" ? "" : `  [${reason}]`;
     console.log(
       `${row.id.padEnd(5)}${row.check.padEnd(9)}${(row.proven ? "yes" : "-").padEnd(6)}${row.claim}${why}`,
     );

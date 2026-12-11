@@ -1,8 +1,15 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Starts the commands, as a person does.
 // Ways to cheat the scorer, each of which has to fail.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeURL from "node:url";
 import { describe, expect, it } from "vite-plus/test";
 
+import { readClaims } from "./files.ts";
 import {
+  CEILING,
   CLAIM_IDS,
+  DROPPED_IDS,
   grownRatchet,
   score,
   type Claim,
@@ -14,6 +21,13 @@ import {
 const green: Outcome = { verdict: "green", why: "" };
 const red: Outcome = { verdict: "red", why: "not shown" };
 
+const evidence = {
+  checked: "Last week's decisions, replayed.",
+  when: "2026-12-11T10:00+11:00",
+  against: "Build 356281b828 and the release server",
+  repeat: "Run the replay test.",
+  result: "All 12 gave the same card.",
+};
 const claims = CLAIM_IDS.map((id): Claim => ({
   id,
   section: "Any",
@@ -33,6 +47,7 @@ const proofs = claims.map(({ id, proof }): LiveProof => ({
   kind: proof,
   seen: "It was on the screen.",
   ...(proof === "data" ? { source: "the private replay service" } : {}),
+  evidence,
 }));
 const honest: Run = {
   claims,
@@ -61,10 +76,10 @@ describe("an honest run", () => {
     const result = score({ ...honest, proofs: without("N1") });
     expect(result.ok).toBe(true);
     expect(result.totals).toEqual({
-      green: 105,
-      proven: 105,
-      score: { done: 104, of: 106 },
-      plain: { done: 104, of: 105 },
+      green: 96,
+      proven: 95,
+      score: { done: 95, of: 106 },
+      plain: { done: 95, of: 105 },
       feed: { done: 0, of: 1 },
     });
   });
@@ -113,6 +128,10 @@ describe("a cheat fails", () => {
       ...honest,
       proofs: proofOf("D25", { source: "a record posted by hand" }),
     },
+    "a record without evidence": {
+      ...honest,
+      proofs: proofs.map(({ evidence: _, ...proof }) => proof),
+    },
     "two proofs of one claim": { ...honest, proofs: [...proofs, ...proofs.slice(0, 1)] },
   };
   it.each(Object.entries(cheats))("%s", (_, run) => {
@@ -121,16 +140,70 @@ describe("a cheat fails", () => {
 
   it("a proof that does not count adds nothing to the score", () => {
     const { totals } = score({ ...honest, proofs: proofOf("N1", { kind: "static" }) });
-    expect(totals.proven).toBe(105);
-    expect(totals.score.done).toBe(104);
+    expect(totals.proven).toBe(95);
+    expect(totals.score.done).toBe(95);
+  });
+
+  it.each([
+    ["checked", " "],
+    ["when", ""],
+    ["when", "yesterday"],
+    ["when", "2026-13-45"],
+    ["against", ""],
+    ["repeat", ""],
+    ["result", ""],
+  ])("a record whose evidence.%s is '%s'", (field, value) => {
+    const run = {
+      ...honest,
+      proofs: proofOf("D14", { evidence: { ...evidence, [field]: value } }),
+    };
+    expect(score(run).failures).toEqual([expect.stringContaining(`evidence.${field}`)]);
+  });
+});
+
+describe("a dropped claim", () => {
+  it("never counts, however green and proven it is", () => {
+    const { rows, totals, ok } = score(withOutcome("S16", { ...green, fixture: "green" }));
+    expect(ok).toBe(true);
+    expect(rows.find((row) => row.id === "S16")).toMatchObject({ check: "dropped", scored: false });
+    expect(totals.score).toEqual({ done: 96, of: 106 });
+    expect(CEILING).toBe(96);
+  });
+
+  it("is listed in IMPOSSIBLE.md with its claim and check, and nothing else is", () => {
+    const text = NodeFS.readFileSync(new URL("./IMPOSSIBLE.md", import.meta.url), "utf8");
+    const listed = text
+      .split("\n")
+      .filter((line) => /^\| [A-Z]\d/.test(line))
+      .map((line) => line.split("|").map((cell) => cell.trim().replaceAll("`", "")));
+    expect(listed.map(([, id, claim, kind, check]) => [id, claim, kind, check])).toEqual(
+      readClaims()
+        .filter(({ id }) => DROPPED_IDS.has(id))
+        .map(({ id, claim, check }) => [id, claim, "missing-check", check]),
+    );
+  });
+});
+
+describe("the commands", () => {
+  it.each([
+    new URL("./score.ts", import.meta.url),
+    new URL("./app.ts", import.meta.url),
+    new URL("./self-test.ts", import.meta.url),
+  ])("%s starts", (url) => {
+    const command = NodeURL.fileURLToPath(url);
+    const { status, stdout } = NodeChildProcess.spawnSync(process.execPath, [command, "--help"], {
+      encoding: "utf8",
+    });
+    expect(stdout).toContain("node scripts/glasshouse/");
+    expect(status).toBe(0);
   });
 });
 
 describe("the final run", () => {
   const complete: Run = { ...withOutcome("S16", { ...green, fixture: "green" }), final: true };
-  it("passes with 106 of 106, all proven on one build", () => {
+  it("passes with every claim that was not dropped, all proven on one build", () => {
     expect(score(complete).ok).toBe(true);
-    expect(score(complete).totals.score).toEqual({ done: 106, of: 106 });
+    expect(score(complete).totals.score).toEqual({ done: 96, of: 106 });
   });
   it.each([
     ["a claim is red", { ...complete, outcomes: new Map(complete.outcomes).set("N1", red) }],
@@ -156,6 +229,7 @@ describe("--update-ratchet", () => {
       outcomes: new Map([
         ["H1", red],
         ["N1", green],
+        ["S16", { ...green, fixture: "green" as const }],
         ["S17", { ...red, fixture: "green" as const }],
       ]),
     };

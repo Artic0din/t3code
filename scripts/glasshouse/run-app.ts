@@ -12,7 +12,7 @@ import { seed, type World } from "./seed.ts";
 import * as find from "./selectors.ts";
 import { buildBundle, LEAVE_SIGNALS, startStack, type Stack } from "./stack.ts";
 
-const USAGE = `vp run glasshouse:app [options]
+const USAGE = `node scripts/glasshouse/app.ts [options]
   --dist <folder>         serve this built web app instead of building one
   --no-feeds              serve it without the fixture feeds
   --screenshots <folder>  save light and dark pictures there and stop; outside the repository

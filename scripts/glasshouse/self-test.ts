@@ -26,6 +26,12 @@ function expect(what: string, holds: boolean, report: string) {
   process.exit(1);
 }
 
+if (process.argv.includes("--help")) {
+  console.log(
+    "node scripts/glasshouse/self-test.ts: breaks a feature, expects the score to notice",
+  );
+  process.exit(0);
+}
 runIsolated();
 if (isIsolatedRun()) {
   const working = buildBundle("fixture");

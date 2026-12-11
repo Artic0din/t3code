@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// `vp run glasshouse:score`: checks all 106 Glasshouse claims against the isolated app and fails
+// `node scripts/glasshouse/score.ts`: checks all 106 Glasshouse claims against the isolated app and fails
 // when one that worked before no longer does. See README.md.
 import { isIsolatedRun, runIsolated } from "./isolation.ts";
 

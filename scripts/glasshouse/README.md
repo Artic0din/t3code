@@ -1,15 +1,23 @@
 # Glasshouse score
 
+Score a feature from any checkout of this fork with its dependencies installed. These two lines add
+this folder to it and check only your claims; leave the folder out of your commit.
+
+```sh
+git fetch https://github.com/Artic0din/t3code.git glasshouse && git restore --source FETCH_HEAD scripts/glasshouse
+node scripts/glasshouse/score.ts --only D6,D8
+```
+
 [Glasshouse](https://www.harssha.com/blog/glasshouse.md) is the dashboard this fork rebuilds. An
 audit turned the post into 106 claims. This folder checks every one of them against the real app.
 
 ```sh
-vp run glasshouse:score                 # all 106, about three minutes
-vp run glasshouse:score --only D6,D8    # a fast loop
-vp run glasshouse:score --final         # also requires 106 of 106, proven on one installed build
-vp run glasshouse:app                   # the same app in a browser window, until Ctrl-C
-vp run glasshouse:app --screenshots ~/somewhere   # light and dark pictures, outside the repository
-node scripts/glasshouse/self-test.ts    # breaks a feature and expects the score to notice
+node scripts/glasshouse/score.ts                # all 106, about four minutes
+node scripts/glasshouse/score.ts --only D6,D8   # a fast loop
+node scripts/glasshouse/score.ts --final        # also requires 96 of 106, proven on one installed build
+node scripts/glasshouse/app.ts                  # the same app in a browser window, until Ctrl-C
+node scripts/glasshouse/app.ts --screenshots ~/somewhere   # light and dark pictures, outside the repository
+node scripts/glasshouse/self-test.ts            # breaks a feature and expects the score to notice
 ```
 
 `--dist <folder>` gives either command a built web app, so that what gets installed is what gets
@@ -18,7 +26,8 @@ tested. The full result is in `.t3/glasshouse/score.json`.
 ## What counts
 
 A claim scores when its check is green **and** `live-proof.json` says it was seen in the installed
-app. The command fails when
+app. Ten claims were dropped and never count, so 96 is the ceiling: see [IMPOSSIBLE.md](IMPOSSIBLE.md).
+The command fails when
 
 - a claim in `ratchet.json` is red, or a feed claim's fixture half is;
 - a check is missing, skipped, or ends in ERROR;
@@ -37,7 +46,7 @@ its processes have open.
 
 ## Make a claim green
 
-1. Run `vp run glasshouse:score --only <id>` and read why it is red. `GLASSHOUSE_SHOTS=<folder>` also
+1. Run `node scripts/glasshouse/score.ts --only <id>` and read why it is red. `GLASSHOUSE_SHOTS=<folder>` also
    saves a picture of the failed page.
 2. Build the feature. Leave the check alone: it asserts what a person sees, by role and text. Shared
    locators are in `selectors.ts`.
@@ -61,7 +70,22 @@ Checks live in `checks/`, one per claim, named in `claims.json`. `t` is the tool
 
 `kind` must equal the claim's `proof`. `bundle` is the hash that `score.json` reports for a `--dist`
 folder; it leaves out `workspace-feeds.json`. A `data` proof also names its real `source`; a record
-posted by hand is none. This repository is public: no private names, hosts or data.
+posted by hand is none.
+
+D14 to D17, D25 and L7 have no check that can look, so their record must let another person repeat
+it. None of these fields may be empty:
+
+```json
+"evidence": {
+  "checked": "What was checked.",
+  "when": "2026-12-12",
+  "against": "The build or server it was checked on.",
+  "repeat": "The command or the steps to run again.",
+  "result": "What they showed."
+}
+```
+
+This repository is public: no private names, hosts or data.
 
 ## Feeds
 

@@ -28,6 +28,21 @@ export interface LiveProof {
   readonly seen: string;
   /** The real source of `data`: a feed or service, never a record posted by hand. */
   readonly source?: string;
+  /** Needed where no check can look: how another person repeats what was checked. */
+  readonly evidence?: Evidence;
+}
+
+export interface Evidence {
+  /** What was checked. */
+  readonly checked: string;
+  /** The day, or the day and time. */
+  readonly when: string;
+  /** The build or server it was checked on. */
+  readonly against: string;
+  /** The command or the steps to run again. */
+  readonly repeat: string;
+  /** What they showed. */
+  readonly result: string;
 }
 
 export interface Ratchet {
@@ -50,6 +65,40 @@ export const CLAIM_IDS = Object.entries(SECTIONS).flatMap(([section, count]) =>
   Array.from({ length: count }, (_, index) => `${section}${index + 1}`),
 );
 
+/** Claims that live outside this repository, where the record in live-proof.json is all there is. */
+const RECORD_ONLY: ReadonlySet<string> = new Set(["D14", "D15", "D16", "D17", "D25", "L7"]);
+
+/**
+ * Claims the owner gave up, see IMPOSSIBLE.md. They never count, and their fixture halves stay in
+ * the ratchet.
+ */
+export const DROPPED_IDS: ReadonlySet<string> = new Set([
+  "S16",
+  "U3",
+  "U8",
+  "U10",
+  "U11",
+  "U12",
+  "U13",
+  "U14",
+  "U15",
+  "U17",
+]);
+/** The highest score there can be. */
+export const CEILING = CLAIM_IDS.length - DROPPED_IDS.size;
+
+/** What a record lacks before somebody else could repeat it. It is still a note, not a check. */
+export function evidenceProblem({ id, evidence }: LiveProof): string | undefined {
+  for (const field of ["checked", "when", "against", "repeat", "result"] as const) {
+    if (!evidence?.[field]?.trim()) return `live proof ${id} has no evidence.${field}`;
+  }
+  const { when = "" } = evidence ?? {};
+  if (!/^\d{4}-\d{2}-\d{2}/.test(when) || Number.isNaN(Date.parse(when))) {
+    return `live proof ${id} has no date in evidence.when`;
+  }
+  return undefined;
+}
+
 /** A proof only counts when it is of the claim's kind and says when, on what, and what was seen. */
 export function proofProblem(proof: LiveProof, claims: ReadonlyArray<Claim>): string | undefined {
   const claim = claims.find((entry) => entry.id === proof.id);
@@ -67,7 +116,7 @@ export function proofProblem(proof: LiveProof, claims: ReadonlyArray<Claim>): st
   if (/\bby hand\b|\bmanual/i.test(proof.source ?? "")) {
     return `live proof ${proof.id} rests on a record posted by hand`;
   }
-  return undefined;
+  return RECORD_ONLY.has(proof.id) ? evidenceProblem(proof) : undefined;
 }
 
 export interface Run {
@@ -125,7 +174,7 @@ export interface Row {
   readonly id: string;
   readonly claim: string;
   readonly source: Claim["source"];
-  readonly check: "green" | "red" | "ERROR" | "not run";
+  readonly check: "green" | "red" | "dropped" | "ERROR" | "not run";
   readonly proven: boolean;
   readonly scored: boolean;
   readonly why: string;
@@ -139,8 +188,11 @@ export function score(run: Run) {
   };
   const rows = run.claims.map((claim): Row => {
     const outcome = run.outcomes.get(claim.id);
-    const check = outcome?.verdict === "error" ? "ERROR" : (outcome?.verdict ?? "not run");
-    const proven = isProven(claim.id);
+    const dropped = DROPPED_IDS.has(claim.id);
+    const verdict = outcome?.verdict === "error" ? "ERROR" : (outcome?.verdict ?? "not run");
+    // A broken or skipped check still shows, since its fixture half is held.
+    const check = dropped && (verdict === "green" || verdict === "red") ? "dropped" : verdict;
+    const proven = !dropped && isProven(claim.id);
     return {
       id: claim.id,
       claim: claim.claim,
@@ -158,7 +210,7 @@ export function score(run: Run) {
     }
     if (run.ratchet.fixture.includes(row.id)) {
       const { fixture } = run.outcomes.get(row.id) ?? {};
-      return fixture === "green" ? [] : [`${row.id} ${row.check} on its fixture: ${row.why}`];
+      return fixture === "green" ? [] : [`${row.id} broke on its fixture: ${row.why}`];
     }
     return [];
   });
@@ -180,8 +232,8 @@ export function score(run: Run) {
     feed: count(rows.filter((row) => row.source === "feed")),
   };
   if (run.final) {
-    if (totals.score.done !== CLAIM_IDS.length) {
-      failures.push(`final: the score is ${totals.score.done}, not ${CLAIM_IDS.length}`);
+    if (totals.score.done !== CEILING) {
+      failures.push(`final: the score is ${totals.score.done}/${CLAIM_IDS.length}, not ${CEILING}`);
     }
     const builds = new Set(run.proofs.map((proof) => `${proof.commit} ${proof.bundle}`));
     if (builds.size !== 1 || run.proofs.some((proof) => proof.bundle === null)) {
@@ -201,7 +253,9 @@ export function grownRatchet(run: Pick<Run, "ratchet" | "outcomes" | "claims">):
   return {
     green: inOrder([
       ...run.ratchet.green,
-      ...outcomes.flatMap(([id, outcome]) => (outcome.verdict === "green" ? [id] : [])),
+      ...outcomes.flatMap(([id, outcome]) =>
+        outcome.verdict === "green" && !DROPPED_IDS.has(id) ? [id] : [],
+      ),
     ]),
     fixture: inOrder([
       ...run.ratchet.fixture,
