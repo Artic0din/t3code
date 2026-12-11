@@ -267,8 +267,11 @@ appCheck("spaces/survives-rollover", async (t) => {
   await backend.linkPullRequest(first, pull);
 
   const contents = {
-    Files: async () =>
-      (await find.main(t.page).innerText()).match(/[\w -]+\.(md|svg|csv|html|wav|pdf)\b/g) ?? [],
+    Files: async () => {
+      const text = await find.main(t.page).innerText();
+      if (text.includes("Loading files")) return [];
+      return text.match(/[\w -]+\.(md|svg|csv|html|wav|pdf)\b/g) ?? [];
+    },
     PRs: () => chatOrder(t, [pull.title]),
     Chats: () => chatOrder(t, [child.title]),
   };

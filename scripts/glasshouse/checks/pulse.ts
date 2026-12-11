@@ -89,7 +89,7 @@ feedCheck("pulse/seven-tabs-with-alerts", async (t) => {
   assert(!(await hasAlert("Machines")), "Machines raises an alert for nothing");
 });
 
-/** What a tab shows besides Machines: the Pulse feed, or what the server answers these requests. */
+/** What a tab shows: the Pulse feed, or what the server answers these requests. */
 const SOURCES = [
   { tab: "All", feed: true, asks: ["device.list", "server.getUsageSummary", "pullRequests.list"] },
   { tab: "Devices", feed: true, asks: ["device.list"] },
@@ -97,7 +97,10 @@ const SOURCES = [
   { tab: "Wallets", feed: true, asks: [] },
   { tab: "Analytics", feed: true, asks: [] },
   { tab: "Shipping", feed: false, asks: ["pullRequests.list"] },
+  { tab: "Machines", feed: false, asks: [] },
 ] as const;
+/** What asks a machine afresh. Nothing else tells, since the page is told of every change. */
+const ASK_MACHINE = "server.getHostResources";
 
 appCheck("pulse/time-and-refresh", async (t) => {
   const asked = new Set<unknown>();
@@ -122,9 +125,9 @@ appCheck("pulse/time-and-refresh", async (t) => {
   t.stack.served.kind = "fixture";
   for (const { tab, feed, asks } of SOURCES) {
     const [before, after] = [`Old news on ${tab}`, `Fresh news on ${tab}`];
-    const seeAsked = (when: string) =>
+    const seeAsked = (tags: ReadonlyArray<string>, when: string) =>
       t.eventually(
-        () => asks.every((tag) => asked.has(tag)),
+        () => tags.every((tag) => asked.has(tag)),
         `${tab} does not ask for its data ${when}`,
         10_000,
       );
@@ -133,17 +136,18 @@ appCheck("pulse/time-and-refresh", async (t) => {
     asked.clear();
     await openPulse(t, tab);
     if (feed) await t.see(news(before), `the feed on ${tab}`);
-    await seeAsked("when it opens");
+    await seeAsked(asks, "when it opens");
     // Whatever it asks while it opens is no answer to the click.
     await t.pause(1_000);
     asked.clear();
     serve(t, named(t, after));
     await t.click(refresh, `Refresh on ${tab}`);
     if (feed) await t.see(news(after), `the refreshed feed on ${tab}`);
-    await seeAsked("on Refresh");
+    const showsMachines = tab === "All" || tab === "Machines";
+    await seeAsked(showsMachines ? [...asks, ASK_MACHINE] : asks, "on Refresh");
   }
 
-  // The machines come from no feed or request: all that can be fresh is when they were looked at.
+  // Five minutes on, a machine that answers is seen now.
   await t.page.clock.install();
   await openPulse(t, "Machines");
   const clock = async () => /\d{1,2}:\d{2}/.exec(await time.first().innerText())?.[0];
@@ -154,7 +158,7 @@ appCheck("pulse/time-and-refresh", async (t) => {
   await t.click(refresh, "Refresh on Machines");
   await t.eventually(
     async () => (await clock()) !== old,
-    `Refresh on Machines does nothing: five minutes on, it still shows ${old}`,
+    `five minutes on, Refresh leaves the time on Machines at ${old}`,
   );
 });
 
