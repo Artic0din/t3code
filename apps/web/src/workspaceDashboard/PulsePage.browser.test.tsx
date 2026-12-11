@@ -594,6 +594,7 @@ it("U5: counts T3's simulators when the ledger is empty because no agent has rep
   await screen.rerender(<PulsePage />);
   await expect.element(screen.getByText("No test slots")).toBeVisible();
   await expect.element(devices).toHaveAttribute("aria-description", "1");
+  await expect.element(devices.getByText("1", { exact: true })).toBeVisible();
   await expect.element(all).toHaveAttribute("aria-description", total);
 });
 
