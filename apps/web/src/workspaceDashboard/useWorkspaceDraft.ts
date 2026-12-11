@@ -1,9 +1,12 @@
 import type { ScopedProjectRef } from "@t3tools/contracts";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
+import { useRouter } from "@tanstack/react-router";
 import { sortScopedProjectsForSidebar } from "../components/Sidebar.logic";
+import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
+import { useComposerHandleContext } from "../composerHandleContext";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useProjects, useQuietThreadShells } from "../state/entities";
+import { resolveThreadRouteTarget } from "../threadRoutes";
 
 import { isWorkspaceProject } from "./model";
 
@@ -13,6 +16,8 @@ export function useWorkspaceDraft(projectRef?: ScopedProjectRef) {
   const projects = useProjects();
   const threads = useQuietThreadShells();
   const handleNewThread = useNewThreadHandler();
+  const composer = useComposerHandleContext();
+  const router = useRouter();
   const defaultProject = sortScopedProjectsForSidebar(
     projects.filter(isWorkspaceProject),
     threads,
@@ -21,17 +26,34 @@ export function useWorkspaceDraft(projectRef?: ScopedProjectRef) {
   const destination =
     projectRef ??
     (defaultProject && scopeProjectRef(defaultProject.environmentId, defaultProject.id));
+
+  /** The draft's composer mounts after its route. A user who leaves first finds the files later. */
+  async function attachOnceShown(draftId: DraftId, files: File[]) {
+    for (;;) {
+      // Read on each try: the draft can move to another machine meanwhile.
+      const draft = useComposerDraftStore.getState().getDraftSession(draftId);
+      if (!draft || composer?.current?.attachFilesToThread(draft, files)) return;
+      const shown = resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
+      await new Promise<void>((resolve) => {
+        if (shown?.kind === "draft" && shown.draftId === draftId) {
+          requestAnimationFrame(() => resolve());
+          return;
+        }
+        const unsubscribe = router.subscribe("onRendered", () => {
+          unsubscribe();
+          resolve();
+        });
+      });
+    }
+  }
+
   return {
     destination,
     openDraft: async (prompt?: string, files: File[] = []) => {
       if (!destination) return null;
-      const ref = destination;
-      const opened = await handleNewThread(ref, prompt ? { prompt } : undefined);
+      const opened = await handleNewThread(destination, prompt ? { prompt } : undefined);
       if (opened && files.length > 0) {
-        useSidebarPendingFileDropStore.getState().queuePendingFileDrop({
-          threadRef: { environmentId: ref.environmentId, threadId: opened.threadId },
-          files,
-        });
+        void attachOnceShown(opened.draftId, files);
       }
       return opened;
     },
