@@ -1,6 +1,11 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Workspace dashboard copy is English-only. */
 import { ThreadRows } from "./WorkspaceThreadRows";
-import { ProjectDecision, useHiddenDecisions, useWorkspaceDecisions } from "./WorkspaceDecisions";
+import {
+  ProjectDecision,
+  useHiddenDecisions,
+  useWorkspaceDecisions,
+  WorkspaceDecisionTrouble,
+} from "./WorkspaceDecisions";
 
 import { decisionAnchor } from "./decisionQueue";
 import { projectKey } from "@t3tools/client-runtime/state/entities";
@@ -122,6 +127,7 @@ export function WorkspaceHome() {
               </section>
             </div>
             <section data-workspace-home-requests="" aria-label="Needs me">
+              <WorkspaceDecisionTrouble />
               {waiting.length > 0 && <RequestQueue requests={waiting} />}
               {decisions.map(({ card, space, thread, actions }) => (
                 <ProjectDecision

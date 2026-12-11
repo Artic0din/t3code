@@ -1,12 +1,13 @@
 import type { ReactNode } from "react";
 
-import { AppSidebarLayout } from "../components/AppSidebarLayout";
+import { AppSidebarLayout as ThreadSidebarLayout } from "../components/AppSidebarLayout";
 import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
 import { WorkspaceDecisionsProvider } from "./WorkspaceDecisions";
+import { WorkspaceOutlet } from "./WorkspaceOutlet";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
 import "./workspaceDashboard.css";
 
-export function WorkspaceShell({
+export function AppSidebarLayout({
   children,
   showSidebar,
 }: {
@@ -16,17 +17,17 @@ export function WorkspaceShell({
   const { shownTarget } = useShownThreadRouteTarget();
   return (
     <WorkspaceDecisionsProvider>
-      <AppSidebarLayout
+      <ThreadSidebarLayout
         showSidebar={showSidebar}
         sidebar={WorkspaceSidebar}
         sidebarAttributes={{
           "data-workspace-home": showSidebar ? "" : undefined,
           "data-workspace-chat": shownTarget ? "" : undefined,
         }}
-        hasInlineTrigger
       >
+        <WorkspaceOutlet />
         {children}
-      </AppSidebarLayout>
+      </ThreadSidebarLayout>
     </WorkspaceDecisionsProvider>
   );
 }
