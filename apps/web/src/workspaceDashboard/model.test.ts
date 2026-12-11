@@ -1,4 +1,5 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { GitRefName, RunId, ThreadId, type ThreadPullRequestLink } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { expect, it } from "vite-plus/test";
@@ -272,6 +273,91 @@ it("merges one repository's checkouts on several machines into one Space", () =>
     space &&
       [home, away].every((copy) => spaceHolds(space, scopeProjectRef(copy.environmentId, copy.id))),
   ).toBe(true);
+});
+
+it("retires a remembered lead only once it is unpinned and replaced", () => {
+  const owner = project("app", local, "My App");
+  const old = shell("Release planning", owner, { createdAt: later, settledAt: later });
+  const remembered = new Set([threadKey({ environmentId: local, threadId: old.id })]);
+  const lead = shell("My App lead", owner, { createdAt: date });
+  const child = shell("Settled child", owner, {
+    settledAt: date,
+    lineage: { rootThreadId: lead.id, parentThreadId: lead.id, relationshipToParent: "subagent" },
+  });
+  const listed = (threads: readonly (typeof old)[]) => {
+    const [space] = deriveWorkspace(
+      [owner],
+      threads,
+      now,
+      undefined,
+      undefined,
+      null,
+      remembered,
+    ).spaces;
+    return {
+      lead: space?.lead?.thread.id,
+      retired: space?.retiredLeads.map((row) => row.thread.id),
+      children: space?.leadChildren.map((row) => row.thread.id),
+      others: space?.otherChats.map((row) => row.thread.id),
+    };
+  };
+  expect(listed([old, lead, child])).toEqual({
+    lead: lead.id,
+    retired: [old.id],
+    children: [child.id],
+    others: [],
+  });
+  const open = { ...old, settledAt: null };
+  expect(listed([open])).toEqual({ lead: undefined, retired: [], children: [], others: [old.id] });
+  const pinned = { ...lead, pinnedAt: fixtureTime, pinOrderKey: "a0" };
+  expect(listed([pinned, { ...open, pinnedAt: fixtureTime, pinOrderKey: "a1" }])).toEqual({
+    lead: lead.id,
+    retired: [],
+    children: [],
+    others: [old.id],
+  });
+});
+
+it("keeps a former lead's children while nothing leads its Space", () => {
+  const owner = project("app", local, "My App");
+  const without = (title: string, settledAt: DateTime.Utc | null, remembered: boolean) => {
+    const old = shell(title, owner, { id: ThreadId.make("old"), settledAt });
+    const child = shell("Settled child", owner, {
+      settledAt: date,
+      lineage: { rootThreadId: old.id, parentThreadId: old.id, relationshipToParent: "subagent" },
+    });
+    const known = threadKey({ environmentId: local, threadId: old.id });
+    const [space] = deriveWorkspace(
+      [owner],
+      [old, child],
+      now,
+      undefined,
+      undefined,
+      null,
+      new Set(remembered ? [known] : []),
+    ).spaces;
+    return {
+      lead: space?.lead,
+      leads: space?.leads.map((row) => row.thread.id),
+      retired: space?.retiredLeads.map((row) => row.thread.id),
+      children: space?.leadChildren.map((row) => row.thread.id),
+      others: space?.otherChats.map((row) => row.thread.id),
+    };
+  };
+  const settled = {
+    lead: null,
+    leads: ["old"],
+    retired: ["old"],
+    children: ["Settled child"],
+    others: [],
+  };
+  expect(without("My App lead", date, false)).toEqual(settled);
+  expect(without("Release planning", date, true)).toEqual(settled);
+  expect(without("Release planning", null, true)).toEqual({
+    ...settled,
+    retired: [],
+    others: ["old"],
+  });
 });
 
 it("drops only the dismissed request from a thread and its Space", () => {

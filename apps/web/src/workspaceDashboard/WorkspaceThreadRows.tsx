@@ -11,7 +11,7 @@ import { CompactTime } from "./CompactTime";
 import { MachineMark } from "./WorkspaceRows";
 import type { WorkspaceThread } from "./model";
 
-export function latestMessage({ thread }: WorkspaceThread) {
+function latestMessage({ thread }: WorkspaceThread) {
   const message = thread.source.latestVisibleMessage;
   const text = message?.text
     .trim()

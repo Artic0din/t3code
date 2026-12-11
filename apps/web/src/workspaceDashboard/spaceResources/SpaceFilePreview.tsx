@@ -1,12 +1,13 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Workspace dashboard copy is English-only. */
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { useAssetUrlState } from "~/assets/assetUrls";
 import { AudioPreview } from "~/components/files/AudioPreview";
 
 import { feedOrigin } from "../feedOrigin";
-import type { SpaceFile } from "./model";
-import { loadSpacePreview, staticHtmlPreview } from "./preview";
+import { type SpaceFile } from "./model";
+import { loadSpacePreview, readFilePreview, staticHtmlPreview } from "./preview";
 
 const BrowserDocumentFrame = lazy(() =>
   import("~/components/files/BrowserDocumentFrame").then((module) => ({
@@ -79,6 +80,43 @@ export function SpaceCsvTable({
   );
 }
 
+type Content = Awaited<ReturnType<typeof loadSpacePreview>>;
+
+async function loadAssetPreview(
+  file: SpaceFile,
+  url: string,
+  signal: AbortSignal,
+  maxBytes = 24 * 1024 * 1024,
+): Promise<Content> {
+  if (file.sizeBytes !== undefined && file.sizeBytes > maxBytes) return null;
+  const response = await fetch(url, {
+    signal: AbortSignal.any([signal, AbortSignal.timeout(12_000)]),
+    redirect: "error",
+    credentials: "omit",
+  });
+  return readFilePreview(file, response, maxBytes);
+}
+
+function AssetPreview({
+  file,
+  asset,
+  thumbnail,
+}: {
+  readonly file: SpaceFile;
+  readonly asset: NonNullable<SpaceFile["asset"]>;
+  readonly thumbnail: boolean;
+}) {
+  const result = useAssetUrlState(asset.environmentId, asset.resource);
+  return (
+    <LoadedPreview
+      file={file}
+      url={result._tag === "Success" ? result.url : null}
+      unavailableAsset={result._tag === "Failure"}
+      thumbnail={thumbnail}
+    />
+  );
+}
+
 export function SpaceFilePreview({
   file,
   thumbnail = false,
@@ -86,39 +124,66 @@ export function SpaceFilePreview({
   readonly file: SpaceFile;
   readonly thumbnail?: boolean;
 }) {
-  const [loaded, setLoaded] = useState<{
-    readonly file: SpaceFile;
-    readonly preview: DisplayPreview | null;
-  }>();
-  const result = loaded?.file === file ? loaded.preview : undefined;
+  const revision = JSON.stringify([file.id, file.updatedAt, file.preview]);
+  return file.asset ? (
+    <AssetPreview key={revision} file={file} asset={file.asset} thumbnail={thumbnail} />
+  ) : (
+    <LoadedPreview key={revision} file={file} thumbnail={thumbnail} />
+  );
+}
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Load the opened file and release its object URL when the preview closes.
+function LoadedPreview({
+  file,
+  url,
+  thumbnail,
+  unavailableAsset = false,
+}: {
+  readonly file: SpaceFile;
+  readonly url?: string | null;
+  readonly unavailableAsset?: boolean;
+  readonly thumbnail: boolean;
+}) {
+  const [loaded, setLoaded] = useState<DisplayPreview | null>();
+  const successful = useRef(false);
+  const objectUrl = useRef<string | undefined>(undefined);
+  const load = useEffectEvent((signal: AbortSignal, maxBytes: number | undefined) =>
+    url
+      ? loadAssetPreview(file, url, signal, maxBytes)
+      : feedOrigin().then((origin) => loadSpacePreview(file, origin, signal, maxBytes)),
+  );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keep already loaded bytes across URL renewal and release them when the preview closes.
+  useEffect(
+    () => () => {
+      if (objectUrl.current !== undefined) URL.revokeObjectURL(objectUrl.current);
+    },
+    [],
+  );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read preview content when opened or after an unsuccessful signed URL changes.
   useEffect(() => {
+    if (successful.current || url === null) return;
     const controller = new AbortController();
-    let objectUrl: string | undefined;
-    void feedOrigin()
-      .then((origin) =>
-        origin === null
-          ? null
-          : loadSpacePreview(file, origin, controller.signal, thumbnail ? 512 * 1024 : undefined),
-      )
+    void load(controller.signal, thumbnail ? 512 * 1024 : undefined)
+      .catch(() => null)
       .then((preview) => {
         if (controller.signal.aborted) return;
+        successful.current = preview !== null;
         if (preview === null || "text" in preview) {
-          setLoaded({ file, preview });
+          setLoaded(preview);
         } else {
-          objectUrl = URL.createObjectURL(preview.blob);
-          setLoaded({ file, preview: { kind: preview.kind, url: objectUrl } });
+          if (objectUrl.current !== undefined) URL.revokeObjectURL(objectUrl.current);
+          objectUrl.current = URL.createObjectURL(preview.blob);
+          setLoaded({ kind: preview.kind, url: objectUrl.current });
         }
       });
-    return () => {
-      controller.abort();
-      if (objectUrl !== undefined) URL.revokeObjectURL(objectUrl);
-    };
-  }, [file, thumbnail]);
+    return () => controller.abort();
+  }, [thumbnail, url]);
 
+  const result = loaded === undefined && unavailableAsset ? null : loaded;
   function unavailable() {
-    setLoaded({ file, preview: null });
+    successful.current = false;
+    setLoaded(null);
   }
 
   if (thumbnail && !result) return null;
