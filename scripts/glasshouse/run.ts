@@ -140,7 +140,7 @@ export async function main(args: ReadonlyArray<string>): Promise<number> {
     only,
     final: given.final,
   };
-  if (given["update-ratchet"]) {
+  if (given["update-ratchet"] && untrusted.length === 0) {
     const grown = grownRatchet(run);
     writeRatchet(grown);
     run.ratchet = grown;

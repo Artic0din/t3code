@@ -7,6 +7,7 @@ import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import * as NodePath from "node:path";
+import * as NodeUtil from "node:util";
 
 import { isDevProxiedPath } from "@t3tools/shared/devProxy";
 
@@ -62,8 +63,24 @@ export function bundleHash(dist: string): string {
   return hash.digest("hex");
 }
 
-/** Whether the bundle to install knows where its private feeds are. */
+/** The env files a web build reads. None is committed. */
+const ENV_FILES = ["", "apps/web/"].flatMap((folder) =>
+  [".env", ".env.local", ".env.production", ".env.production.local"].map((name) =>
+    NodePath.join(REPO, folder, name),
+  ),
+);
+const readEnvFiles = () =>
+  ENV_FILES.map((file) =>
+    NodeFS.existsSync(file) ? NodeUtil.parseEnv(NodeFS.readFileSync(file, "utf8")) : {},
+  );
+
+/**
+ * Whether the bundle to install knows where its private feeds are: from a run-time feeds file, or
+ * from the variables it was built with.
+ */
 export function bundleHasFeeds(dist: string | undefined): boolean {
+  const built = Object.assign({}, ...readEnvFiles()) as Record<string, string>;
+  if (!dist && Object.keys(FEED_BUILD_ENV).every((name) => built[name]?.trim())) return true;
   const files = [
     NodePath.join(STATE_DIR, FEEDS_FILE),
     ...(dist ? [NodePath.join(dist, FEEDS_FILE)] : []),
@@ -90,7 +107,7 @@ export function buildBundle(kind: BuildKind): string {
   )) {
     if (file) state.update(file).update(NodeFS.readFileSync(NodePath.join(REPO, file)));
   }
-  state.update(JSON.stringify([variables, OWNER_NAME]));
+  state.update(JSON.stringify([variables, OWNER_NAME, readEnvFiles()]));
   const key = state.digest("hex");
   if (NodeFS.existsSync(stamp) && NodeFS.readFileSync(stamp, "utf8") === key) return dist;
   NodeFS.rmSync(stamp, { force: true });
@@ -120,6 +137,9 @@ export interface Bundles {
   readonly fixture: string;
   readonly plain: string;
 }
+/** The name a bundle greets. One that was built elsewhere may hold any name. */
+export const greetedName = ({ fixture, plain }: Bundles) =>
+  fixture === plain ? "\\S.*" : OWNER_NAME;
 
 const TYPES: Readonly<Record<string, string>> = {
   ".css": "text/css",
@@ -280,6 +300,7 @@ export interface Stack {
   readonly home: string;
   /** Which bundle the page gets: one that finds the fixture feeds, or one that knows none. */
   readonly served: { kind: BuildKind };
+  readonly bundles: Bundles;
   readonly feeds: FixtureFeeds;
   readonly watch: IsolationWatch;
   /** The cookies of a signed-in browser. */
@@ -424,6 +445,7 @@ export async function startStack(bundles: Bundles): Promise<Stack> {
     serverOrigin: `http://127.0.0.1:${serverPort}`,
     home,
     served,
+    bundles,
     feeds,
     watch,
     signIn,

@@ -1,7 +1,7 @@
 // H: Home.
 import { appCheck, assert, type Tools } from "../harness.ts";
 import * as find from "../selectors.ts";
-import { OWNER_NAME } from "../stack.ts";
+import { greetedName } from "../stack.ts";
 
 const NUMBERS = [
   "zero",
@@ -43,7 +43,7 @@ appCheck("home/greeting", async (t) => {
   await t.see(heading, "the greeting");
   const text = (await heading.innerText()).replaceAll(/\s+/g, " ").trim();
   assert(
-    new RegExp(`^Good (morning|afternoon|evening), ?${OWNER_NAME}$`).test(text),
+    new RegExp(`^Good (morning|afternoon|evening), ?${greetedName(t.stack.bundles)}$`).test(text),
     `it says "${text}"`,
   );
 });
