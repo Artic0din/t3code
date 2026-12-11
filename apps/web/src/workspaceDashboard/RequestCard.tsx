@@ -130,7 +130,9 @@ export function RequestCard({
   const { hide } = useHiddenRequests();
   const key = requestKey(request);
   const replyKey = key + ":reply";
-  const { [key]: answer, [replyKey]: lastReply } = useRequestOutcomes();
+  const outcomes = useRequestOutcomes();
+  const answer = outcomes[key];
+  const lastReply = outcomes[replyKey];
   const answerStatus = sendStatus(key, answer);
   const replyStatus = sendStatus(replyKey, lastReply);
   const disabled = !canOperate || answerStatus === "sending" || answerStatus === "unconfirmed";

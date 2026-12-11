@@ -60,7 +60,7 @@ export type HandledRequest = RequestOutcome & {
   readonly status: "sent" | "dismissed" | "handled";
 };
 
-export const outcomesStorageKey = "t3code:workspace-request-outcomes:v1";
+const outcomesStorageKey = "t3code:workspace-request-outcomes:v1";
 const outcomes = Schema.Record(Schema.String, outcome);
 const none: typeof outcomes.Type = {};
 const RESPONSE_TIMEOUT_MS = 15_000;

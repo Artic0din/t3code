@@ -164,7 +164,7 @@
   font-size: 14px;
 }
 [data-home-request-index] [data-handled] svg {
-  width: 22px;
-  padding: 4px;
+  width: 26px;
+  padding: 6px;
   flex-shrink: 0;
 }

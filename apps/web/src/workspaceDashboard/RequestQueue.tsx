@@ -25,12 +25,7 @@ export function requestAnchor(request: RequestNominee) {
 export function RequestQueue({
   requests,
   focusedRequest,
-  showsReceipt = ({ project }) =>
-    requests.some(
-      (request) =>
-        request.project.environmentId === project.environmentId &&
-        request.project.id === project.projectId,
-    ),
+  showsReceipt,
 }: {
   readonly requests: readonly RequestNominee[];
   readonly focusedRequest?: string;
@@ -41,12 +36,21 @@ export function RequestQueue({
   const outcomes = useRequestOutcomes();
   const waiting = new Map(requests.map((request) => [requestKey(request), request]));
   const receipts = Object.entries(outcomes).flatMap(([key, outcome]) => {
-    const { kind, status } = outcome;
+    const { kind, status, project } = outcome;
     if (kind !== "approval" && kind !== "question") return [];
     // The thread can stop asking before the host's answer arrives.
     const answered =
       status === "sent" || (status === "sending" && isSending(key) && !waiting.has(key));
-    return answered && (waiting.has(key) || showsReceipt(outcome)) ? [{ ...outcome, key }] : [];
+    const shown =
+      waiting.has(key) ||
+      (showsReceipt
+        ? showsReceipt(outcome)
+        : requests.some(
+            (request) =>
+              request.project.environmentId === project.environmentId &&
+              request.project.id === project.projectId,
+          ));
+    return answered && shown ? [{ ...outcome, key }] : [];
   });
   const answered = new Set(receipts.map((receipt) => receipt.key));
   const rows = inRequestOrder([
