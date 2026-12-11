@@ -1,4 +1,4 @@
-import { T, useMessages } from "gt-react";
+/* oxlint-disable t3code/no-untranslated-copy -- Workspace dashboard copy is English-only. */
 import { CalendarDaysIcon } from "lucide-react";
 
 import { formatRelativeTimeLabel } from "~/timestampFormat";
@@ -6,30 +6,25 @@ import { formatRelativeTimeLabel } from "~/timestampFormat";
 import type { SpaceResourceState } from "./model";
 
 export function SpaceMeetings({ resources }: { readonly resources: SpaceResourceState }) {
-  const messages = useMessages();
   if (resources.status === "loading")
     return (
       <p role="status" className="text-sm text-muted-foreground">
-        <T>Loading meetings…</T>
+        Loading meetings…
       </p>
     );
   if (resources.status === "unavailable")
     return (
       <p role="status" className="text-sm text-muted-foreground">
-        <T>Meetings are unavailable.</T>
+        Meetings are unavailable.
       </p>
     );
   if (resources.data.meetings.length === 0) {
-    return (
-      <p className="text-sm text-muted-foreground">
-        <T>No meetings yet.</T>
-      </p>
-    );
+    return <p className="text-sm text-muted-foreground">No meetings yet.</p>;
   }
   return (
     <section>
       <h2 className="mb-2 flex items-baseline gap-2 text-sm font-semibold">
-        <T>Meetings</T>{" "}
+        Meetings{" "}
         <span className="text-xs font-normal tabular-nums text-muted-foreground">
           {resources.data.meetings.length}
         </span>
@@ -43,7 +38,7 @@ export function SpaceMeetings({ resources }: { readonly resources: SpaceResource
                 {meeting.title}
               </h3>
               <time dateTime={meeting.heldAt} className="text-xs text-muted-foreground">
-                {formatRelativeTimeLabel(meeting.heldAt, undefined, messages)}
+                {formatRelativeTimeLabel(meeting.heldAt)}
               </time>
             </div>
             <p className="mt-2 text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere">
@@ -51,9 +46,7 @@ export function SpaceMeetings({ resources }: { readonly resources: SpaceResource
             </p>
             {meeting.decisions.length > 0 ? (
               <div className="mt-3 border-t border-border pt-3">
-                <h4 className="text-xs font-medium">
-                  <T>Decisions</T>
-                </h4>
+                <h4 className="text-xs font-medium">Decisions</h4>
                 <ul className="mt-1 list-disc space-y-1 ps-5 text-sm text-muted-foreground">
                   {[...new Set(meeting.decisions)].map((decision) => (
                     <li key={decision} className="wrap-anywhere">

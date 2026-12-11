@@ -1,3 +1,4 @@
+/* oxlint-disable t3code/no-untranslated-copy -- Workspace dashboard copy is English-only. */
 import {
   type AtomCommandResult,
   isAtomCommandOutcomeUnknown,
@@ -21,8 +22,6 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { PendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
-
-import { T, useGT, useMessages } from "gt-react";
 
 import { CheckIcon, ChevronRightIcon, CircleSlashIcon, ReplyIcon } from "lucide-react";
 
@@ -88,8 +87,6 @@ export function RequestCard({
   readonly focused: boolean;
   readonly now: string;
 }) {
-  const gt = useGT();
-  const m = useMessages();
   const { ref, requestId } = request;
   const { environmentId, threadId } = ref;
   // A card answered in its chat needs none of that chat's content here.
@@ -139,10 +136,10 @@ export function RequestCard({
     hide(key);
     const id = toastManager.add({
       type: "info",
-      title: gt`Dismissed`,
-      description: gt`The chat is still waiting for you.`,
+      title: "Dismissed",
+      description: "The chat is still waiting for you.",
       actionProps: {
-        children: gt`Undo`,
+        children: "Undo",
         onClick: () => {
           toastManager.close(id);
           hide(key, 0);
@@ -164,14 +161,14 @@ export function RequestCard({
     if (!canOperate || (disabled && retryId === undefined) || responseLocked.current) return;
     responseLocked.current = true;
     const fail = (error: unknown) => {
-      const fallback = gt`Couldn’t send the response.`;
-      setResponse({ status: "error", message: thrownErrorMessage(error, m) ?? fallback });
+      const fallback = "Couldn’t send the response.";
+      setResponse({ status: "error", message: thrownErrorMessage(error) ?? fallback });
     };
 
     if (option && (option.decision === "acceptAlways" || option.warning)) {
       try {
         const confirmed = await requestConfirmDialog(
-          option.warning ?? gt`Allow this request permanently?`,
+          option.warning ?? "Allow this request permanently?",
           { initialFocus: "cancel" },
         );
         if (!confirmed) {
@@ -188,7 +185,7 @@ export function RequestCard({
     if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
       responseLocked.current = false;
       if (retryId === undefined) {
-        fail(new Error(gt`This connection cannot change threads or projects.`));
+        fail(new Error("This connection cannot change threads or projects."));
       }
       return;
     }
@@ -200,7 +197,7 @@ export function RequestCard({
     responseLocked.current = false;
     if (result._tag === "Success") {
       setResponse({ status: "sent" });
-      toastManager.add({ type: "success", title: gt`Handed off` });
+      toastManager.add({ type: "success", title: "Handed off" });
       return;
     }
 
@@ -219,7 +216,7 @@ export function RequestCard({
       variant="outline"
       render={<Link to="/$environmentId/$threadId" params={buildThreadRouteParams(ref)} />}
     >
-      <T>Open chat</T>
+      Open chat
     </RequestAction>
   );
   return (
@@ -252,7 +249,7 @@ export function RequestCard({
               <button
                 type="button"
                 data-workspace-request-utility=""
-                aria-label={gt`Dismiss`}
+                aria-label="Dismiss"
                 disabled={response.status === "submitting"}
               />
             }
@@ -260,7 +257,7 @@ export function RequestCard({
             <CircleSlashIcon aria-hidden />
           </MenuTrigger>
           <MenuPopup>
-            {[gt`Already handled`, gt`Stale suggestion`, gt`Not relevant`, gt`Wrong context`].map(
+            {["Already handled", "Stale suggestion", "Not relevant", "Wrong context"].map(
               (reason) => (
                 <MenuItem
                   key={reason}
@@ -286,7 +283,7 @@ export function RequestCard({
         <button
           type="button"
           data-workspace-request-utility=""
-          aria-label={gt`Mark handled`}
+          aria-label="Mark handled"
           disabled={response.status === "submitting"}
           onClick={dismiss}
         >
@@ -297,25 +294,23 @@ export function RequestCard({
         <p data-workspace-request-meta="">
           <span>{request.project.title}</span>
           <ChevronRightIcon aria-hidden />
-          {request.kind === "approval" ? <T>needs your ok</T> : <T>asked a question</T>}
+          {request.kind === "approval" ? "needs your ok" : "asked a question"}
         </p>
         {request.parentTitle ? (
           <p className="text-xs text-muted-foreground wrap-anywhere">
-            {gt`Parent chat: ${{ title: request.parentTitle }}`}
+            {`Parent chat: ${request.parentTitle}`}
           </p>
         ) : null}
         {!approval && !question && !request.chatOnly && response.status !== "sent" ? (
           detailState === "loading" ? (
             <p className="text-xs text-muted-foreground" role="status">
-              <T>Loading…</T>
+              Loading…
             </p>
           ) : (
             <p className="text-xs text-muted-foreground" role="alert">
-              {detailState === "error" ? (
-                <T>Could not load this thread</T>
-              ) : (
-                <T>This request is no longer available.</T>
-              )}
+              {detailState === "error"
+                ? "Could not load this thread"
+                : "This request is no longer available."}
             </p>
           )
         ) : null}
@@ -341,11 +336,11 @@ export function RequestCard({
           <div className={requestActionsClass}>
             {!approval && !question && detailState === "error" ? (
               <RequestAction variant="outline" onClick={retryDetail}>
-                <T>Retry</T>
+                Retry
               </RequestAction>
             ) : null}
             {!showSent && approval?.responseCapability === "live"
-              ? dashboardApprovalOptions(approval.options, m).map((option) => (
+              ? dashboardApprovalOptions(approval.options).map((option) => (
                   <RequestAction
                     key={option.decision}
                     variant={option.decision === "accept" ? "default" : "outline"}
@@ -377,7 +372,7 @@ export function RequestCard({
                 aria-expanded={reply !== null}
               >
                 <ReplyIcon aria-hidden />
-                <T>Reply</T>
+                Reply
               </RequestAction>
             ) : null}
             {openChat}
@@ -407,13 +402,13 @@ export function RequestCard({
             }}
           >
             <Textarea
-              aria-label={gt`Reply`}
+              aria-label="Reply"
               value={reply}
               disabled={disabled}
               onChange={(event) => setReply(event.target.value)}
             />
             <RequestAction type="submit" variant="outline" disabled={disabled || !reply.trim()}>
-              <T>Decline and reply</T>
+              Decline and reply
             </RequestAction>
           </form>
         ) : null}
@@ -425,14 +420,14 @@ export function RequestCard({
         {response.status === "unconfirmed" && (approval || question) ? (
           <div className={requestActionsClass}>
             <p className="text-xs text-destructive-foreground wrap-anywhere" role="alert">
-              <T>Couldn’t confirm the response.</T>
+              Couldn’t confirm the response.
             </p>
             <RequestAction
               variant="outline"
               disabled={!canOperate}
               onClick={() => void submit(response.command, undefined, response.commandId)}
             >
-              <T>Retry</T>
+              Retry
             </RequestAction>
           </div>
         ) : null}
@@ -442,12 +437,12 @@ export function RequestCard({
             role="status"
           >
             <CheckIcon aria-hidden className="size-3.5" />
-            <T>Sent</T>
+            Sent
           </span>
         ) : null}
         {response.status === "submitting" ? (
           <span className="text-xs text-muted-foreground" role="status">
-            <T>Sending…</T>
+            Sending…
           </span>
         ) : null}
       </div>

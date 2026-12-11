@@ -1,10 +1,9 @@
+/* oxlint-disable t3code/no-untranslated-copy -- Workspace dashboard copy is English-only. */
 import { useWorkspaceDecisions } from "./WorkspaceDecisions";
 import { decisionAnchor } from "./decisionQueue";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { projectKey } from "@t3tools/client-runtime/state/entities";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
-
-import { T, useGT } from "gt-react";
 
 import {
   ActivityIcon,
@@ -29,7 +28,6 @@ import { fridayComposerId, useWorkspaceDraft } from "./useWorkspaceDraft";
 import { CompactSpaceLink } from "./WorkspaceRows";
 
 function RailHeader() {
-  const gt = useGT();
   const pathname = useLocation({ select: (location) => location.pathname });
   const navigate = useNavigate();
   const { destination, openDraft } = useWorkspaceDraft();
@@ -62,11 +60,11 @@ function RailHeader() {
           <b>T3</b>
           <i>custom</i>
         </Link>
-        <SidebarTrigger aria-label={gt`Toggle main sidebar`} data-home-rail-icon="" />
+        <SidebarTrigger aria-label="Toggle main sidebar" data-home-rail-icon="" />
         <button
           type="button"
           data-home-rail-icon=""
-          aria-label={gt`Search`}
+          aria-label="Search"
           onClick={() => openCommandPalette()}
         >
           <SearchIcon />
@@ -75,38 +73,38 @@ function RailHeader() {
       <div data-home-rail-quick="">
         <button type="button" disabled={!destination} onClick={focusFriday}>
           <ZapIcon />
-          <T>Friday</T>
+          Friday
         </button>
         <button
           type="button"
           disabled={!destination || opening}
-          aria-label={gt`New chat`}
+          aria-label="New chat"
           onClick={() => void start()}
         >
           <SquarePenIcon />
         </button>
       </div>
-      <nav data-home-rail-nav="" aria-label={gt`Workspace`}>
+      <nav data-home-rail-nav="" aria-label="Workspace">
         <Link to="/" activeOptions={{ exact: true }}>
           <HouseIcon />
-          {gt({ context: "the home screen" })`Home`}
+          Home
         </Link>
         <Link to="/spaces" activeOptions={{ exact: true }}>
           <LayoutGridIcon />
-          <T>Spaces</T>
+          Spaces
         </Link>
         <Link to="/pulse">
           <ActivityIcon />
-          <T>Pulse</T>
+          Pulse
         </Link>
         <button type="button" disabled={!destination || opening} onClick={() => void start("$")}>
           <BookOpenIcon />
-          <T>Skills</T>
+          Skills
         </button>
       </nav>
       {error ? (
         <p data-home-composer-error="" role="alert">
-          <T>Couldn’t start a new thread</T>
+          Couldn’t start a new thread
         </p>
       ) : null}
     </>
@@ -118,7 +116,6 @@ function RailSections({
 }: {
   readonly workspace: ReturnType<typeof useWorkspace>["workspace"];
 }) {
-  const gt = useGT();
   const decisions = useWorkspaceDecisions(workspace.spaces);
   const needsMe =
     workspace.waiting.length + decisions.filter((row) => row.card.status === "open").length;
@@ -126,12 +123,12 @@ function RailSections({
     ? [
         {
           id: "pinned",
-          label: gt`Pinned`,
+          label: "Pinned",
           spaces: workspace.spaces.filter((space) => space.pinned),
         },
         {
           id: "other",
-          label: gt`Other spaces`,
+          label: "Other spaces",
           spaces: workspace.spaces.filter((space) => !space.pinned),
         },
       ]
@@ -142,13 +139,9 @@ function RailSections({
       <details open>
         <summary>
           <ChevronDownIcon />
-          <T>Needs me</T> {needsMe > 0 ? <b>{needsMe}</b> : null}
+          Needs me {needsMe > 0 ? <b>{needsMe}</b> : null}
         </summary>
-        {needsMe === 0 ? (
-          <p data-home-rail-caught-up="">
-            <T>All caught up</T>
-          </p>
-        ) : null}
+        {needsMe === 0 ? <p data-home-rail-caught-up="">All caught up</p> : null}
         {workspace.waiting.map((request) => {
           const subtitle = (
             <>
@@ -157,7 +150,7 @@ function RailSections({
                 <strong>{request.thread.title}</strong>
                 <small>
                   {request.project.title} ·{" "}
-                  {request.kind === "approval" ? <T>needs your ok</T> : <T>asked a question</T>} ·{" "}
+                  {request.kind === "approval" ? "needs your ok" : "asked a question"} ·{" "}
                   <CompactTime timestamp={request.since} />
                 </small>
               </span>
@@ -211,12 +204,7 @@ function RailSections({
               <strong>{card.title}</strong>
               <small>
                 {space.project.title}
-                {card.status === "sent" ? (
-                  <>
-                    {" "}
-                    · <T>Sent</T>
-                  </>
-                ) : null}
+                {card.status === "sent" ? <> · Sent</> : null}
               </small>
             </span>
           </Link>
@@ -225,7 +213,7 @@ function RailSections({
       <details open>
         <summary>
           <ChevronDownIcon />
-          <T>Spaces</T>
+          Spaces
         </summary>
         {groups
           .filter((group) => group.spaces.length > 0)
@@ -242,7 +230,7 @@ function RailSections({
       <details open data-home-rail-recents="">
         <summary>
           <ChevronDownIcon />
-          <T>Recents</T>
+          Recents
         </summary>
       </details>
     </div>

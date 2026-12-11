@@ -1,3 +1,4 @@
+/* oxlint-disable t3code/no-untranslated-copy -- Workspace dashboard copy is English-only. */
 import type { ScopedProjectRef } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { primaryServerKeybindingsAtom } from "../state/server";
@@ -13,7 +14,6 @@ import {
 } from "../components/chat/composerAttachmentFiles";
 
 import { useLocation } from "@tanstack/react-router";
-import { T, useGT } from "gt-react";
 
 import { ArrowUpIcon, PlusIcon } from "lucide-react";
 
@@ -48,7 +48,6 @@ function publishComposerHeight(form: HTMLFormElement | null) {
 }
 
 export function FridayComposer({ projectRef }: { readonly projectRef?: ScopedProjectRef }) {
-  const gt = useGT();
   const sendShortcut = useClientSettings((settings) => settings.sendShortcut);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const softwareKeyboardOpen = useSoftwareKeyboardOpen();
@@ -65,9 +64,7 @@ export function FridayComposer({ projectRef }: { readonly projectRef?: ScopedPro
     setFiles((current) => [...current, ...Array.from(incoming)]);
   };
   const project = useProject(projectRef ?? null);
-  const placeholder = project
-    ? gt`Ask anything in ${{ space: project.title }}…`
-    : gt`Ask Friday anything…`;
+  const placeholder = project ? `Ask anything in ${project.title}…` : "Ask Friday anything…";
 
   async function handoff() {
     if (opening.current || (!prompt.trim() && files.length === 0)) return;
@@ -167,7 +164,7 @@ export function FridayComposer({ projectRef }: { readonly projectRef?: ScopedPro
               key={JSON.stringify([file.name, file.size, file.lastModified, index])}
               type="button"
               onClick={() => setFiles(files.filter((_, position) => position !== index))}
-              aria-label={gt`Remove ${{ name: file.name }}`}
+              aria-label={`Remove ${file.name}`}
             >
               <AttachmentThumbnail file={file} />
               {file.name} ×
@@ -177,12 +174,12 @@ export function FridayComposer({ projectRef }: { readonly projectRef?: ScopedPro
       ) : null}
       {status === "clipboard" && (
         <p data-home-composer-error="" role="alert">
-          <T>The pasted image has not finished copying. Paste again in a moment.</T>
+          The pasted image has not finished copying. Paste again in a moment.
         </p>
       )}
       {status === "error" ? (
         <p data-home-composer-error="" role="alert">
-          <T>Couldn’t start a new thread</T>
+          Couldn’t start a new thread
         </p>
       ) : null}
       <div data-home-composer-actions="">
@@ -198,7 +195,7 @@ export function FridayComposer({ projectRef }: { readonly projectRef?: ScopedPro
         />
         <button
           type="button"
-          aria-label={gt`Attach files`}
+          aria-label="Attach files"
           disabled={status === "opening"}
           onClick={() => picker.current?.click()}
         >
@@ -206,7 +203,7 @@ export function FridayComposer({ projectRef }: { readonly projectRef?: ScopedPro
         </button>
         <button
           type="submit"
-          aria-label={projectRef ? gt`Open draft` : gt`Open Friday draft`}
+          aria-label={projectRef ? "Open draft" : "Open Friday draft"}
           disabled={status === "opening" || (!prompt.trim() && files.length === 0)}
         >
           <ArrowUpIcon />

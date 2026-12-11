@@ -1,6 +1,6 @@
+/* oxlint-disable t3code/no-untranslated-copy -- Workspace dashboard copy is English-only. */
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import * as DateTime from "effect/DateTime";
-import { T } from "gt-react";
 import { Link } from "@tanstack/react-router";
 
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
@@ -65,11 +65,7 @@ function ThreadRow({
         <span>
           <strong>
             {thread.title}
-            {isLead ? (
-              <small data-space-badge="">
-                <T>Lead</T>
-              </small>
-            ) : null}
+            {isLead ? <small data-space-badge="">Lead</small> : null}
           </strong>
           {detail ? <small>{detail}</small> : null}
         </span>

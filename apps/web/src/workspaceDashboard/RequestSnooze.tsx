@@ -1,7 +1,7 @@
+/* oxlint-disable t3code/no-untranslated-copy -- Workspace dashboard copy is English-only. */
 import type { RequestNominee } from "./RequestQueue";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { useGT, useMessages } from "gt-react";
 
 import { BellIcon } from "lucide-react";
 import { useState } from "react";
@@ -24,8 +24,6 @@ export function SnoozeRequest({
   /** T3 refuses to snooze a thread that waits for an approval, so those hide on this device. */
   readonly snoozesThread: boolean;
 }) {
-  const gt = useGT();
-  const m = useMessages();
   const format = useClientSettings((settings) => settings.timestampFormat);
   const { snoozeThread } = useThreadActions();
   const { hide } = useHiddenRequests();
@@ -41,7 +39,7 @@ export function SnoozeRequest({
           <button
             type="button"
             data-workspace-request-utility=""
-            aria-label={gt`Snooze`}
+            aria-label="Snooze"
             disabled={disabled}
           />
         }
@@ -61,8 +59,8 @@ export function SnoozeRequest({
               if (result._tag === "Failure") {
                 toastManager.add({
                   type: "error",
-                  title: gt`Failed to snooze thread`,
-                  description: thrownErrorMessage(squashAtomCommandFailure(result), m) ?? "",
+                  title: "Failed to snooze thread",
+                  description: thrownErrorMessage(squashAtomCommandFailure(result)) ?? "",
                 });
               }
             }}

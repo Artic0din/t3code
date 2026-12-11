@@ -1,3 +1,4 @@
+/* oxlint-disable t3code/no-untranslated-copy -- Workspace dashboard copy is English-only. */
 import { type ScopedProjectRef, resolveEnvironmentMachineKind } from "@t3tools/contracts";
 import { type Space, spaceHolds } from "./model";
 import { latestMessage, ThreadRows } from "./WorkspaceThreadRows";
@@ -12,8 +13,6 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { projectKey } from "@t3tools/client-runtime/state/entities";
 
 import { Link, useLocation } from "@tanstack/react-router";
-
-import { T, part, plural, useGT } from "gt-react";
 
 import { ArrowRightIcon, PinIcon, PinOffIcon, SettingsIcon } from "lucide-react";
 
@@ -33,7 +32,6 @@ import { FridayComposer } from "./WorkspaceComposer";
 import { DashboardPage } from "./WorkspaceSpaceLayout";
 
 export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProjectRef }) {
-  const gt = useGT();
   const { environments } = useEnvironments();
   const [selected, setSelected] = useState({ key: "", hash: "", tab: "overview" });
   const resources = useSpaceResources(projectRef, {
@@ -50,7 +48,7 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
 
   if (!space && !bootstrapped) return null;
 
-  const title = space?.project.title ?? gt`Space unavailable`;
+  const title = space?.project.title ?? "Space unavailable";
   const lead = space?.lead;
   const leadMessage = lead ? latestMessage(lead) : undefined;
   const chats = space ? [...(lead ? [lead] : []), ...space.leadChildren, ...space.otherChats] : [];
@@ -64,12 +62,12 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
   };
   const tab = selected.key === key && selected.hash === focusedRequest ? selected.tab : "overview";
   const tabs: ReadonlyArray<readonly [string, string]> = [
-    ["overview", gt`Overview`],
-    ["chats", gt`Chats`],
-    ["prs", gt`PRs`],
-    ["files", gt`Files`],
-    ["meetings", gt`Meetings`],
-    ["automations", gt`Automations`],
+    ["overview", "Overview"],
+    ["chats", "Chats"],
+    ["prs", "PRs"],
+    ["files", "Files"],
+    ["meetings", "Meetings"],
+    ["automations", "Automations"],
   ];
   return (
     <DashboardPage
@@ -87,11 +85,7 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
           </div>
           {space && (
             <p data-space-chips="">
-              {space.pinned && (
-                <small>
-                  <T>Pinned</T>
-                </small>
-              )}
+              {space.pinned && <small>Pinned</small>}
               {machines.map((machine) => (
                 <small key={machine.environmentId}>
                   <EnvironmentMachineIcon
@@ -103,20 +97,14 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
               ))}
               {pullRequests.length > 0 && (
                 <small>
-                  {gt`${plural(
-                    { count: pullRequests.length },
-                    {
-                      one: part`${{ count: pullRequests.length }} PR`,
-                      other: part`${{ count: pullRequests.length }} PRs`,
-                    },
-                  )}`}
+                  {pullRequests.length} {pullRequests.length === 1 ? "PR" : "PRs"}
                 </small>
               )}
             </p>
           )}
         </header>
         {space && (
-          <nav data-space-tabs="" aria-label={gt`Space sections`}>
+          <nav data-space-tabs="" aria-label="Space sections">
             {tabs.map(([id, label]) => (
               <button
                 key={id}
@@ -140,17 +128,13 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
             needsMe={space.waiting.length + openDecisions > 0}
             link={
               <Link to="/$environmentId/$threadId" params={buildThreadRouteParams(lead.ref)}>
-                <T>Open lead chat</T>
+                Open lead chat
                 <ArrowRightIcon aria-hidden />
               </Link>
             }
           />
         )}
-        {tab === "overview" && space && !lead && (
-          <p>
-            <T>Pin a thread to set a lead.</T>
-          </p>
-        )}
+        {tab === "overview" && space && !lead && <p>Pin a thread to set a lead.</p>}
         {tab === "files" && <SpaceFiles resources={resources} />}
         {tab === "meetings" && <SpaceMeetings resources={resources} />}
         {tab === "automations" &&
@@ -169,20 +153,12 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
               />
             );
           })}
-        {tab === "chats" && chats.length === 0 && (
-          <p>
-            <T>No active chats</T>
-          </p>
-        )}
-        {tab === "prs" && pullRequests.length === 0 && (
-          <p>
-            <T>No open pull requests</T>
-          </p>
-        )}
+        {tab === "chats" && chats.length === 0 && <p>No active chats</p>}
+        {tab === "prs" && pullRequests.length === 0 && <p>No open pull requests</p>}
         {tab === "overview" && space && (space.waiting.length > 0 || decisions.length > 0) ? (
           <section>
             <SectionHeading count={space.waiting.length + openDecisions}>
-              <T>Waiting on you</T>
+              Waiting on you
             </SectionHeading>
             <RequestQueue requests={space.waiting} focusedRequest={focusedRequest} />
             {decisions.map(({ card, thread, actions }) => (
@@ -201,14 +177,14 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
         {(tab === "overview" || tab === "chats") && chats.length > 0 ? (
           <section>
             <SectionHeading count={chats.length}>
-              <T>Chats</T>
+              Chats
               {tab === "overview" ? (
                 <button
                   type="button"
                   data-space-view-all=""
                   onClick={() => setSelected({ key, hash: focusedRequest, tab: "chats" })}
                 >
-                  <T>View all</T>
+                  View all
                 </button>
               ) : null}
             </SectionHeading>
@@ -217,9 +193,7 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
         ) : null}
         {(tab === "overview" || tab === "prs") && pullRequests.length > 0 ? (
           <section>
-            <SectionHeading count={pullRequests.length}>
-              <T>Open PRs</T>
-            </SectionHeading>
+            <SectionHeading count={pullRequests.length}>Open PRs</SectionHeading>
             <ul data-space-rows="">
               {pullRequests.map(({ projectRef, link }) => (
                 <li key={link.url}>
@@ -261,11 +235,10 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
 }
 
 function SpaceActions({ space }: { readonly space: Space }) {
-  const gt = useGT();
   const { canPin, togglePin, openSettings } = useSpaceMenu(space);
   const name = space.project.title;
-  const pinLabel = space.pinned ? gt`Unpin ${{ name }}` : gt`Pin ${{ name }}`;
-  const settingsLabel = gt`Project settings`;
+  const pinLabel = space.pinned ? `Unpin ${name}` : `Pin ${name}`;
+  const settingsLabel = "Project settings";
   return (
     <div data-space-actions="">
       {canPin && (

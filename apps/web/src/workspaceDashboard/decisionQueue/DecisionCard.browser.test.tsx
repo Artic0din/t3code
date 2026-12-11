@@ -215,23 +215,21 @@ describe("the shared decision card", () => {
       .toHaveTextContent("Sent to Fixture thread");
   });
 
-  it("renders localized controls and interpolates the original thread name into confirmation and receipt", async () => {
+  it("keeps English controls and the original thread name when the app uses German", async () => {
     const storage = decisionStorageFixture();
     const sendHandoff = vi
       .fn<SendDecisionHandoff>()
-      .mockResolvedValue({ messageId: "localized-message" });
+      .mockResolvedValue({ messageId: "english-message" });
     await using screen = await render(
       <Queue candidates={candidates} sendHandoff={sendHandoff} storage={storage} />,
       { locale: "de" },
     );
-    await expect
-      .element(article(screen).getByRole("button", { name: "Zurückstellen" }))
-      .toBeVisible();
+    await expect.element(article(screen).getByRole("button", { name: "Snooze" })).toBeVisible();
     await article(screen).getByRole("button", { name: "Use the short cover" }).click();
-    await expect.element(article(screen).getByText("An Fixture thread senden?")).toBeVisible();
-    await article(screen).getByRole("button", { name: "Bestätigen und senden" }).click();
+    await expect.element(article(screen).getByText("Send to Fixture thread?")).toBeVisible();
+    await article(screen).getByRole("button", { name: "Confirm and send" }).click();
     await expect
       .element(article(screen).getByRole("status"))
-      .toHaveTextContent("An Fixture thread gesendet");
+      .toHaveTextContent("Sent to Fixture thread");
   });
 });

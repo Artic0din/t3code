@@ -1,9 +1,9 @@
+/* oxlint-disable t3code/no-untranslated-copy -- Workspace dashboard copy is English-only. */
 import type { Space } from "./model";
 import type { ReactNode } from "react";
 import { useSpaceMenu } from "./useSpaceMenu";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
-import { useGT } from "gt-react";
 import { LayoutGridIcon } from "lucide-react";
 import { ProjectFavicon } from "../components/ProjectFavicon";
 import { CompactTime } from "./CompactTime";
@@ -22,7 +22,6 @@ export function CompactSpaceLink({
   readonly space: Space;
   readonly showActivity?: boolean;
 }) {
-  const gt = useGT();
   const machine = useEnvironment(space.latestMachine);
   const { menuProps } = useSpaceMenu(space);
   const details = (
@@ -33,7 +32,7 @@ export function CompactSpaceLink({
         <small>
           {space.workingCount > 0 ? (
             <>
-              {gt`${{ count: space.workingCount }} running`}
+              {`${space.workingCount} running`}
               {" · "}
             </>
           ) : null}
@@ -55,7 +54,7 @@ export function CompactSpaceLink({
       >
         {details}
         {!showActivity && space.waiting.length > 0 ? (
-          <i data-home-attention-dot="" aria-label={gt`Needs me`} />
+          <i data-home-attention-dot="" aria-label="Needs me" />
         ) : null}
       </Link>
     );
@@ -69,12 +68,12 @@ export function CompactSpaceLink({
       >
         {details}
       </Link>
-      {space.waiting.length > 0 ? <i data-home-attention-dot="" aria-label={gt`Needs me`} /> : null}
+      {space.waiting.length > 0 ? <i data-home-attention-dot="" aria-label="Needs me" /> : null}
       <Link
         data-home-rail-space-overview=""
         to="/spaces/$environmentId/$projectId"
         params={space.ref}
-        aria-label={gt`Open ${{ project: space.project.title }} overview`}
+        aria-label={`Open ${space.project.title} overview`}
       >
         <LayoutGridIcon />
       </Link>

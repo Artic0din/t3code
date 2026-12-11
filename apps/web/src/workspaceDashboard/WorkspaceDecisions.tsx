@@ -1,3 +1,4 @@
+/* oxlint-disable t3code/no-untranslated-copy -- Workspace dashboard copy is English-only. */
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
@@ -8,7 +9,6 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
-import { T, useGT } from "gt-react";
 import { createContext, useContext, type ReactNode } from "react";
 
 import { readProject, readThreadShell } from "../state/entities";
@@ -28,7 +28,6 @@ import { spaceHolds, type Space } from "./model";
 const WorkspaceDecisions = createContext<ReturnType<typeof useDecisionQueue> | null>(null);
 
 export function WorkspaceDecisionsProvider({ children }: { readonly children: ReactNode }) {
-  const gt = useGT();
   const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
   async function sendHandoff({ scope, clientRequestId, text }: DecisionHandoff) {
     const environmentId = EnvironmentId.make(scope.environmentId);
@@ -43,7 +42,7 @@ export function WorkspaceDecisionsProvider({ children }: { readonly children: Re
       thread.archivedAt != null ||
       thread.deletedAt != null
     ) {
-      throw new Error(gt`Thread unavailable`);
+      throw new Error("Thread unavailable");
     }
     const messageId = MessageId.make(clientRequestId);
     const result = await startTurn({
@@ -59,7 +58,7 @@ export function WorkspaceDecisionsProvider({ children }: { readonly children: Re
         resendUntilAnswered: true,
       },
     });
-    if (result._tag === "Failure") throw new Error(gt`Couldn’t send message`);
+    if (result._tag === "Failure") throw new Error("Couldn’t send message");
     return { messageId };
   }
   const queue = useDecisionQueue({
@@ -127,7 +126,7 @@ export function ProjectDecision({
       canSend={canSend}
       threadLink={
         <Link to="/$environmentId/$threadId" params={buildThreadRouteParams(threadRef)}>
-          <T>Open chat</T>
+          Open chat
         </Link>
       }
     />

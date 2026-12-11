@@ -1,6 +1,6 @@
+/* oxlint-disable t3code/no-untranslated-copy -- Workspace dashboard copy is English-only. */
 import type { ScopedProjectRef } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
-import { T, useMessages } from "gt-react";
 import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
 
@@ -17,22 +17,17 @@ export function SpaceAutomations({
       environmentId: project.environmentId,
       input: {},
     }),
-    useMessages(),
   );
   const tasks = query.data?.tasks.filter((task) => task.projectId === project.projectId);
   return (
     <section>
-      <h2>{machine ?? <T>Automations</T>}</h2>
+      <h2>{machine ?? "Automations"}</h2>
       {query.error ? (
         <p>{query.error}</p>
       ) : tasks === undefined ? (
-        <p>
-          <T>Loading…</T>
-        </p>
+        <p>Loading…</p>
       ) : tasks.length === 0 ? (
-        <p>
-          <T>No scheduled tasks</T>
-        </p>
+        <p>No scheduled tasks</p>
       ) : (
         <ul>
           {tasks.map((task) => (

@@ -1,3 +1,4 @@
+/* oxlint-disable t3code/no-untranslated-copy -- Workspace dashboard copy is English-only. */
 import {
   type ThreadPendingUserInput,
   seedUserInputDraftAnswers,
@@ -10,8 +11,6 @@ import {
   togglePendingUserInputOptionSelection,
   type PendingUserInputDraftAnswer,
 } from "@t3tools/client-runtime/state/pending-user-input";
-
-import { T, useGT } from "gt-react";
 
 import { CheckIcon, ReplyIcon } from "lucide-react";
 
@@ -31,7 +30,6 @@ export function QuestionFields({
   readonly openChat: ReactNode;
   readonly onSend: (answers: NonNullable<ReturnType<typeof buildPendingUserInputAnswers>>) => void;
 }) {
-  const gt = useGT();
   const promptId = useId();
   const [index, setIndex] = useState(0);
   const [drafts, setDrafts] = useState<Record<string, PendingUserInputDraftAnswer>>(() =>
@@ -73,7 +71,7 @@ export function QuestionFields({
             <p data-workspace-request-label="">{question.header}</p>
           ) : null}
           {request.questions.length > 1 ? (
-            <p data-workspace-request-label="">{gt`Question ${{ index: index + 1 }} of ${{ total: request.questions.length }}`}</p>
+            <p data-workspace-request-label="">{`Question ${index + 1} of ${request.questions.length}`}</p>
           ) : null}
           <p id={promptId} className="font-normal">
             {question.question}
@@ -125,14 +123,14 @@ export function QuestionFields({
               {question.allowCustomAnswer !== false && !showCustom ? (
                 <RequestAction variant="outline" onClick={() => setCustomQuestionId(question.id)}>
                   <ReplyIcon aria-hidden />
-                  <T>Other…</T>
+                  Other…
                 </RequestAction>
               ) : null}
               {instant && !showCustom && !canSkip ? openChat : null}
             </div>
             {showCustom ? (
               <Textarea
-                aria-label={gt`Your answer`}
+                aria-label="Your answer"
                 value={draft?.customAnswer ?? ""}
                 onChange={(event) =>
                   setDraft(setPendingUserInputCustomAnswer(question, draft, event.target.value))
@@ -150,11 +148,11 @@ export function QuestionFields({
                   variant={canSubmit && (!canSkip || showCustom) ? "default" : "outline"}
                   disabled={disabled || !canSubmit}
                 >
-                  {last ? <T>Send</T> : <T>Next</T>}
+                  {last ? "Send" : "Next"}
                 </RequestAction>
                 {index > 0 ? (
                   <RequestAction variant="outline" onClick={() => setIndex(index - 1)}>
-                    <T>Back</T>
+                    Back
                   </RequestAction>
                 ) : null}
               </>

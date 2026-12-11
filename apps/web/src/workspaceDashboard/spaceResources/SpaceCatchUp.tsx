@@ -1,4 +1,4 @@
-import { T, useGT } from "gt-react";
+/* oxlint-disable t3code/no-untranslated-copy -- Workspace dashboard copy is English-only. */
 import type { ReactNode } from "react";
 
 import { RelativeTime } from "~/components/RelativeTime";
@@ -16,22 +16,17 @@ export function SpaceCatchUp({
   readonly needsMe: boolean;
   readonly link: ReactNode;
 }) {
-  const gt = useGT();
   return (
     <section data-space-catch-up="">
       <header>
-        <h2>{gt`Catch-up from ${{ lead: title }}`}</h2>
+        <h2>{`Catch-up from ${title}`}</h2>
         {catchUp ? (
           <time dateTime={catchUp.updatedAt}>
             <RelativeTime timestamp={catchUp.updatedAt} />
           </time>
         ) : null}
         <span>
-          {needsMe ? (
-            <small>
-              <T>Needs me</T>
-            </small>
-          ) : null}
+          {needsMe ? <small>Needs me</small> : null}
           {link}
         </span>
       </header>
