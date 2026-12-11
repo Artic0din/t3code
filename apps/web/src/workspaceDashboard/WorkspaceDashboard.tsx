@@ -50,6 +50,7 @@ import { SidebarInset, SidebarTrigger } from "../components/ui/sidebar";
 import { isElectron } from "../env";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
+import { observeResize } from "../lib/observeResize";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import {
   useAllEnvironmentShellsBootstrapped,
@@ -379,6 +380,15 @@ function AttachmentThumbnail({ file }: { readonly file: File }) {
   );
 }
 
+// The composer floats over the page, so the page reserves its current height below the content.
+function publishComposerHeight(form: HTMLFormElement | null) {
+  const page = form?.parentElement;
+  if (!form || !page) return;
+  return observeResize(form, () => {
+    page.style.setProperty("--home-composer-height", `${form.offsetHeight}px`);
+  });
+}
+
 function FridayComposer({ projectRef }: { readonly projectRef?: ScopedProjectRef }) {
   const gt = useGT();
   const sendShortcut = useClientSettings((settings) => settings.sendShortcut);
@@ -417,6 +427,7 @@ function FridayComposer({ projectRef }: { readonly projectRef?: ScopedProjectRef
 
   return (
     <form
+      ref={publishComposerHeight}
       data-home-composer=""
       onSubmit={(event) => {
         event.preventDefault();
@@ -810,13 +821,16 @@ function DashboardPage({
       className="relative h-dvh min-h-0 min-w-0 overflow-hidden overscroll-y-none"
     >
       {isElectron ? <WorkspacePageHeader electron /> : null}
-      <div className="@container min-h-0 flex-1 overflow-y-auto text-foreground overscroll-y-contain">
+      <div
+        data-space-scroll=""
+        className="@container min-h-0 flex-1 overflow-y-auto text-foreground overscroll-y-contain"
+      >
         <WorkspacePageContainer
           width="readable"
           className="gap-8 pt-8 @min-[48rem]:px-10 @min-[48rem]:pt-10"
         >
           {children}
-          {composer ? <div className="h-24" aria-hidden /> : null}
+          {composer ? <div data-space-composer-clearance="" aria-hidden /> : null}
         </WorkspacePageContainer>
       </div>
       {composer}

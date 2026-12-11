@@ -1,4 +1,5 @@
 [data-workspace-home],
+[data-workspace-home-rail],
 [data-workspace-area="home"],
 [data-workspace-area="space"] {
   --home-rail: light-dark(#f1f0ee, #1b1b1d);
@@ -27,6 +28,16 @@
   --warning: light-dark(#a94c09, #ff9e0c);
   --warning-foreground: var(--warning);
   --destructive-foreground: light-dark(#a12626, #ff9b94);
+  /* The raw tokens resolve at :root, so plain CSS here would keep the stock palette. */
+  --foreground: var(--contrast-foreground);
+  --muted-foreground: var(--contrast-muted-foreground);
+  --border: var(--contrast-border);
+  --input: var(--contrast-input);
+  --accent: var(--contrast-accent);
+  --ring: var(--contrast-ring);
+  --contrast-card-foreground: var(--contrast-foreground);
+  --contrast-popover-foreground: var(--contrast-foreground);
+  --contrast-accent-foreground: var(--contrast-foreground);
 }
 
 [data-workspace-home]:has([data-workspace-home-canvas]) {
@@ -70,7 +81,7 @@
   overflow: auto;
   scrollbar-width: thin;
   overscroll-behavior-y: contain;
-  scroll-padding-block: 24px 126px;
+  scroll-padding-block: 24px calc(var(--home-composer-height, 85px) + 41px);
 }
 [data-workspace-home-grid] {
   display: grid;
@@ -80,7 +91,7 @@
   max-width: 1320px;
   margin-inline: auto;
   padding: max(0px, calc(clamp(56px, 6.13cqi, 72px) - var(--home-titlebar-height, 0px)))
-    clamp(22px, 4.08cqi, 48px) 125px;
+    clamp(22px, 4.08cqi, 48px) calc(var(--home-composer-height, 85px) + 40px);
 }
 [data-workspace-home-overview] {
   display: flex;
@@ -605,7 +616,11 @@
   object-fit: cover;
 }
 [data-workspace-home-scroll] {
-  mask-image: linear-gradient(to bottom, black calc(100% - 108px), transparent calc(100% - 24px));
+  mask-image: linear-gradient(
+    to bottom,
+    black calc(100% - var(--home-composer-height, 85px) - 23px),
+    transparent calc(100% - 24px)
+  );
 }
 [data-home-rail-quick] button {
   background: var(--home-rail-button);
@@ -638,4 +653,11 @@
 }
 [data-home-window-controls] [data-home-rail-brand] {
   padding-inline-start: var(--workspace-controls-left);
+}
+[data-space-composer-clearance] {
+  flex-shrink: 0;
+  height: calc(var(--home-composer-height, 85px) + 11px);
+}
+[data-space-scroll] {
+  scroll-padding-block-end: calc(var(--home-composer-height, 85px) + 41px);
 }

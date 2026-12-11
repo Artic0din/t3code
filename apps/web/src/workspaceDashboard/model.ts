@@ -6,6 +6,7 @@ import type {
 } from "@t3tools/client-runtime/state/shell";
 import { movedThreadCopyKeys } from "@t3tools/client-runtime/state/thread-list";
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
+import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import { sortPinnedThreadsByOrderKey } from "@t3tools/client-runtime/state/thread-sort";
 import type {
   RuntimeRequestId,
@@ -73,7 +74,7 @@ function newestFirst(left: WorkspaceThread, right: WorkspaceThread) {
 function nominee(
   row: WorkspaceThread,
   parent: WorkspaceThread | undefined,
-  now: number,
+  clock: { readonly now: string },
 ): RequestNominee | null {
   const { thread } = row;
   const request = thread.source.pendingRuntimeRequest;
@@ -82,7 +83,7 @@ function nominee(
     request.kind === "auth_refresh" ||
     request.kind === "dynamic_tool_call" ||
     request.userOnly ||
-    (thread.snoozedUntil !== null && Date.parse(thread.snoozedUntil) > now)
+    effectiveSnoozed(thread, clock)
   ) {
     return null;
   }
@@ -105,6 +106,7 @@ export function deriveWorkspace(
   visibleShells: readonly EnvironmentThreadShell[],
   now: number,
 ): Workspace {
+  const clock = { now: DateTime.formatIso(DateTime.makeUnsafe(now)) };
   const projectsByKey = new Map(
     projects
       .filter(isWorkspaceProject)
@@ -171,7 +173,7 @@ export function deriveWorkspace(
     else rowsBySpace.set(owner, [row]);
 
     if (isThreadWorking(row.thread)) working.add(row);
-    const request = nominee(row, parentsByKey.get(threadKey(row.ref)), now);
+    const request = nominee(row, parentsByKey.get(threadKey(row.ref)), clock);
     return request === null ? [] : [request];
   });
   waiting.sort(
@@ -205,7 +207,7 @@ export function deriveWorkspace(
         isWorking ||
         (thread.settledAt === null &&
           thread.settledOverride !== "settled" &&
-          !(thread.snoozedUntil !== null && Date.parse(thread.snoozedUntil) > now));
+          !effectiveSnoozed(thread, clock));
       if (isActive) active = true;
       if (row !== lead) {
         if (leadOwner(row) === key) leadChildren.push(row);

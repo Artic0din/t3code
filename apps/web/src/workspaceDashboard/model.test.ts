@@ -116,6 +116,7 @@ it("sorts real requests by kind and age while respecting archive, snooze and non
     laterApproval,
     earlierApproval,
     shell("Snoozed", main, {
+      snoozedAt: date,
       snoozedUntil: later,
       pendingRuntimeRequest: summary("snoozed", "user_input"),
     }),
@@ -145,6 +146,32 @@ it("sorts real requests by kind and age while respecting archive, snooze and non
   expect(
     deriveWorkspace([main], candidates, DateTime.toEpochMillis(later)).waiting.at(-1)?.thread.id,
   ).toBe(ThreadId.make("Snoozed"));
+});
+
+it("shows an approval or a new question before the snooze timer expires", () => {
+  const main = project("main");
+  const snoozedAt = DateTime.makeUnsafe("2026-01-01T09:00:00.000Z");
+  const createdAt = DateTime.makeUnsafe("2026-01-01T11:00:00.000Z");
+  const snooze = { snoozedAt, snoozedUntil: later };
+  const approval = shell("Approval", main, {
+    ...snooze,
+    pendingRuntimeRequest: summary("approval", "command", { createdAt }),
+  });
+  const question = shell("New question", main, {
+    ...snooze,
+    pendingRuntimeRequest: summary("new", "user_input", { createdAt }),
+  });
+  const original = shell("Original question", main, {
+    ...snooze,
+    pendingRuntimeRequest: summary("original", "user_input"),
+  });
+
+  const workspace = deriveWorkspace([main], [original, question, approval], now);
+  const [space] = workspace.spaces;
+  const awakeIds = [approval.id, question.id];
+  expect(workspace.waiting.map((row) => row.thread.id)).toEqual(awakeIds);
+  expect(space?.waiting.map((row) => row.thread.id)).toEqual(awakeIds);
+  expect(space?.otherChats.map((row) => row.thread.id)).toEqual(awakeIds);
 });
 
 it("prioritizes waiting Spaces, then working count, then latest activity", () => {
