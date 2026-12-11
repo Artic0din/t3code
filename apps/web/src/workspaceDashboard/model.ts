@@ -65,7 +65,7 @@ interface Workspace {
   readonly spaces: readonly Space[];
   readonly running: readonly WorkspaceThread[];
   readonly waiting: readonly RequestNominee[];
-  readonly hiddenCount: number;
+  readonly hidden: readonly RequestNominee[];
 }
 
 function projectRef(project: EnvironmentProject) {
@@ -219,7 +219,7 @@ export function deriveWorkspace(
 
   const rowsBySpace = new Map<string, WorkspaceThread[]>();
   const working = new Set<WorkspaceThread>();
-  let hiddenCount = 0;
+  const hidden: RequestNominee[] = [];
   const waiting = rows.flatMap((row) => {
     const owner = leadOwner(row) ?? projectKey(projectRef(row.project));
     const spaceRows = rowsBySpace.get(owner);
@@ -230,7 +230,7 @@ export function deriveWorkspace(
     const request = nominee(row, parentsByKey.get(threadKey(row.ref)), clock);
     if (request === null) return [];
     if (isHidden(requestKey(request))) {
-      hiddenCount += 1;
+      hidden.push(request);
       return [];
     }
     return [request];
@@ -316,5 +316,5 @@ export function deriveWorkspace(
       projectKey(left.ref).localeCompare(projectKey(right.ref)),
   );
 
-  return { spaces, running: [...working], waiting, hiddenCount };
+  return { spaces, running: [...working], waiting, hidden };
 }

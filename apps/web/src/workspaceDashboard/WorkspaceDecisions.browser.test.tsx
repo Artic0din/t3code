@@ -13,7 +13,7 @@ const { ToastProvider, toastManager } = await import("../components/ui/toast");
 const { SharedTooltipProvider } = await import("../components/ui/shared-tooltip");
 const { WorkspaceHomeRoute } = await import("./WorkspaceOutlet");
 const { WorkspaceDecisionsProvider } = await import("./WorkspaceDecisions");
-const { readDecisionHistory } = await import("./decisionQueue/history");
+const { persistDecisionDisposition, readDecisionHistory } = await import("./decisionQueue/history");
 
 class LostAnswer extends Schema.TaggedError<LostAnswer, { readonly brand: unique symbol }>()(
   "LostAnswer",
@@ -195,6 +195,34 @@ it("D10: a suggestion dismissed with a reason and D11: a note can be undone", as
     ]),
   );
   expect(test.state.reply).not.toHaveBeenCalled();
+});
+
+it("D11: Show hidden brings back a suggestion and keeps the reason saved for a request", async () => {
+  using test = home();
+  await using screen = await render(test.page);
+  const gone = {
+    type: "dismissed",
+    eventId: "gone",
+    cardId: "a request that ended",
+    scope: { environmentId: "local", projectId: "local", threadId: "ended" },
+    kind: "decision",
+    identities: ["a request that ended"],
+    reason: "not-relevant",
+    at: Date.UTC(2100, 0), // never too old to keep
+  } as const;
+  persistDecisionDisposition(window.localStorage, gone);
+  const card = screen.getByRole("article", { name: "Which cover?" });
+  await card.getByRole("button", { name: "Mark handled" }).click();
+  await card.getByRole("button", { name: "Confirm handled" }).click();
+  await screen.getByRole("button", { name: "Show hidden (1)" }).click();
+  await expect.element(card).toBeVisible();
+  expect(readDecisionHistory(window.localStorage)).toEqual([gone]);
+  await vi.waitFor(() =>
+    expect(test.posted).toMatchObject([
+      { type: "handled", cardId: test.cardId },
+      { type: "restored", cardId: test.cardId },
+    ]),
+  );
 });
 
 it("D23: handling a personal suggestion starts no turn and can be undone", async () => {

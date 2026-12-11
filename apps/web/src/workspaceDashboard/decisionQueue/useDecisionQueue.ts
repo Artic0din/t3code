@@ -27,6 +27,7 @@ import {
   buildDecisionQueue,
   decisionKey,
   nextDecisionWake,
+  overlaps,
   type DecisionCandidate,
   type DecisionDisposition,
   type DecisionHandoff,
@@ -57,6 +58,10 @@ export interface DecisionQueueActions {
   readonly markHandled: (card: OpenDecisionCard) => void;
   readonly send: (card: OpenDecisionCard, request: DecisionHandoff) => Promise<void>;
 }
+
+type AnsweredCard = Pick<OpenDecisionCard, "key" | "scope" | "identities"> & {
+  readonly candidate: Pick<DecisionCandidate, "kind">;
+};
 
 type DispositionAction =
   | { readonly type: "dismissed"; readonly reason: DismissReason; readonly note?: string }
@@ -182,11 +187,12 @@ export function useDecisionQueue({
   }
   const history = mergeDecisionHistory([...volatile, ...stored], newestAnswers(stored));
   const cards = buildDecisionQueue(candidates, history, now);
-  const everyCard = buildDecisionQueue(
+  const open = new Set(cards.map((card) => card.key));
+  const hidden = buildDecisionQueue(
     candidates,
     history.filter((item) => item.type === "sent"),
     now,
-  );
+  ).flatMap((card) => (card.status === "open" && !open.has(card.key) ? [card] : []));
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the configured HTTP feed while mounted and after each answer, and aborts on path changes or unmount
   useEffect(() => {
@@ -274,7 +280,8 @@ export function useDecisionQueue({
     retry();
   }
 
-  function record(card: OpenDecisionCard, action: DispositionAction, eventId: string) {
+  /** Keeps an answer on this device and sends it to the feed. */
+  function record(card: AnsweredCard, action: DispositionAction, eventId: string) {
     const item: DecisionDisposition = {
       eventId,
       cardId: card.key,
@@ -294,27 +301,43 @@ export function useDecisionQueue({
     tellFeed([item], [decisionFeedback(item)]);
   }
 
-  function showHidden() {
-    const hidden = new Map(
-      history.filter((item) => item.type !== "sent").map((item) => [item.cardId, item]),
+  /** Dismisses any card, such as a request the feed doesn't list. */
+  function dismiss(card: AnsweredCard, reason: DismissReason, note = "") {
+    const trimmed = note.trim().slice(0, 1_024);
+    record(
+      card,
+      { type: "dismissed", reason, ...(trimmed ? { note: trimmed } : {}) },
+      randomUUID(),
     );
-    const restored = [...hidden.values()].map((item) =>
+  }
+
+  /** Takes back the dismissal, snooze or handling of these cards, here and in the feed. */
+  function restore(cardIds: ReadonlySet<string>) {
+    const local = loadHistory(storage);
+    const items = new Map<string, DecisionDisposition>();
+    for (const item of mergeDecisionHistory(local, newestAnswers(local))) {
+      if (item.type !== "sent" && cardIds.has(item.cardId)) items.set(item.cardId, item);
+    }
+    const restored = [...items.values()].map((item) =>
       restoredFeedback(item, Date.now(), randomUUID()),
     );
-    restoreHiddenDecisions(storage ?? window.localStorage);
+    restoreHiddenDecisions(storage ?? window.localStorage, cardIds);
     tellFeed(restored, restored);
+  }
+
+  function showHidden() {
+    const hiding = history.filter(
+      (item) =>
+        item.type !== "sent" && hidden.some((card) => overlaps(card.identities, item.identities)),
+    );
+    restore(new Set(hiding.map((item) => item.cardId)));
   }
 
   const actions: DecisionQueueActions = {
     canSend: sendHandoff !== undefined,
     unsavedReceipts: new Set(volatile.map((item) => item.eventId)),
     dismiss(card, reason, note) {
-      const trimmed = note?.trim().slice(0, 1_024);
-      record(
-        checkAvailable(card),
-        { type: "dismissed", reason, ...(trimmed ? { note: trimmed } : {}) },
-        randomUUID(),
-      );
+      dismiss(checkAvailable(card), reason, note);
     },
     snooze(card, until) {
       if (!Number.isSafeInteger(until) || until <= Date.now()) {
@@ -364,8 +387,10 @@ export function useDecisionQueue({
     cards,
     history,
     actions,
-    hiddenCount: everyCard.length - cards.length,
+    hiddenCount: hidden.length,
     showHidden,
+    dismiss,
+    restore,
     trouble: { outOfDate, ...unsent, retry, discard },
   };
 }

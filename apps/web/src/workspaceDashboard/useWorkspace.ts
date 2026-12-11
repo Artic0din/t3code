@@ -8,7 +8,7 @@ import {
 } from "../state/entities";
 
 import { usePrimaryEnvironmentId } from "../state/environments";
-import { deriveWorkspace } from "./model";
+import { deriveWorkspace, requestKey } from "./model";
 import { useHiddenRequests } from "./hiddenRequests";
 
 export function useWorkspace() {
@@ -16,7 +16,7 @@ export function useWorkspace() {
   const threads = useQuietThreadShells();
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
   const now = useSnoozeWakeClock(threads);
-  const { isHidden, showAll } = useHiddenRequests();
+  const { isHidden, hide } = useHiddenRequests();
   const grouping = useClientSettings(selectProjectGroupingSettings);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const workspace = deriveWorkspace(
@@ -27,5 +27,8 @@ export function useWorkspace() {
     grouping,
     primaryEnvironmentId,
   );
-  return { workspace, bootstrapped, showHidden: showAll };
+  function showHidden() {
+    for (const request of workspace.hidden) hide(requestKey(request), 0);
+  }
+  return { workspace, bootstrapped, showHidden };
 }

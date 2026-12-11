@@ -5,6 +5,7 @@ import {
   AuthOrchestrationOperateScope,
 } from "@t3tools/contracts";
 import type { RequestNominee } from "./RequestQueue";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@t3tools/client-runtime/state/threads";
 import { RegistryContext, useAtomRefresh, useAtomValue } from "@effect/atom-react";
 
@@ -23,6 +24,7 @@ import { useContext, useState } from "react";
 
 import { CompactTime } from "./CompactTime";
 import { ProjectFavicon } from "../components/ProjectFavicon";
+import { toastManager } from "../components/ui/toast";
 import { requestConfirmDialog } from "../confirmDialog";
 import { RequestAction } from "./RequestAction";
 import { Textarea } from "../components/ui/textarea";
@@ -36,7 +38,7 @@ import {
 
 import { useAtomCommand } from "../state/use-atom-command";
 import { buildThreadRouteParams } from "../threadRoutes";
-import { offerUndo, requestCardId, restoreCard, saveDismissal } from "./dismissals";
+import { offerUndo, requestCardId, requestFeedCard } from "./dismissals";
 import { useHiddenRequests } from "./hiddenRequests";
 import { requestKey } from "./model";
 import { dashboardApprovalOptions, ApprovalDetails } from "./RequestApproval";
@@ -55,6 +57,7 @@ import { QuestionFields } from "./RequestQuestion";
 import { ClockTime } from "./RequestReceipt";
 import { SnoozeRequest } from "./RequestSnooze";
 import { requestActionsClass } from "./requestStyles";
+import { useDismissals } from "./WorkspaceDecisions";
 
 const emptyThreadStateAtom = Atom.make(AsyncResult.success(EMPTY_ENVIRONMENT_THREAD_STATE));
 
@@ -128,6 +131,7 @@ export function RequestCard({
   const [reply, setReply] = useState<string | null>(null);
   const [dismissing, setDismissing] = useState(false);
   const { hide } = useHiddenRequests();
+  const dismissals = useDismissals();
   const key = requestKey(request);
   const replyKey = key + ":reply";
   const outcomes = useRequestOutcomes();
@@ -145,7 +149,7 @@ export function RequestCard({
     offerUndo(status === "dismissed" ? "Dismissed" : "Marked handled", () => {
       hide(key, 0);
       writeOutcome(key, null);
-      restoreCard(requestCardId(request));
+      dismissals?.restore(new Set([requestCardId(request)]));
     });
   }
 
@@ -266,7 +270,16 @@ export function RequestCard({
         {dismissing ? (
           <DismissRequest
             onDismiss={(reason, note) => {
-              saveDismissal(request, reason, note);
+              try {
+                dismissals?.dismiss(requestFeedCard(request), reason, note);
+              } catch (error) {
+                toastManager.add({
+                  type: "error",
+                  title: "Couldn’t dismiss",
+                  description: thrownErrorMessage(error) ?? "",
+                });
+                return;
+              }
               setAside("dismissed");
             }}
           />

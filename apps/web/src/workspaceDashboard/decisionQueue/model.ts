@@ -193,7 +193,7 @@ function meetsThreshold(candidate: DecisionCandidate): boolean {
   return (candidate.score ?? 0) >= threshold;
 }
 
-function overlaps(left: readonly string[], right: readonly string[]): boolean {
+export function overlaps(left: readonly string[], right: readonly string[]): boolean {
   return left.some((identity) => right.includes(identity));
 }
 

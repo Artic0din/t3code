@@ -30,7 +30,7 @@ import {
   type DecisionQueueActions,
   type OpenDecisionCard,
 } from "./decisionQueue";
-import { offerUndo, restoreCard } from "./dismissals";
+import { offerUndo } from "./dismissals";
 import { spaceHolds, type Space } from "./model";
 import { writeOutcome } from "./requestOutcomes";
 
@@ -89,6 +89,11 @@ export function useHiddenDecisions() {
   return { count: queue?.hiddenCount ?? 0, showAll: queue?.showHidden };
 }
 
+/** Keeps why a card was dismissed, on this device and in the feed. */
+export function useDismissals() {
+  return useContext(WorkspaceDecisions);
+}
+
 export function WorkspaceDecisionTrouble() {
   const queue = useContext(WorkspaceDecisions);
   return queue && <DecisionFeedTrouble {...queue.trouble} />;
@@ -132,6 +137,7 @@ export function ProjectDecision({
   readonly threadLabel: string;
   readonly mark: ReactNode;
 }) {
+  const dismissals = useDismissals();
   const environmentId = EnvironmentId.make(card.scope.environmentId);
   const canSend = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const threadRef = scopeThreadRef(environmentId, ThreadId.make(card.scope.threadId));
@@ -147,7 +153,7 @@ export function ProjectDecision({
     });
     offerUndo(status === "dismissed" ? "Dismissed" : "Marked handled", () => {
       writeOutcome(key, null);
-      restoreCard(key);
+      dismissals?.restore(new Set([key]));
     });
   };
   return (

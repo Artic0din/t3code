@@ -2,6 +2,7 @@
 import { ThreadRows } from "./WorkspaceThreadRows";
 import {
   ProjectDecision,
+  useDismissals,
   useHiddenDecisions,
   useWorkspaceDecisions,
   WorkspaceDecisionTrouble,
@@ -20,6 +21,7 @@ import { SidebarInset } from "../components/ui/sidebar";
 import { isElectron } from "../env";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
+import { requestCardId } from "./dismissals";
 import { RequestQueue, requestAnchor } from "./RequestQueue";
 
 import { inRequestOrder, useHandledRequests } from "./requestOutcomes";
@@ -36,7 +38,8 @@ export function WorkspaceHome() {
   const { workspace, bootstrapped, showHidden } = useWorkspace();
   const { spaces, waiting, running } = workspace;
   const hiddenDecisions = useHiddenDecisions();
-  const hiddenCount = workspace.hiddenCount + hiddenDecisions.count;
+  const dismissals = useDismissals();
+  const hiddenCount = workspace.hidden.length + hiddenDecisions.count;
   const hour = new Date(useNowMinute() + "Z").getHours();
   const greeting =
     hour < 12
@@ -163,6 +166,7 @@ export function WorkspaceHome() {
                   data-home-show-hidden=""
                   onClick={() => {
                     showHidden();
+                    dismissals?.restore(new Set(workspace.hidden.map(requestCardId)));
                     hiddenDecisions.showAll?.();
                   }}
                 >

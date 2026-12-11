@@ -17,14 +17,15 @@ import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import { act, fakeTimers, render } from "../../test/render";
-import { fixtureTime, local, project, shell, summary } from "./fixtures.test-support";
+import { fixtureTime, local, project, remote, shell, summary } from "./fixtures.test-support";
 import { requestKey } from "./model";
 
 const { ConfirmDialogHost } = await import("../components/ConfirmDialogHost");
 const { ToastProvider, toastManager } = await import("../components/ui/toast");
 const { WorkspaceHomeRoute } = await import("./WorkspaceOutlet");
+const { WorkspaceDecisionsProvider } = await import("./WorkspaceDecisions");
 const { WorkspaceSpace } = await import("./WorkspaceSpace");
-const { readDecisionHistory } = await import("./decisionQueue/history");
+const { persistDecisionDisposition, readDecisionHistory } = await import("./decisionQueue/history");
 const { readOutcome, writeOutcome } = await import("./requestOutcomes");
 
 const approval: ThreadPendingApproval = {
@@ -62,18 +63,26 @@ const ask = { approvals: [], userInputs: [question] } satisfies PendingThreadReq
 const gone = { approvals: [], userInputs: [] } satisfies PendingThreadRequests;
 
 /** One thread that waits for the user. */
-function one(requests: PendingThreadRequests = ok, title = "Check files") {
+function one(
+  requests: PendingThreadRequests = ok,
+  title = "Check files",
+  workspace?: Parameters<typeof setup>,
+) {
   const own = project("local");
   const kind = requests.approvals.length > 0 ? "command" : "user_input";
-  const thread = shell(title, own, { pendingRuntimeRequest: summary("ask", kind) });
-  const fixture = setup([thread], [own]);
-  const ref = { environmentId: local, threadId: thread.id };
+  const [threads, projects] = workspace ?? [
+    [shell(title, own, { pendingRuntimeRequest: summary("ask", kind) })],
+    [own],
+  ];
+  const thread = threads[0]!;
+  const fixture = setup(threads, projects);
+  const ref = { environmentId: thread.environmentId, threadId: thread.id };
   const atom = fixture.detail(ref);
   fixture.registry.set(atom, requests);
   const wrap = (children: ReactNode) => (
     <RegistryContext.Provider value={fixture.registry}>
       <ToastProvider timeout={0}>
-        {children}
+        <WorkspaceDecisionsProvider>{children}</WorkspaceDecisionsProvider>
         <ConfirmDialogHost />
       </ToastProvider>
     </RegistryContext.Provider>
@@ -457,7 +466,65 @@ it("D11: a dismissed card keeps its reason and note, and D12: hands them to the 
       at: expect.any(Number),
     },
   ]);
-  expect(env.posted()).toMatchObject([{ type: "dismissed", cardId, reason: "already-handled" }]);
+  await vi.waitFor(() =>
+    expect(env.posted()).toMatchObject([
+      {
+        version: 1,
+        type: "dismissed",
+        cardId,
+        reason: "already-handled",
+        note: "Ran it myself.",
+      },
+    ]),
+  );
+});
+
+it("D12: a dismissal names the machine and project of its chat, not those of its Space", async () => {
+  const repositoryIdentity = {
+    canonicalKey: "github.com/example/app",
+    rootPath: "/workspace/app",
+    locator: {
+      source: "git-remote" as const,
+      remoteName: "origin",
+      remoteUrl: "https://github.com/example/app.git",
+    },
+  };
+  const here = { ...project("here", local, "App"), repositoryIdentity };
+  const there = { ...project("there", remote, "App"), repositoryIdentity };
+  const thread = shell("Remote chat", there, { pendingRuntimeRequest: summary("ask", "command") });
+  using test = one(ok, "Check files", [[thread], [here, there]]);
+  await using screen = await render(test.home);
+  await screen.getByRole("button", { name: "Dismiss" }).click();
+  await screen.getByRole("button", { name: "Not relevant" }).click();
+  await expect.element(screen.getByRole("article")).not.toBeInTheDocument();
+  expect(readDecisionHistory(window.localStorage)).toMatchObject([
+    {
+      cardId: JSON.stringify(["remote", "there", thread.id, "ask"]),
+      scope: { environmentId: "remote", projectId: "there", threadId: thread.id },
+    },
+  ]);
+});
+
+it("D11: Show hidden brings back what it counts and keeps every other saved reason", async () => {
+  using test = one();
+  await using screen = await render(test.home);
+  const gone = {
+    type: "dismissed",
+    eventId: "gone",
+    cardId: "a request that ended",
+    scope: { environmentId: "local", projectId: "local", threadId: "ended" },
+    kind: "decision",
+    identities: ["a request that ended"],
+    reason: "not-relevant",
+    note: "Keep me",
+    at: Date.UTC(2100, 0), // never too old to keep
+  } as const;
+  persistDecisionDisposition(window.localStorage, gone);
+  await screen.getByRole("button", { name: "Dismiss" }).click();
+  await screen.getByRole("button", { name: "Not relevant" }).click();
+  await screen.getByRole("button", { name: "Show hidden (1)" }).click();
+  await expect.element(screen.getByRole("article")).toBeVisible();
+  expect(readDecisionHistory(window.localStorage)).toEqual([gone]);
 });
 
 it("D10: dismissing a question never answers it, and Undo takes the reason back", async () => {
@@ -472,7 +539,9 @@ it("D10: dismissing a question never answers it, and Undo takes the reason back"
   await page.getByRole("button", { name: "Undo" }).click();
   await expect.element(screen.getByRole("article")).toBeVisible();
   expect(readDecisionHistory(window.localStorage)).toEqual([]);
-  expect(env.posted().map(({ type }) => type)).toEqual(["dismissed", "restored"]);
+  await vi.waitFor(() =>
+    expect(env.posted().map(({ type }) => type)).toEqual(["dismissed", "restored"]),
+  );
 });
 
 function described({ thread }: ReturnType<typeof one>) {
@@ -488,12 +557,14 @@ function described({ thread }: ReturnType<typeof one>) {
 /** A feed that takes feedback, and what it was sent. */
 function stubFeedback() {
   vi.stubEnv("VITE_WORKSPACE_DECISION_FEEDBACK_PATH", "/v1/feedback");
-  const post = vi.spyOn(window, "fetch").mockResolvedValue(new Response("{}"));
+  const posted: { readonly type: string }[] = [];
+  const post = vi.spyOn(window, "fetch").mockImplementation(async (url, init) => {
+    if (!String(url).endsWith("/v1/feedback")) return new Response(null, { status: 404 });
+    posted.push(JSON.parse(String(init?.body)));
+    return new Response(null, { status: 204 });
+  });
   return {
-    posted: () =>
-      post.mock.calls.flatMap(([url, init]) =>
-        String(url).endsWith("/v1/feedback") ? [JSON.parse(String(init?.body))] : [],
-      ),
+    posted: () => posted,
     [Symbol.dispose]() {
       post.mockRestore();
       vi.unstubAllEnvs();
