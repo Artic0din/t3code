@@ -365,6 +365,7 @@ it("S14: keeps a replaced lead's files, PRs and finished chats across a reload",
     lineage: { rootThreadId: lead.id, parentThreadId: lead.id, relationshipToParent: "subagent" },
   });
   const family = { snapshotSequence: 42, threads: [retired, child.source] };
+  const families = Atom.make([family]);
   const pages = Atom.make<OlderSettledPages>({ reads: [], frontier: null, status: "pending" });
   using older = vi.spyOn(olderSettledThreads, "pagesAtom").mockReturnValue(pages);
   using _rows = vi
@@ -380,7 +381,7 @@ it("S14: keeps a replaced lead's files, PRs and finished chats across a reload",
         registry,
         environmentId,
         threadId,
-        Atom.make(threadId === lead.id ? [family] : []),
+        threadId === lead.id ? families : Atom.make([]),
       ),
     );
   const removing = Atom.make(new Set<ThreadId>());
@@ -442,6 +443,13 @@ it("S14: keeps a replaced lead's files, PRs and finished chats across a reload",
   await expect.element(screen.getByRole("button", { name: "plan.pdf" })).not.toBeInTheDocument();
   registry.set(removing, new Set());
   await expect.element(screen.getByRole("button", { name: "plan.pdf" })).toBeVisible();
+
+  // A chat's files stay while it is read again after new activity.
+  read.mockReturnValue(Promise.withResolvers<Response>().promise);
+  const active = { ...child.source, latestRunCompletedAt: later };
+  registry.set(families, [{ ...family, threads: [retired, active] }]);
+  await expect.element(screen.getByText("Loading files…")).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "handoff.pdf" })).toBeVisible();
 });
 
 it.each([

@@ -17,8 +17,9 @@ import { describeFile, type SpaceFile } from "./model";
 import { filesFromThread } from "./spaceInventory";
 
 type SnapshotKey = readonly [thread: string, lastPrompt: string | null, lastFinish: string | null];
+type ChatFiles = { readonly files: readonly SpaceFile[]; readonly older: boolean };
 type Snapshot =
-  | { readonly status: "ready"; readonly files: readonly SpaceFile[]; readonly older: boolean }
+  | ({ readonly status: "ready" } & ChatFiles)
   | { readonly status: "loading" | "offline" | "unavailable" };
 
 try {
@@ -64,6 +65,10 @@ const threadFilesAtom = Atom.family((key: string) => {
     .pipe(Atom.setIdleTTL("5 minutes"));
 });
 
+const none: ChatFiles = { files: [], older: false };
+/** What each chat held when it was last read, to list while it can't be read. */
+const lastReads = new Map<string, ChatFiles>();
+
 const inventoryAtom = Atom.family((key: string) =>
   Atom.make((get) => {
     const entries = JSON.parse(key) as readonly string[];
@@ -75,7 +80,9 @@ const inventoryAtom = Atom.family((key: string) =>
             status: result._tag === "Failure" ? "unavailable" : "loading",
           }));
       const [id] = JSON.parse(snapshot) as SnapshotKey;
-      return { id, snapshot, value };
+      if (value.status === "ready") lastReads.set(id, value);
+      const { files, older } = lastReads.get(id) ?? none;
+      return { id, snapshot, status: value.status, files, older };
     });
   }),
 );
@@ -99,11 +106,11 @@ export function useSpaceInventory(space: Space | undefined, showFiles: boolean) 
   const reads = useAtomValue(inventoryAtom(JSON.stringify(showFiles ? keys : [])));
 
   const byKey = new Map(threads.map((row) => [threadKey(row.ref), row]));
-  const files = reads.flatMap(({ id, value }): SpaceFile[] => {
-    const row = byKey.get(id);
-    if (!row || value.status !== "ready") return [];
+  const files = reads.flatMap((read): SpaceFile[] => {
+    const row = byKey.get(read.id);
+    if (!row) return [];
     const { ref, thread } = row;
-    return value.files.map((file) => ({
+    return read.files.map((file) => ({
       ...file,
       thread: { ref, projectId: thread.projectId, title: thread.title },
       ...(thread.pinnedAt !== null && file.asset && describeFile(file).category === "docs"
@@ -113,26 +120,24 @@ export function useSpaceInventory(space: Space | undefined, showFiles: boolean) 
   });
   const machinesThatAre = (status: Snapshot["status"]) => [
     ...new Set(
-      reads.flatMap(({ id, value }) =>
-        value.status === status ? [parseThreadKey(id).environmentId] : [],
+      reads.flatMap((read) =>
+        read.status === status ? [parseThreadKey(read.id).environmentId] : [],
       ),
     ),
   ];
-  const older = reads.some(({ value }) => value.status === "ready" && value.older);
+  const older = reads.some((read) => read.older);
   return {
     files,
     /** Whether `files` is every file, rather than what could be read so far. */
     complete:
-      !older &&
-      (showFiles || keys.length === 0) &&
-      reads.every(({ value }) => value.status === "ready"),
+      !older && (showFiles || keys.length === 0) && reads.every(({ status }) => status === "ready"),
     older,
-    loading: reads.some(({ value }) => value.status === "loading"),
+    loading: reads.some(({ status }) => status === "loading"),
     offline: machinesThatAre("offline"),
     unavailable: machinesThatAre("unavailable"),
     retry: () => {
-      for (const { snapshot, value } of reads) {
-        if (value.status === "unavailable" || value.status === "offline")
+      for (const { snapshot, status } of reads) {
+        if (status === "unavailable" || status === "offline")
           registry.refresh(threadFilesAtom(snapshot));
       }
     },
