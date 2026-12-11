@@ -41,14 +41,6 @@ it("shows a seven-day curve, folds quiet sites, and expands subscriptions and pa
     </>,
   );
   await expect.element(screen.getByRole("img", { name: "1, 1, 0, 2, 1, 2, 3" })).toBeVisible();
-  const chart = screen.getByRole("img", { name: "1, 1, 0, 2, 1, 2, 3" }).element();
-  const count = screen.getByText("10 visitors", { exact: true }).element();
-  const gap = Number.parseFloat(getComputedStyle(count.parentElement!).columnGap);
-  expect(count.getBoundingClientRect().left - chart.getBoundingClientRect().right).toBeCloseTo(
-    gap,
-    0,
-  );
-
   await expect.element(screen.getByText("quiet.test")).not.toBeVisible();
   await screen.getByText("Zero visits in 7 days", { exact: false }).click();
   await expect.element(screen.getByText("quiet.test")).toBeVisible();

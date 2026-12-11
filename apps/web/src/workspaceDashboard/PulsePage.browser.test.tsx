@@ -32,6 +32,7 @@ vi.mock("../state/usage", () => ({
     isPartial: scenario.partial,
     refresh: scenario.refresh,
     merged: {
+      costQuality: { unpricedShare: 1 },
       costUsd: 0,
       totalTokens: 42,
       models: [

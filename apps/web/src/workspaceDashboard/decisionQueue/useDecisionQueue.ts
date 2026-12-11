@@ -8,6 +8,7 @@ import { loadDecisionFeed, postDecisionFeedback } from "./feed";
 import {
   persistDecisionDisposition,
   readDecisionHistory,
+  restoreHiddenDecisions,
   subscribeToDecisionHistory,
 } from "./history";
 import {
@@ -95,6 +96,11 @@ export function useDecisionQueue({
       : providedCandidates;
   const history = volatile.length ? [...volatile, ...stored] : stored;
   const cards = buildDecisionQueue(candidates, history, now);
+  const everyCard = buildDecisionQueue(
+    candidates,
+    history.filter((item) => item.type === "sent"),
+    now,
+  );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the configured HTTP feed while mounted and aborts on path changes or unmount
   useEffect(() => {
@@ -227,5 +233,11 @@ export function useDecisionQueue({
       }
     },
   };
-  return { cards, history, actions };
+  return {
+    cards,
+    history,
+    actions,
+    hiddenCount: everyCard.length - cards.length,
+    showHidden: () => restoreHiddenDecisions(storage ?? window.localStorage),
+  };
 }

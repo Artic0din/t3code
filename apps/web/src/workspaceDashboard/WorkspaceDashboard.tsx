@@ -10,7 +10,7 @@ import {
   imagesToAttachBesidePastedText,
   shouldHandleComposerAttachmentPaste,
 } from "../components/chat/composerAttachmentFiles";
-import { ProjectDecision, useWorkspaceDecisions } from "./WorkspaceDecisions";
+import { ProjectDecision, useHiddenDecisions, useWorkspaceDecisions } from "./WorkspaceDecisions";
 import { decisionAnchor } from "./decisionQueue";
 import { SpaceCatchUp, SpaceFiles, SpaceMeetings, useSpaceResources } from "./spaceResources";
 import { SpaceAutomations } from "./SpaceAutomations";
@@ -664,7 +664,9 @@ export function WorkspaceHome() {
   const locale = useLocale();
   const name = useContext(AccountGivenNameContext) || import.meta.env.VITE_WORKSPACE_OWNER;
   const { workspace, bootstrapped, showHidden } = useWorkspace();
-  const { spaces, waiting, running, hiddenCount } = workspace;
+  const { spaces, waiting, running } = workspace;
+  const hiddenDecisions = useHiddenDecisions();
+  const hiddenCount = workspace.hiddenCount + hiddenDecisions.count;
   const hour = new Date(useNowMinute() + "Z").getHours();
   const greeting =
     hour < 12
@@ -783,7 +785,14 @@ export function WorkspaceHome() {
                 </p>
               )}
               {hiddenCount > 0 ? (
-                <button type="button" data-home-show-hidden="" onClick={showHidden}>
+                <button
+                  type="button"
+                  data-home-show-hidden=""
+                  onClick={() => {
+                    showHidden();
+                    hiddenDecisions.showAll?.();
+                  }}
+                >
                   {gt`Show hidden (${{ count: hiddenCount }})`}
                 </button>
               ) : null}

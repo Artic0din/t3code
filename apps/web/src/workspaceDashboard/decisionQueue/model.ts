@@ -104,7 +104,7 @@ const hour = 60 * 60 * 1000;
 const day = 24 * hour;
 export const resolvedCutoffMs = 7 * day;
 export const receiptDurationMs = 15 * 60 * 1000;
-const learningWindowMs = 30 * day;
+export const learningWindowMs = 30 * day;
 const kindRank: Record<DecisionKind, number> = {
   decision: 25,
   review: 20,

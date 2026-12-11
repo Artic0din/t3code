@@ -1,5 +1,5 @@
 import { parseDecisionDisposition } from "./feed";
-import type { DecisionDisposition } from "./model";
+import { learningWindowMs, type DecisionDisposition } from "./model";
 
 export const decisionHistoryPrefix = "t3.workspace.decisions.v1.";
 const historyChange = "t3:decision-history-change";
@@ -72,9 +72,25 @@ export function subscribeToDecisionHistory(storage: Storage | undefined, notify:
   };
 }
 
-export function persistDecisionDisposition(storage: Storage, item: DecisionDisposition): void {
-  storage.setItem(decisionHistoryPrefix + item.eventId, JSON.stringify(item));
+function announceHistoryChange(storage: Storage) {
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent(historyChange, { detail: storage }));
   }
+}
+
+export function persistDecisionDisposition(storage: Storage, item: DecisionDisposition): void {
+  for (const old of readDecisionHistory(storage)) {
+    const end = Math.max(old.at + learningWindowMs, old.type === "snoozed" ? old.until : 0);
+    if (end <= item.at) storage.removeItem(decisionHistoryPrefix + old.eventId);
+  }
+  storage.setItem(decisionHistoryPrefix + item.eventId, JSON.stringify(item));
+  announceHistoryChange(storage);
+}
+
+/** Brings back every dismissed, snoozed and handled decision. Sent receipts stay. */
+export function restoreHiddenDecisions(storage: Storage): void {
+  for (const item of readDecisionHistory(storage)) {
+    if (item.type !== "sent") storage.removeItem(decisionHistoryPrefix + item.eventId);
+  }
+  announceHistoryChange(storage);
 }

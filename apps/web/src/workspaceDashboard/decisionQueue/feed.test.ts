@@ -7,7 +7,12 @@ import {
   fixtureNow,
   fixtureScope,
 } from "./fixtures.test-fixtures";
-import { decisionHistoryPrefix, persistDecisionDisposition, readDecisionHistory } from "./history";
+import {
+  decisionHistoryPrefix,
+  persistDecisionDisposition,
+  readDecisionHistory,
+  restoreHiddenDecisions,
+} from "./history";
 import { decisionKey, dismissReasons, type DecisionDisposition } from "./model";
 
 const candidate = decisionFixture();
@@ -76,6 +81,28 @@ describe("disposition history", () => {
     at: fixtureNow,
     identities: [decisionKey(candidate)],
   } as const;
+
+  it("restores hidden decisions, keeps receipts and drops records past the learning window", () => {
+    const storage = decisionStorageFixture();
+    const month = 31 * 24 * 60 * 60 * 1000;
+    const old = { ...base, eventId: "old", type: "handled", at: fixtureNow - month } as const;
+    const snoozed = {
+      ...base,
+      eventId: "long-snooze",
+      type: "snoozed",
+      at: fixtureNow - month,
+      until: fixtureNow + 1,
+    } as const;
+    const sent = { ...base, eventId: "sent", type: "sent", messageId: "m", title: "t" } as const;
+    for (const item of [old, snoozed, sent]) persistDecisionDisposition(storage, item);
+    expect(readDecisionHistory(storage).map((item) => item.eventId)).toEqual([
+      "sent",
+      "long-snooze",
+    ]);
+
+    restoreHiddenDecisions(storage);
+    expect(readDecisionHistory(storage)).toEqual([sent]);
+  });
 
   it("reads all four dismissal reasons and notes back from durable records", () => {
     const storage = decisionStorageFixture();

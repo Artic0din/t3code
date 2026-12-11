@@ -70,6 +70,11 @@ export function WorkspaceDecisionsProvider({ children }: { readonly children: Re
   return <WorkspaceDecisions.Provider value={queue}>{children}</WorkspaceDecisions.Provider>;
 }
 
+export function useHiddenDecisions() {
+  const queue = useContext(WorkspaceDecisions);
+  return { count: queue?.hiddenCount ?? 0, showAll: queue?.showHidden };
+}
+
 export function useWorkspaceDecisions(spaces: readonly Space[]) {
   const queue = useContext(WorkspaceDecisions);
   return (

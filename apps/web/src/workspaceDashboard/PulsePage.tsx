@@ -2,8 +2,9 @@ import styles from "./pulse.module.css";
 import type { DeviceSession, EnvironmentId } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { formatPercent, formatTokens, formatUsd, makeWindow } from "@t3tools/shared/usageFormat";
+import { useAtomMount } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
-import { T, useGT, useLocale } from "gt-react";
+import { T, Var, useGT, useLocale } from "gt-react";
 import {
   ActivityIcon,
   ArrowUpRightIcon,
@@ -20,7 +21,7 @@ import { useFormattingLocale } from "../i18n/I18nProvider";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { deviceEnvironment, useDeviceState } from "../state/device";
+import { deviceHostProbeAtom, NO_DEVICE_PROBE_ATOM, useDeviceState } from "../state/device";
 import { useEnvironments } from "../state/environments";
 import { useQuietThreadShells, useThreadShell } from "../state/entities";
 import { useUsage } from "../state/usage";
@@ -85,6 +86,12 @@ function EnvironmentDevices({
   label: string;
 }) {
   const { state, loaded, error } = useDeviceState(environmentId);
+  // The server lists no devices until something asks it to look for them.
+  useAtomMount(
+    loaded && state.hostStatus !== "disabled"
+      ? deviceHostProbeAtom(environmentId)
+      : NO_DEVICE_PROBE_ATOM,
+  );
   if (error)
     return (
       <div className={styles["pulse-row"]}>
@@ -172,6 +179,7 @@ function UsagePanel({ report, loading }: { report: PulseReport | null; loading: 
   const usage = useUsage(range.window, selected);
   const answered = usage.selectedEnvironments.some((env) => env.summary !== null);
   const failures = usage.selectedEnvironments.filter((env) => env.error !== null);
+  const unpricedShare = formatPercent(usage.merged.costQuality.unpricedShare, undefined, locale);
   const allUnpriced =
     usage.merged.models.length > 0 && usage.merged.models.every(isModelCostUnknown);
   return (
@@ -249,6 +257,13 @@ function UsagePanel({ report, loading }: { report: PulseReport | null; loading: 
               <strong>{formatTokens(usage.merged.totalTokens, locale)}</strong>
             </div>
           </div>
+          {!allUnpriced && usage.merged.costQuality.unpricedShare > 0 ? (
+            <p className={styles["pulse-empty"]}>
+              <T>
+                API estimate excludes <Var>{unpricedShare}</Var> unpriced records.
+              </T>
+            </p>
+          ) : null}
           {usage.merged.models.map((model) => (
             <div
               key={JSON.stringify([model.provider, model.model])}
@@ -366,9 +381,7 @@ export function PulsePage() {
     refreshReport();
     if (shows("devices"))
       for (const env of connected) {
-        appAtomRegistry.refresh(
-          deviceEnvironment.state({ environmentId: env.environmentId, input: {} }),
-        );
+        appAtomRegistry.refresh(deviceHostProbeAtom(env.environmentId));
       }
   }
   return (
