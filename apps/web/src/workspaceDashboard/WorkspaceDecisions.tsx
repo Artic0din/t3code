@@ -1,18 +1,15 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Workspace dashboard copy is English-only. */
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
   CommandId,
   EnvironmentId,
   MessageId,
-  OrchestrationV2DispatchCommandError,
   ProjectId,
   ThreadId,
 } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { ArrowUpRightIcon } from "lucide-react";
-import * as Schema from "effect/Schema";
 import { createContext, useContext, type ReactNode } from "react";
 
 import { readProject, readThreadShell } from "../state/entities";
@@ -32,9 +29,8 @@ import {
 } from "./decisionQueue";
 import { offerUndo } from "./dismissals";
 import { spaceHolds, type Space } from "./model";
-import { writeOutcome } from "./requestOutcomes";
+import { settleCommand, writeOutcome } from "./requestOutcomes";
 
-const isDispatchError = Schema.is(OrchestrationV2DispatchCommandError);
 const WorkspaceDecisions = createContext<ReturnType<typeof useDecisionQueue> | null>(null);
 
 export function WorkspaceDecisionsProvider({ children }: { readonly children: ReactNode }) {
@@ -55,24 +51,24 @@ export function WorkspaceDecisionsProvider({ children }: { readonly children: Re
       throw new Error("Thread unavailable");
     }
     const messageId = MessageId.make(clientRequestId);
-    const result = await startTurn({
-      environmentId,
-      input: {
-        commandId: CommandId.make(clientRequestId),
-        threadId: thread.id,
-        message: { messageId, role: "user", text, attachments: [] },
-        runtimeMode: thread.runtimeMode,
-        interactionMode: thread.interactionMode,
-        ...(thread.modelSelection ? { modelSelection: thread.modelSelection } : {}),
-        dispatchMode: "queue",
-        resendUntilAnswered: true,
-      },
-    });
-    if (result._tag === "Failure") {
+    const { status } = await settleCommand(() =>
+      startTurn({
+        environmentId,
+        input: {
+          commandId: CommandId.make(clientRequestId),
+          threadId: thread.id,
+          message: { messageId, role: "user", text, attachments: [] },
+          runtimeMode: thread.runtimeMode,
+          interactionMode: thread.interactionMode,
+          ...(thread.modelSelection ? { modelSelection: thread.modelSelection } : {}),
+          dispatchMode: "queue",
+          resendUntilAnswered: true,
+        },
+      }),
+    );
+    if (status !== "sent") {
       const message = "Couldn’t send message";
-      throw isDispatchError(squashAtomCommandFailure(result))
-        ? new HandoffRefused({ message })
-        : new Error(message);
+      throw status === "rejected" ? new HandoffRefused({ message }) : new Error(message);
     }
     return { messageId };
   }

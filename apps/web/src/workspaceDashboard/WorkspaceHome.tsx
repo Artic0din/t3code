@@ -24,7 +24,8 @@ import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { requestCardId } from "./dismissals";
 import { RequestQueue, requestAnchor } from "./RequestQueue";
 
-import { inRequestOrder, useHandledRequests } from "./requestOutcomes";
+import { inRequestOrder, useHandledRequests, type HandledRequest } from "./requestOutcomes";
+import { useUndelivered } from "./RequestReceipt";
 import { useWorkspace } from "./useWorkspace";
 import { SpaceMark, CompactSpaceLink, SectionHeading } from "./WorkspaceRows";
 
@@ -96,7 +97,7 @@ export function WorkspaceHome() {
                 <ul data-home-request-index="" aria-label="Needs me">
                   {index.map((row) =>
                     "status" in row ? (
-                      <HandledItem key={row.key} title={row.title} />
+                      <AnsweredItem key={row.key} outcome={row} />
                     ) : (
                       <li key={requestAnchor(row)}>
                         <button type="button" onClick={() => jumpToRequest(row)}>
@@ -157,7 +158,7 @@ export function WorkspaceHome() {
                   mark={<SpaceMark project={space.project} />}
                 />
               ))}
-              {index.length + decisions.length === 0 && (
+              {index.length + requests.unsent.length + decisions.length === 0 && (
                 <p data-home-empty-requests="">No pending requests</p>
               )}
               {hiddenCount > 0 ? (
@@ -186,6 +187,11 @@ export function WorkspaceHome() {
       </div>
     </SidebarInset>
   );
+}
+
+function AnsweredItem({ outcome }: { readonly outcome: HandledRequest }) {
+  const undelivered = useUndelivered(outcome);
+  return undelivered ? <li>{outcome.title}</li> : <HandledItem title={outcome.title} />;
 }
 
 function HandledItem({ title }: { readonly title: string }) {

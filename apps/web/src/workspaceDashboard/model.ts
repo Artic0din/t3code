@@ -119,6 +119,11 @@ export function requestKey(request: Pick<RequestNominee, "ref" | "requestId">) {
   return JSON.stringify([threadKey(request.ref), request.requestId]);
 }
 
+/** The request a key from `requestKey` is for. */
+export function requestIdOf(key: string): string {
+  return JSON.parse(key)[1];
+}
+
 export function isWorkspaceProject(project: EnvironmentProject) {
   return project.archivedAt == null && !project.isScratch;
 }

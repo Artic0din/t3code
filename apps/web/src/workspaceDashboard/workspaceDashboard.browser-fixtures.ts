@@ -1,4 +1,8 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import {
+  OrchestrationV2DispatchCommandError,
+  type CommandId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import "../index.css";
 import "./workspaceDashboard.css";
 
@@ -133,4 +137,32 @@ export function setup(
   window.localStorage.clear();
   state.openDraft.mockReset().mockResolvedValue({ draftId: "draft", threadId: "new" });
   return { detail, subscribed, registry, detailSubscription, state };
+}
+
+/**
+ * A host that keeps a receipt for each command, as T3 does. Each of `faults` is what goes wrong
+ * with a command it has no receipt for: it refuses it, accepts it but can't say so, or never
+ * handles it. The error reads the same every time.
+ */
+export function receiptHost(...faults: ("refused" | "accepted" | "unhandled")[]) {
+  const receipts = new Map<CommandId, "refused" | "accepted">();
+  const run = Effect.fn("receiptHost")(function* ({
+    input: { commandId },
+  }: {
+    readonly input: { readonly commandId: CommandId };
+  }) {
+    const known = receipts.get(commandId);
+    const fault = known === undefined ? faults.shift() : undefined;
+    if (fault !== "unhandled") receipts.set(commandId, known ?? fault ?? "accepted");
+    if (fault === undefined && known !== "refused") return;
+    const cause = new Error("The cause differs.");
+    if (known) cause.name = "OrchestratorCommandPreviouslyRejectedError";
+    return yield* new OrchestrationV2DispatchCommandError({
+      commandId,
+      commandType: "any",
+      message: "The command failed.",
+      cause,
+    });
+  });
+  return { run, receipts: () => [...receipts.values()] };
 }

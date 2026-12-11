@@ -3,9 +3,11 @@ import { requestKey, type Space } from "./model";
 
 import { RequestCard } from "./RequestCard";
 import { RequestReceipt } from "./RequestReceipt";
+import { UnsentReply } from "./RequestReply";
 import {
   inRequestOrder,
   isSending,
+  useHandledRequests,
   useRequestOutcomes,
   type RequestOutcome,
 } from "./requestOutcomes";
@@ -34,27 +36,28 @@ export function RequestQueue({
 }) {
   const now = useNowMinute() + ":00.000Z";
   const outcomes = useRequestOutcomes();
+  const { unsent } = useHandledRequests(requests);
   const waiting = new Map(requests.map((request) => [requestKey(request), request]));
+  const belongs = (outcome: RequestOutcome) =>
+    showsReceipt
+      ? showsReceipt(outcome)
+      : requests.some(
+          ({ project }) =>
+            project.environmentId === outcome.project.environmentId &&
+            project.id === outcome.project.projectId,
+        );
   const receipts = Object.entries(outcomes).flatMap(([key, outcome]) => {
-    const { kind, status, project } = outcome;
+    const { kind, status } = outcome;
     if (kind !== "approval" && kind !== "question") return [];
     // The thread can stop asking before the host's answer arrives.
     const answered =
       status === "sent" || (status === "sending" && isSending(key) && !waiting.has(key));
-    const shown =
-      waiting.has(key) ||
-      (showsReceipt
-        ? showsReceipt(outcome)
-        : requests.some(
-            (request) =>
-              request.project.environmentId === project.environmentId &&
-              request.project.id === project.projectId,
-          ));
-    return answered && shown ? [{ ...outcome, key }] : [];
+    return answered && (waiting.has(key) || belongs(outcome)) ? [{ ...outcome, key }] : [];
   });
   const answered = new Set(receipts.map((receipt) => receipt.key));
   const rows = inRequestOrder([
     ...receipts,
+    ...unsent.filter(belongs),
     ...[...waiting].flatMap(([key, request]) =>
       answered.has(key) ? [] : [{ ...request, key, request }],
     ),
@@ -69,6 +72,8 @@ export function RequestQueue({
           <li key={anchor}>
             {"request" in row ? (
               <RequestCard request={row.request} anchor={anchor} focused={focused} now={now} />
+            ) : row.kind === "reply" ? (
+              <UnsentReply outcome={row} anchor={anchor} focused={focused} />
             ) : (
               <RequestReceipt outcome={row} anchor={anchor} focused={focused} />
             )}

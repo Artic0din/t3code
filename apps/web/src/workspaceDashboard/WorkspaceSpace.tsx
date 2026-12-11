@@ -157,12 +157,18 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
           })}
         {tab === "chats" && chats.length === 0 && <p>No active chats</p>}
         {tab === "prs" && pullRequests.length === 0 && <p>No open pull requests</p>}
-        {tab === "overview" && space && (space.waiting.length > 0 || decisions.length > 0) ? (
+        {tab === "overview" && space ? (
           <section>
-            <SectionHeading count={space.waiting.length + openDecisions}>
-              Waiting on you
-            </SectionHeading>
-            <RequestQueue requests={space.waiting} focusedRequest={focusedRequest} />
+            {space.waiting.length > 0 || decisions.length > 0 ? (
+              <SectionHeading count={space.waiting.length + openDecisions}>
+                Waiting on you
+              </SectionHeading>
+            ) : null}
+            <RequestQueue
+              requests={space.waiting}
+              focusedRequest={focusedRequest}
+              showsReceipt={(outcome) => spaceHolds(space, outcome.project)}
+            />
             {decisions.map(({ card, thread, actions }) => (
               <ProjectDecision
                 key={card.key}

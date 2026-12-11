@@ -27,6 +27,7 @@ import { useNowMinute } from "../hooks/useNowMinute";
 import { randomUUID } from "../lib/utils";
 import { receiptDurationMs } from "./decisionQueue";
 import { requestKey, type Space } from "./model";
+import { useSendGoing, withSendLock } from "./sendLock";
 
 const payload = Schema.Union([
   Schema.Struct({ type: Schema.Literal("approval"), decision: ProviderApprovalDecision }),
@@ -70,7 +71,14 @@ const isDispatchError = Schema.is(OrchestrationV2DispatchCommandError);
 
 function isCurrent({ kind, status, at }: RequestOutcome, now: number) {
   const done = status === "sent" || status === "dismissed" || status === "handled";
+  // The user's own words wait until they are sent or discarded.
+  if (kind === "reply" && !done) return true;
   return at + (done && kind !== "reply" ? receiptDurationMs : UNSENT_MS) > now;
+}
+
+/** Where the outcome of a reply to the request with this key is kept. */
+export function replyKey(key: string) {
+  return key + ":reply";
 }
 
 export function readOutcome(key: string): RequestOutcome | undefined {
@@ -120,11 +128,20 @@ export function useHandledRequests(
 ): {
   readonly waiting: Space["waiting"];
   readonly handled: readonly HandledRequest[];
+  /** Replies that haven't been sent, whose request has no card to show them on. */
+  readonly unsent: readonly (RequestOutcome & { readonly key: string })[];
 } {
   const entries = useRequestOutcomes();
   const open = new Set([...waiting.map(requestKey), ...openDecisions]);
+  const unanswered = waiting.filter((request) => entries[requestKey(request)]?.status !== "sent");
+  const shown = new Set(unanswered.map((request) => replyKey(requestKey(request))));
   return {
-    waiting: waiting.filter((request) => entries[requestKey(request)]?.status !== "sent"),
+    waiting: unanswered,
+    unsent: Object.entries(entries).flatMap(([key, entry]) =>
+      entry.kind === "reply" && entry.status !== "sent" && !shown.has(key)
+        ? [{ ...entry, key }]
+        : [],
+    ),
     handled: Object.entries(entries).flatMap(([key, entry]): HandledRequest[] => {
       const { status, kind } = entry;
       if (kind === "reply") return [];
@@ -154,6 +171,53 @@ export function isSending(key: string) {
   return inFlight.has(key);
 }
 
+function sendLockName(key: string) {
+  return "t3.workspace.request.send." + key;
+}
+
+/** How an answer or reply stands. The host may have one that was cut off part way. */
+export function useSendStatus(key: string, outcome: RequestOutcome | undefined) {
+  const sending = outcome?.status === "sending";
+  const going = useSendGoing(sendLockName(key), sending ? outcome.at : undefined, isSending(key));
+  return sending && !going ? "unconfirmed" : outcome?.status;
+}
+
+/** Whether T3 has on record that it turned the command down, so it never landed. */
+function isRejected(error: unknown) {
+  return (
+    isDispatchError(error) &&
+    error.cause instanceof Error &&
+    error.cause.name === "OrchestratorCommandPreviouslyRejectedError"
+  );
+}
+
+type Settled =
+  | { readonly status: "sent" }
+  | { readonly status: "rejected" | "unconfirmed" | "failed"; readonly error: unknown };
+
+/**
+ * Runs a command and finds out whether it landed. T3 gives the same error for a command it refuses
+ * and for one it accepts but can't read back, so that one is asked about again. `run` must use the
+ * same command ID both times, because T3 goes by its record of that ID.
+ */
+export async function settleCommand(
+  run: () => Promise<AtomCommandResult<unknown, unknown>>,
+): Promise<Settled> {
+  const first = await run();
+  if (first._tag === "Success") return { status: "sent" };
+  const error = squashAtomCommandFailure(first);
+  if (isRejected(error)) return { status: "rejected", error };
+  if (!isDispatchError(error)) {
+    return { status: isAtomCommandOutcomeUnknown(first) ? "unconfirmed" : "failed", error };
+  }
+  const second = await run();
+  if (second._tag === "Success") return { status: "sent" };
+  return {
+    status: isRejected(squashAtomCommandFailure(second)) ? "rejected" : "unconfirmed",
+    error,
+  };
+}
+
 /**
  * Sends an answer or reply, saving its IDs first. The host ignores a command ID it has seen, so a
  * retry after a reload or a lost answer can't send twice.
@@ -180,47 +244,55 @@ export async function sendOnce({
 }): Promise<void> {
   if (inFlight.has(key)) return;
   inFlight.add(key);
+  const seen = readOutcome(key)?.at;
   try {
     if (confirm && !(await confirm())) return;
-    const previous = readOutcome(key);
-    if (!isOpen() || (previous?.status === "sent" && previous.kind !== "reply")) return;
+    await withSendLock(sendLockName(key), async () => {
+      const previous = readOutcome(key);
+      // Another window has dealt with it since the user pressed send here.
+      if (previous?.at !== seen) return;
+      if (!isOpen() || (previous?.status === "sent" && previous.kind !== "reply")) return;
 
-    const repeat =
-      previous?.status !== "sent" && JSON.stringify(previous?.payload) === JSON.stringify(payload)
-        ? previous
-        : undefined;
-    const commandId =
-      (repeat?.rejected ? undefined : repeat?.commandId) ?? CommandId.make(randomUUID());
-    const messageId = repeat?.messageId ?? MessageId.make(randomUUID());
-    const sending = { ...request, label, commandId, messageId, status: "sending" } as const;
-    writeOutcome(key, { ...sending, payload });
-    if (readOutcome(key)?.commandId !== commandId) {
-      toastManager.add({
-        type: "error",
-        title: `Couldn’t send ${label}`,
-        description: "This device has no room to save it first.",
+      const repeat =
+        previous?.status !== "sent" && JSON.stringify(previous?.payload) === JSON.stringify(payload)
+          ? previous
+          : undefined;
+      const commandId =
+        (repeat?.rejected ? undefined : repeat?.commandId) ?? CommandId.make(randomUUID());
+      const messageId = repeat?.messageId ?? MessageId.make(randomUUID());
+      const ids = { ...request, label, commandId, messageId };
+      writeOutcome(key, { ...ids, payload, status: "sending" });
+      if (readOutcome(key)?.commandId !== commandId) {
+        toastManager.add({
+          type: "error",
+          title: `Couldn’t send ${label}`,
+          description: "This device has no room to save it first.",
+        });
+        return;
+      }
+
+      const result = await settleCommand(() =>
+        run({ commandId, messageId }, AbortSignal.timeout(RESPONSE_TIMEOUT_MS)),
+      );
+      // The user has since discarded it.
+      if (readOutcome(key)?.commandId !== commandId) return;
+      if (result.status === "sent") {
+        // A reply's box closes once its own text has been sent.
+        const kept = payload.type === "reply" ? { payload } : {};
+        writeOutcome(key, { ...ids, ...kept, status: "sent" });
+        return;
+      }
+      const rejected = result.status === "rejected";
+      const wasUnknown = repeat?.status === "unconfirmed" || repeat?.status === "sending";
+      // A failed reconnect can't settle the first attempt, so it stays unknown until the host answers.
+      const unknown = !rejected && (wasUnknown || result.status === "unconfirmed");
+      writeOutcome(key, {
+        ...ids,
+        payload,
+        status: unknown ? "unconfirmed" : "failed",
+        rejected,
+        error: thrownErrorMessage(result.error) ?? "",
       });
-      return;
-    }
-
-    const result = await run({ commandId, messageId }, AbortSignal.timeout(RESPONSE_TIMEOUT_MS));
-    // Another tab has since answered it.
-    if (readOutcome(key)?.commandId !== commandId) return;
-    if (result._tag === "Success") {
-      writeOutcome(key, { ...sending, status: "sent" });
-      return;
-    }
-    const error = squashAtomCommandFailure(result);
-    const rejected = isDispatchError(error);
-    const wasUnknown = repeat?.status === "unconfirmed" || repeat?.status === "sending";
-    // A failed reconnect can't settle the first attempt, so it stays unknown until the host answers.
-    const unknown = !rejected && (wasUnknown || isAtomCommandOutcomeUnknown(result));
-    writeOutcome(key, {
-      ...sending,
-      payload,
-      status: unknown ? "unconfirmed" : "failed",
-      rejected,
-      error: thrownErrorMessage(error) ?? "",
     });
   } finally {
     inFlight.delete(key);

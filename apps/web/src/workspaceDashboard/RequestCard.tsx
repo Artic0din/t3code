@@ -46,27 +46,26 @@ import { dashboardApprovalOptions, ApprovalDetails } from "./RequestApproval";
 import { DismissRequest } from "./RequestDismiss";
 import {
   describeRequest,
-  isSending,
+  replyKey as keyOfReply,
   sendOnce,
   useRequestOutcomes,
+  useSendStatus,
   writeOutcome,
   type RequestOutcome,
   type RequestPayload,
 } from "./requestOutcomes";
 import { QuestionFields } from "./RequestQuestion";
 import { ClockTime } from "./RequestReceipt";
+import { SendStatus, useSendReply } from "./RequestReply";
 import { SnoozeRequest } from "./RequestSnooze";
 import { requestActionsClass } from "./requestStyles";
 import { useDismissals } from "./WorkspaceDecisions";
 
+type AnswerPayload = Exclude<RequestPayload, { type: "reply" }>;
+
 const emptyThreadStateAtom = Atom.make(AsyncResult.success(EMPTY_ENVIRONMENT_THREAD_STATE));
 
 const noPendingRequestsAtom = Atom.make<PendingThreadRequests | null>(null);
-
-function sendStatus(key: string, outcome: RequestOutcome | undefined) {
-  // A reload cut this one off, so the host may have it.
-  return outcome?.status === "sending" && !isSending(key) ? "unconfirmed" : outcome?.status;
-}
 
 /** The chosen answers as their buttons read. */
 function answersLabel(question: ThreadPendingUserInput, answers: ProviderUserInputAnswers) {
@@ -126,21 +125,26 @@ export function RequestCard({
   const respondToUserInput = useAtomCommand(threadEnvironment.respondToUserInput, {
     reportFailure: false,
   });
-  const startTurn = useAtomCommand(threadEnvironment.startTurn, { reportFailure: false });
+  const sendReply = useSendReply();
   const registry = useContext(RegistryContext);
-  const [reply, setReply] = useState<string | null>(null);
+  /** The reply being written, and when it was last changed. */
+  const [draft, setDraft] = useState<{ readonly text: string; readonly at: number } | null>(null);
   const [dismissing, setDismissing] = useState(false);
   const { hide } = useHiddenRequests();
   const dismissals = useDismissals();
   const key = requestKey(request);
-  const replyKey = key + ":reply";
+  const replyKey = keyOfReply(key);
   const outcomes = useRequestOutcomes();
   const answer = outcomes[key];
   const lastReply = outcomes[replyKey];
-  const answerStatus = sendStatus(key, answer);
-  const replyStatus = sendStatus(replyKey, lastReply);
+  const answerStatus = useSendStatus(key, answer);
+  const replyStatus = useSendStatus(replyKey, lastReply);
   const disabled = !canOperate || answerStatus === "sending" || answerStatus === "unconfirmed";
-  const unsentReply = lastReply?.payload?.type === "reply" ? lastReply.payload.text : "";
+  const lastText = lastReply?.payload?.type === "reply" ? lastReply.payload.text : "";
+  const replySent = lastReply?.status === "sent";
+  // The box stays open until the host has its text.
+  const reply =
+    draft && replySent && lastReply.at >= draft.at && lastText === draft.text.trim() ? null : draft;
   const replyDisabled = !canOperate || replyStatus === "sending" || replyStatus === "unconfirmed";
 
   function setAside(status: "dismissed" | "handled") {
@@ -153,16 +157,17 @@ export function RequestCard({
     });
   }
 
-  function send(payload: RequestPayload, label: string, option?: ProviderApprovalOption) {
+  function writeReply(text: string) {
+    setDraft({ text, at: Date.now() });
+  }
+
+  function send(payload: AnswerPayload, label: string, option?: ProviderApprovalOption) {
     const warning =
       option?.warning ??
       (option?.decision === "acceptAlways" ? "Allow this request permanently?" : undefined);
     void sendOnce({
-      key: payload.type === "reply" ? replyKey : key,
-      request: {
-        ...describeRequest(request),
-        ...(payload.type === "reply" ? { kind: "reply" as const } : {}),
-      },
+      key,
+      request: describeRequest(request),
       payload,
       label,
       confirm: async () =>
@@ -177,7 +182,7 @@ export function RequestCard({
           )
         );
       },
-      run: ({ commandId, messageId }, signal) => {
+      run: ({ commandId }, signal) => {
         const input = { commandId, threadId };
         switch (payload.type) {
           case "approval":
@@ -190,28 +195,13 @@ export function RequestCard({
               { environmentId, input: { ...input, requestId, answers: payload.answers } },
               { signal },
             );
-          case "reply":
-            // A message sent now would make T3 decline the approval, so it waits for the turn to end.
-            return startTurn(
-              {
-                environmentId,
-                input: {
-                  ...input,
-                  message: { messageId, role: "user", text: payload.text, attachments: [] },
-                  runtimeMode: request.thread.runtimeMode,
-                  interactionMode: request.thread.interactionMode,
-                  dispatchMode: "queue",
-                },
-              },
-              { signal },
-            );
         }
       },
     });
   }
 
   function retry({ payload, label }: RequestOutcome) {
-    if (payload) send(payload, label ?? "");
+    if (payload && payload.type !== "reply") send(payload, label ?? "");
   }
 
   const openChat = (
@@ -347,7 +337,7 @@ export function RequestCard({
               <RequestAction
                 variant="outline"
                 disabled={replyDisabled}
-                onClick={() => setReply(reply === null ? unsentReply : null)}
+                onClick={() => (reply ? setDraft(null) : writeReply(replySent ? "" : lastText))}
                 aria-expanded={reply !== null}
               >
                 <ReplyIcon aria-hidden />
@@ -362,46 +352,46 @@ export function RequestCard({
             className="flex min-w-0 flex-col items-start gap-2"
             onSubmit={(event) => {
               event.preventDefault();
-              const text = reply.trim();
-              if (!text) return;
-              send({ type: "reply", text }, "the reply");
-              setReply(null);
+              const text = reply.text.trim();
+              if (text) sendReply(replyKey, describeRequest(request), text);
             }}
           >
             <Textarea
               aria-label="Reply"
-              value={reply}
+              value={reply.text}
               disabled={replyDisabled}
-              onChange={(event) => setReply(event.target.value)}
+              onChange={(event) => writeReply(event.target.value)}
             />
             <RequestAction
               type="submit"
               variant="outline"
-              disabled={replyDisabled || !reply.trim()}
+              disabled={replyDisabled || !reply.text.trim()}
             >
               Send
             </RequestAction>
           </form>
         ) : null}
         {approval || question ? (
-          <>
-            <SendStatus
-              status={answerStatus}
-              outcome={answer}
-              unconfirmed="Couldn’t confirm the response."
-              disabled={!canOperate}
-              onRetry={retry}
-            />
-            <SendStatus
-              status={replyStatus}
-              outcome={lastReply}
-              unconfirmed="Couldn’t confirm the reply."
-              disabled={!canOperate}
-              onRetry={retry}
-            />
-          </>
+          <SendStatus
+            status={answerStatus}
+            outcome={answer}
+            unconfirmed="Couldn’t confirm the response."
+            disabled={!canOperate}
+            onRetry={retry}
+          />
         ) : null}
-        {approval && lastReply?.status === "sent" ? (
+        <SendStatus
+          status={replyStatus}
+          outcome={lastReply}
+          unconfirmed="Couldn’t confirm the reply."
+          disabled={!canOperate}
+          onRetry={(outcome) => sendReply(replyKey, outcome, lastText)}
+          onDiscard={() => {
+            writeOutcome(replyKey, null);
+            setDraft(null);
+          }}
+        />
+        {approval && replySent ? (
           <p className="text-xs text-muted-foreground" role="status">
             {"Reply sent "}
             <ClockTime at={lastReply.at} />
@@ -410,41 +400,5 @@ export function RequestCard({
         ) : null}
       </div>
     </article>
-  );
-}
-
-function SendStatus({
-  status,
-  outcome,
-  unconfirmed,
-  disabled,
-  onRetry,
-}: {
-  readonly status: RequestOutcome["status"] | undefined;
-  readonly outcome: RequestOutcome | undefined;
-  readonly unconfirmed: string;
-  readonly disabled: boolean;
-  readonly onRetry: (outcome: RequestOutcome) => void;
-}) {
-  if (!outcome) return null;
-  if (status === "sending") {
-    return (
-      <span className="text-xs text-muted-foreground" role="status">
-        Sending…
-      </span>
-    );
-  }
-  if (status !== "failed" && status !== "unconfirmed") return null;
-  return (
-    <div className={requestActionsClass}>
-      <p className="text-xs text-destructive-foreground wrap-anywhere" role="alert">
-        {status === "unconfirmed"
-          ? unconfirmed
-          : `Couldn’t send ${outcome.label ?? ""}. ${outcome.error ?? ""}`}
-      </p>
-      <RequestAction variant="outline" disabled={disabled} onClick={() => onRetry(outcome)}>
-        Retry
-      </RequestAction>
-    </div>
   );
 }

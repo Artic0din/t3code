@@ -1,5 +1,4 @@
-import { setup } from "./workspaceDashboard.browser-fixtures";
-import { CommandId, OrchestrationV2DispatchCommandError } from "@t3tools/contracts";
+import { receiptHost, setup } from "./workspaceDashboard.browser-fixtures";
 import { RegistryContext } from "@effect/atom-react";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -117,15 +116,8 @@ it("H3: a suggestion you answered leaves the count and is struck through", async
 
 it("D8: a suggestion whose message the host refused is sent again as a new command", async () => {
   using test = home();
-  test.state.reply.mockReturnValueOnce(
-    Effect.fail(
-      new OrchestrationV2DispatchCommandError({
-        commandId: CommandId.make("refused"),
-        commandType: "message.dispatch",
-        message: "The thread is busy.",
-      }),
-    ),
-  );
+  const host = receiptHost("refused");
+  test.state.reply.mockImplementation(host.run);
   await using screen = await render(test.page);
   const card = screen.getByRole("article", { name: "Which cover?" });
   await card.getByRole("button", { name: "Short" }).click();
@@ -133,9 +125,37 @@ it("D8: a suggestion whose message the host refused is sent again as a new comma
   await send.click();
   await expect.element(card.getByRole("alert")).toHaveTextContent("Couldn’t send message");
   await send.click();
-  await expect.element(card.getByRole("status")).toBeVisible();
-  const [first, second] = test.state.reply.mock.calls.map(([target]) => target.input.commandId);
-  expect(second).not.toBe(first);
+  await expect.element(card.getByRole("status")).toHaveTextContent("Sent to Cover design");
+  expect(host.receipts()).toEqual(["refused", "accepted"]);
+});
+
+it("D8: a suggestion whose message the host accepted but reported as failed is one message", async () => {
+  using test = home();
+  const host = receiptHost("accepted");
+  test.state.reply.mockImplementation(host.run);
+  await using screen = await render(test.page);
+  const card = screen.getByRole("article", { name: "Which cover?" });
+  await card.getByRole("button", { name: "Short" }).click();
+  await card.getByRole("button", { name: "Confirm and send" }).click();
+  await expect.element(card.getByRole("status")).toHaveTextContent("Sent to Cover design");
+  expect(host.receipts()).toEqual(["accepted"]);
+});
+
+it("D8: a suggestion's message keeps its ID until the host says whether it landed", async () => {
+  using test = home();
+  const host = receiptHost("unhandled", "unhandled", "accepted");
+  test.state.reply.mockImplementation(host.run);
+  await using screen = await render(test.page);
+  const card = screen.getByRole("article", { name: "Which cover?" });
+  await card.getByRole("button", { name: "Short" }).click();
+  const send = card.getByRole("button", { name: "Confirm and send" });
+  await send.click();
+  await expect.element(card.getByRole("alert")).toHaveTextContent("Couldn’t send message");
+  await send.click();
+  await expect.element(card.getByRole("status")).toHaveTextContent("Sent to Cover design");
+  const ids = test.state.reply.mock.calls.map(([target]) => target.input.commandId);
+  expect(new Set(ids).size).toBe(1);
+  expect(host.receipts()).toEqual(["accepted"]);
 });
 
 it("D8: a reply the host accepted but never acknowledged is one message after a reload and retry", async () => {

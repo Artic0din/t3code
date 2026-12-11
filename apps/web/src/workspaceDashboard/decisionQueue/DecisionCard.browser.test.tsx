@@ -762,7 +762,10 @@ describe("the shared decision card", () => {
     const reads: { readonly signal: AbortSignal; readonly answer: () => void }[] = [];
     const fetch = vi.spyOn(window, "fetch").mockImplementation(async (input, init) => {
       const { pathname } = new URL(String(input), window.location.href);
-      if (pathname === "/workspace-feeds.json") return new Response(null, { status: 404 });
+      // The rest of the app looks for its server here too.
+      if (pathname !== "/decisions" && pathname !== "/feedback") {
+        return new Response(null, { status: 404 });
+      }
       const { promise, resolve } = Promise.withResolvers<Response>();
       if (init?.method === "POST") posts.push(init.signal!);
       else {

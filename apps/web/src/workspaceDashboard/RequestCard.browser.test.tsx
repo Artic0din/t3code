@@ -1,22 +1,20 @@
-import { setup } from "./workspaceDashboard.browser-fixtures";
+import { receiptHost, setup } from "./workspaceDashboard.browser-fixtures";
 import type {
   PendingThreadRequests,
   ThreadPendingApproval,
   ThreadPendingUserInput,
 } from "@t3tools/client-runtime/state/thread-requests";
-import {
-  CommandId,
-  OrchestrationV2DispatchCommandError,
-  RuntimeRequestId,
-} from "@t3tools/contracts";
+import { CommandId, RuntimeRequestId } from "@t3tools/contracts";
+import type { EnvironmentThread } from "@t3tools/client-runtime/state/shell";
 import { RegistryContext } from "@effect/atom-react";
 import * as Effect from "effect/Effect";
+import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import type { ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
-import { act, fakeTimers, render } from "../../test/render";
+import { act, fakeTimers, render, type Screen } from "../../test/render";
 import { fixtureTime, local, project, remote, shell, summary } from "./fixtures.test-support";
 import { requestKey } from "./model";
 
@@ -26,6 +24,7 @@ const { WorkspaceHomeRoute } = await import("./WorkspaceOutlet");
 const { WorkspaceDecisionsProvider } = await import("./WorkspaceDecisions");
 const { WorkspaceSpace } = await import("./WorkspaceSpace");
 const { persistDecisionDisposition, readDecisionHistory } = await import("./decisionQueue/history");
+const { environmentThreadDetails } = await import("../state/threads");
 const { readOutcome, writeOutcome } = await import("./requestOutcomes");
 
 const approval: ThreadPendingApproval = {
@@ -95,8 +94,13 @@ function one(
     },
     key: requestKey({ ref, requestId: approval.requestId }),
     thread,
-    home: wrap(<WorkspaceHomeRoute hosted={false} />),
-    space: wrap(<WorkspaceSpace projectRef={{ environmentId: local, projectId: own.id }} />),
+    // New elements each time, so a rerender reads the threads again.
+    get home() {
+      return wrap(<WorkspaceHomeRoute hosted={false} />);
+    },
+    get space() {
+      return wrap(<WorkspaceSpace projectRef={{ environmentId: local, projectId: own.id }} />);
+    },
     /** The host settles the request and the thread stops asking. */
     settle() {
       fixture.state.threads = [shell(title, own)];
@@ -112,15 +116,6 @@ class FixtureError extends Schema.TaggedError<FixtureError, { readonly brand: un
 ) {}
 
 const failed = (message: string) => Effect.fail(new FixtureError({ message }));
-
-const refused = (message: string) =>
-  Effect.fail(
-    new OrchestrationV2DispatchCommandError({
-      commandId: CommandId.make("refused"),
-      commandType: "runtime-request.respond",
-      message,
-    }),
-  );
 
 it("D1: an approval shows the command it would run and why", async () => {
   using test = one();
@@ -259,6 +254,200 @@ it("D6: the same reply sent twice on purpose is two messages", async () => {
   expect(second.message.messageId).not.toBe(first.message.messageId);
 });
 
+it("D6: a reply stays in its box until it is sent", async () => {
+  using test = one();
+  const host = Promise.withResolvers<void>();
+  test.state.reply.mockReturnValueOnce(Effect.promise(() => host.promise));
+  await using screen = await render(test.home);
+  const card = screen.getByRole("article");
+  await card.getByRole("button", { name: "Reply" }).click();
+  const box = card.getByRole("textbox", { name: "Reply" });
+  await box.fill("Skip the tests folder.");
+  await card.getByRole("button", { name: "Send", exact: true }).click();
+  await expect.element(card.getByText("Sending…")).toBeVisible();
+  await expect.element(box).toHaveValue("Skip the tests folder.");
+  await expect.element(box).toBeDisabled();
+  host.resolve();
+  await expect.element(card.getByText(/^Reply sent/)).toBeVisible();
+  await expect.element(box).not.toBeInTheDocument();
+});
+
+it("D6: a reply this device can't save keeps its text and isn't sent", async () => {
+  using test = one();
+  await using screen = await render(test.home);
+  const card = screen.getByRole("article");
+  await card.getByRole("button", { name: "Reply" }).click();
+  const box = card.getByRole("textbox", { name: "Reply" });
+  await box.fill("Skip the tests folder.");
+  const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new DOMException("Full", "QuotaExceededError");
+  });
+  try {
+    await card.getByRole("button", { name: "Send", exact: true }).click();
+    await expect.element(page.getByText("Couldn’t send the reply")).toBeVisible();
+  } finally {
+    full.mockRestore();
+  }
+  await expect.element(box).toHaveValue("Skip the tests folder.");
+  expect(test.state.reply).not.toHaveBeenCalled();
+});
+
+async function failReply(test: ReturnType<typeof one>, screen: Screen) {
+  test.state.reply.mockReturnValueOnce(failed("Host is disconnected"));
+  const card = screen.getByRole("article");
+  await card.getByRole("button", { name: "Reply" }).click();
+  await card.getByRole("textbox", { name: "Reply" }).fill("Skip the tests folder.");
+  await card.getByRole("button", { name: "Send", exact: true }).click();
+  await expect
+    .element(card.getByRole("alert"))
+    .toHaveTextContent("Couldn’t send the reply. Host is disconnected");
+}
+
+it("D6: a failed reply can still be sent after its request is answered elsewhere", async () => {
+  using test = one();
+  await using screen = await render(test.home);
+  await failReply(test, screen);
+  await test.settle();
+  await screen.rerender(test.home);
+  const unsent = screen.getByRole("article");
+  await expect.element(unsent.getByText("Skip the tests folder.", { exact: true })).toBeVisible();
+  await expect.element(unsent.getByRole("link", { name: "Open chat" })).toBeVisible();
+  await expect.element(screen.getByText("No pending requests")).not.toBeInTheDocument();
+  await unsent.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect.element(screen.getByText("No pending requests")).toBeVisible();
+  expect(test.state.reply).toHaveBeenCalledTimes(2);
+  expect(test.state.reply.mock.calls[1]).toEqual(test.state.reply.mock.calls[0]);
+});
+
+it("D6: a failed reply stays after a new request replaces its own, until it is discarded", async () => {
+  using test = one();
+  await using screen = await render(test.home);
+  await failReply(test, screen);
+  test.state.threads = [
+    shell("Check files", project("local"), { pendingRuntimeRequest: summary("second", "command") }),
+  ];
+  await screen.rerender(test.home);
+  const text = screen.getByText("Skip the tests folder.", { exact: true });
+  await expect.element(text).toBeVisible();
+  expect(screen.getByRole("article").all()).toHaveLength(2);
+  await screen.getByRole("button", { name: "Discard reply" }).click();
+  await expect.element(text).not.toBeInTheDocument();
+  await screen.rerender(test.home);
+  expect(screen.getByRole("article").all()).toHaveLength(1);
+  expect(test.state.reply).toHaveBeenCalledTimes(1);
+});
+
+it("D6: a failed reply waits more than a day", async () => {
+  using _clock = fakeTimers();
+  using test = one();
+  await using screen = await render(test.home);
+  await act(() =>
+    writeOutcome(test.key + ":reply", {
+      ...described(test),
+      kind: "reply",
+      status: "failed",
+      label: "the reply",
+      payload: { type: "reply", text: "Skip the tests folder." },
+    }),
+  );
+  vi.setSystemTime(vi.getMockedSystemTime()!.valueOf() + 25 * 3_600_000);
+  await act(() => vi.advanceTimersByTime(60_000));
+  expect(screen.getByRole("button", { name: "Retry" }).query()).not.toBeNull();
+});
+
+/** Another window with an answer or a reply on its way. */
+function otherWindow(key: string) {
+  const name = "t3.workspace.request.send." + key;
+  const { promise, resolve } = Promise.withResolvers<void>();
+  void navigator.locks.request(name, () => promise);
+  return {
+    /** It finishes, and then this window has its turn. */
+    async finish() {
+      resolve();
+      await navigator.locks.request(name, () => undefined);
+    },
+    [Symbol.dispose]: resolve,
+  };
+}
+
+it("D8: an answer another window is sending can't be given here too", async () => {
+  using test = one();
+  using other = otherWindow(test.key);
+  await using screen = await render(test.home);
+  await act(() =>
+    writeOutcome(test.key, {
+      ...described(test),
+      status: "sending",
+      label: "“Decline”",
+      commandId: CommandId.make("theirs"),
+      payload: { type: "approval", decision: "decline" },
+    }),
+  );
+  const card = screen.getByRole("article");
+  await expect.element(card.getByText("Sending…")).toBeVisible();
+  await expect.element(card.getByRole("button", { name: "Approve", exact: true })).toBeDisabled();
+  // It closed without saying how that went.
+  await other.finish();
+  await expect.element(card.getByRole("alert")).toHaveTextContent("Couldn’t confirm the response.");
+  await card.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect.element(card.getByText("Sent “Decline”", { exact: true })).toBeVisible();
+  expect(test.state.approve.mock.calls.map(([target]) => target.input)).toMatchObject([
+    { commandId: "theirs", decision: "decline" },
+  ]);
+});
+
+it("D8: an answer pressed in two windows at once is sent by one", async () => {
+  using test = one();
+  using other = otherWindow(test.key);
+  await using screen = await render(test.home);
+  await screen.getByRole("button", { name: "Approve", exact: true }).click();
+  await act(() =>
+    writeOutcome(test.key, { ...described(test), status: "sent", label: "“Decline”" }),
+  );
+  await other.finish();
+  await expect.element(screen.getByText("Sent “Decline”", { exact: true })).toBeVisible();
+  expect(test.state.approve).not.toHaveBeenCalled();
+});
+
+it("D6: the same reply in two windows has one ID", async () => {
+  using test = one();
+  const replyKey = test.key + ":reply";
+  using other = otherWindow(replyKey);
+  await using screen = await render(test.home);
+  const card = screen.getByRole("article");
+  await card.getByRole("button", { name: "Reply" }).click();
+  await card.getByRole("textbox", { name: "Reply" }).fill("Skip the tests folder.");
+  await card.getByRole("button", { name: "Send", exact: true }).click();
+  await act(() =>
+    writeOutcome(replyKey, {
+      ...described(test),
+      kind: "reply",
+      status: "unconfirmed",
+      label: "the reply",
+      commandId: CommandId.make("theirs"),
+      payload: { type: "reply", text: "Skip the tests folder." },
+    }),
+  );
+  await other.finish();
+  await expect.element(card.getByRole("alert")).toHaveTextContent("Couldn’t confirm the reply.");
+  expect(test.state.reply).not.toHaveBeenCalled();
+  await card.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect.element(card.getByText(/^Reply sent/)).toBeVisible();
+  await expect.element(card.getByRole("textbox", { name: "Reply" })).not.toBeInTheDocument();
+  expect(test.state.reply.mock.calls.map(([target]) => target.input.commandId)).toEqual(["theirs"]);
+});
+
+it("D7: a Space shows what was sent from it after its last request", async () => {
+  using test = one();
+  await using space = await render(test.space);
+  await space.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect.element(space.getByText("Sent “Approve”", { exact: true })).toBeVisible();
+  await test.settle();
+  await space.rerender(test.space);
+  await expect.element(space.getByText("Waiting on you")).not.toBeInTheDocument();
+  await expect.element(space.getByText("Sent “Approve”", { exact: true })).toBeVisible();
+});
+
 it("D7: an answer in a Space shows on Home", async () => {
   using test = one();
   await using space = await render(test.space);
@@ -275,6 +464,7 @@ it("D8: an answered card shows Sent, the time and View, after the thread stops a
   await using screen = await render(test.home);
   const card = screen.getByRole("article");
   await card.getByRole("button", { name: "Approve", exact: true }).click();
+  await vi.waitFor(() => expect(test.state.approve).toHaveBeenCalled());
   await test.settle();
   await screen.rerender(test.home);
   await expect.element(card.getByText("Sent “Approve”", { exact: true })).toBeVisible();
@@ -285,6 +475,42 @@ it("D8: an answered card shows Sent, the time and View, after the thread stops a
   await expect
     .element(card.getByRole("button", { name: "Approve", exact: true }))
     .not.toBeInTheDocument();
+});
+
+it("D8: an answer T3 couldn't deliver says so instead of Sent", async () => {
+  using test = one();
+  const chat = Atom.make<EnvironmentThread | null>(null);
+  const details = vi.spyOn(environmentThreadDetails, "threadAtom").mockReturnValue(chat);
+  try {
+    await using screen = await render(test.home);
+    const card = screen.getByRole("article");
+    await card.getByRole("button", { name: "Approve", exact: true }).click();
+    await expect.element(card.getByText("Sent “Approve”", { exact: true })).toBeVisible();
+    const failure = {
+      id: "turn-item:runtime-request-delivery-failure:ask",
+      type: "error",
+      status: "failed",
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+    };
+    await act(() =>
+      test.registry.set(chat, {
+        environmentId: local,
+        projection: { turnItems: [failure], visibleTurnItems: [] },
+      } as unknown as EnvironmentThread),
+    );
+    await expect
+      .element(card.getByRole("alert"))
+      .toHaveTextContent("Couldn’t confirm the agent got “Approve”.");
+    await expect.element(card.getByText(/^Sent/)).not.toBeInTheDocument();
+    await expect.element(card.getByRole("link", { name: "View" })).toBeVisible();
+    const item = screen.getByRole("list", { name: "Needs me" }).getByText("Check files");
+    await expect.element(item).not.toHaveStyle({ textDecorationLine: "line-through" });
+  } finally {
+    details.mockRestore();
+  }
 });
 
 it("D8: an answered card clears after 15 minutes", async () => {
@@ -370,17 +596,43 @@ it("D8: a reload part way through a send retries with the same command ID", asyn
 
 it("D8: an answer the host refused is retried as a new command", async () => {
   using test = one();
-  test.state.approve.mockReturnValueOnce(refused("The session has ended."));
+  const host = receiptHost("refused");
+  test.state.approve.mockImplementation(host.run);
   await using screen = await render(test.home);
   const card = screen.getByRole("article");
   await card.getByRole("button", { name: "Approve", exact: true }).click();
   await expect
     .element(card.getByRole("alert"))
-    .toHaveTextContent("Couldn’t send “Approve”. The session has ended.");
+    .toHaveTextContent("Couldn’t send “Approve”. The command failed.");
   await card.getByRole("button", { name: "Retry", exact: true }).click();
   await expect.element(card.getByText("Sent “Approve”", { exact: true })).toBeVisible();
-  const [first, second] = test.state.approve.mock.calls.map(([target]) => target.input.commandId);
-  expect(second).not.toBe(first);
+  expect(host.receipts()).toEqual(["refused", "accepted"]);
+});
+
+it("D8: an answer the host accepted but reported as failed is sent once", async () => {
+  using test = one();
+  const host = receiptHost("accepted");
+  test.state.approve.mockImplementation(host.run);
+  await using screen = await render(test.home);
+  const card = screen.getByRole("article");
+  await card.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect.element(card.getByText("Sent “Approve”", { exact: true })).toBeVisible();
+  expect(host.receipts()).toEqual(["accepted"]);
+});
+
+it("D8: an answer keeps its command ID until the host says whether it landed", async () => {
+  using test = one();
+  const host = receiptHost("unhandled", "unhandled", "accepted");
+  test.state.approve.mockImplementation(host.run);
+  await using screen = await render(test.home);
+  const card = screen.getByRole("article");
+  await card.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect.element(card.getByRole("alert")).toHaveTextContent("Couldn’t confirm the response.");
+  await card.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect.element(card.getByText("Sent “Approve”", { exact: true })).toBeVisible();
+  const ids = test.state.approve.mock.calls.map(([target]) => target.input.commandId);
+  expect(new Set(ids).size).toBe(1);
+  expect(host.receipts()).toEqual(["accepted"]);
 });
 
 it("D8: an answer that never reached the host is retried with the same command ID", async () => {

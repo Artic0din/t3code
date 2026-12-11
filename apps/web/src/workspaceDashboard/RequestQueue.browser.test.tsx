@@ -263,6 +263,7 @@ it("submits provider option values and custom text together, then leaves a non-r
   await screen.getByRole("textbox", { name: "Your answer" }).fill("  ./src  ");
   await screen.getByRole("button", { name: "Send", exact: true }).click();
   await expect.element(screen.getByText("Sent “Zed, ./src”", { exact: true })).toBeVisible();
+  await vi.waitFor(() => expect(state.answer).toHaveBeenCalled());
   expect(state.answer).toHaveBeenCalledExactlyOnceWith({
     environmentId: local,
     input: {
@@ -358,17 +359,18 @@ it("recovers from a stalled approval using the same command identity and choice"
   );
   const card = screen.getByRole("article");
   await card.getByRole("button", { name: "Approve", exact: true }).click();
-  expect(timeout).toHaveBeenCalledWith(15_000);
   await expect.element(card.getByRole("status")).toHaveTextContent("Sending…");
+  expect(timeout).toHaveBeenCalledWith(15_000);
   await act(() => deadline.abort());
   await expect.element(card.getByRole("alert")).toHaveTextContent("Couldn’t confirm the response.");
   await expect.element(card.getByRole("button", { name: "Decline", exact: true })).toBeDisabled();
   const retry = card.getByRole("button", { name: "Retry", exact: true });
   await retry.click();
+  await vi.waitFor(() => expect(state.approve).toHaveBeenCalledTimes(2));
   await expect.element(card.getByRole("alert")).toHaveTextContent("Couldn’t confirm the response.");
   await retry.click();
 
-  expect(state.approve).toHaveBeenCalledTimes(3);
+  await vi.waitFor(() => expect(state.approve).toHaveBeenCalledTimes(3));
   expect(state.approve.mock.calls[1]?.[0]).toEqual(state.approve.mock.calls[0]?.[0]);
   expect(state.approve.mock.calls[2]?.[0]).toEqual(state.approve.mock.calls[0]?.[0]);
   expect(state.approve.mock.calls[0]?.[0]).toEqual({
@@ -402,6 +404,7 @@ it("can send an empty response for an optional fixed choice", async () => {
   );
   await expect.element(screen.getByRole("button", { name: "Zed" })).toBeEnabled();
   await screen.getByRole("button", { name: "Send", exact: true }).click();
+  await vi.waitFor(() => expect(state.answer).toHaveBeenCalled());
   expect(state.answer).toHaveBeenCalledExactlyOnceWith({
     environmentId: local,
     input: { threadId: pending.id, requestId: "ask", commandId: expect.any(String), answers: {} },
@@ -425,6 +428,7 @@ it("hands off a single supported choice in one tap", async () => {
     </RegistryContext.Provider>,
   );
   await screen.getByRole("button", { name: "Zed" }).click();
+  await vi.waitFor(() => expect(state.answer).toHaveBeenCalled());
   expect(state.answer).toHaveBeenCalledExactlyOnceWith({
     environmentId: local,
     input: {
