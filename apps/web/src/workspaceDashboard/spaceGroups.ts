@@ -1,0 +1,195 @@
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+
+const group = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  spaces: Schema.Array(Schema.String),
+});
+const stored = Schema.Struct({
+  version: Schema.Literal(1),
+  revision: Schema.Int,
+  groups: Schema.Array(group),
+});
+// Edits are kept as what the user did, so they can be redone on top of another machine's change.
+// Redoing one that already landed changes nothing.
+const change = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("create"), group: Schema.String, name: Schema.String }),
+  Schema.Struct({ type: Schema.Literal("rename"), group: Schema.String, name: Schema.String }),
+  Schema.Struct({ type: Schema.Literal("remove"), group: Schema.String }),
+  Schema.Struct({
+    type: Schema.Literal("move"),
+    group: Schema.String,
+    before: Schema.NullOr(Schema.String),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("assign"),
+    spaces: Schema.Array(Schema.String),
+    group: Schema.NullOr(Schema.String),
+  }),
+]);
+const edit = Schema.Struct({ id: Schema.String, change });
+const local = Schema.Struct({ base: stored, edits: Schema.Array(edit) });
+
+export type SpaceGroup = typeof group.Type;
+type Change = typeof change.Type;
+type Local = typeof local.Type;
+
+const EMPTY: Local = { base: { version: 1, revision: 0, groups: [] }, edits: [] };
+const STORAGE_KEY = "t3code:workspace-space-groups:v1";
+const decodeStored = Schema.decodeUnknownOption(stored);
+const decodeLocal = Schema.decodeUnknownOption(Schema.fromJsonString(local));
+const decodeConflict = Schema.decodeUnknownOption(Schema.Struct({ current: stored }));
+
+function applyChange(groups: readonly SpaceGroup[], change: Change): readonly SpaceGroup[] {
+  const here = change.group === null ? -1 : groups.findIndex(({ id }) => id === change.group);
+  const target = groups[here];
+  switch (change.type) {
+    case "create":
+      return target ? groups : [...groups, { id: change.group, name: change.name, spaces: [] }];
+    case "rename":
+      return groups.map((group) => (group === target ? { ...group, name: change.name } : group));
+    case "remove":
+      return groups.filter((group) => group !== target);
+    case "move": {
+      if (!target) return groups;
+      const rest = groups.filter((group) => group !== target);
+      const at = rest.findIndex(({ id }) => id === change.before);
+      return rest.toSpliced(at === -1 ? rest.length : at, 0, target);
+    }
+    case "assign":
+      if (change.group !== null && !target) return groups;
+      return groups.map((group) => {
+        const others = group.spaces.filter((space) => !change.spaces.includes(space));
+        if (group !== target) {
+          return others.length === group.spaces.length ? group : { ...group, spaces: others };
+        }
+        return group.spaces.includes(change.spaces[0]!)
+          ? group
+          : { ...group, spaces: [...others, change.spaces[0]!] };
+      });
+  }
+}
+
+/** The owner's groups of Spaces: kept here, edited at once, and matched with every machine. */
+export function createSpaceGroups(deps: {
+  readonly storage: Pick<Storage, "getItem" | "setItem">;
+  readonly origin: () => Promise<string>;
+  readonly request: (url: string, init?: RequestInit) => Promise<Response>;
+  readonly newId: () => string;
+  readonly onEdit?: () => void;
+}) {
+  const listeners = new Set<() => void>();
+  let state = load();
+  let groups = derive();
+  let syncing: Promise<"done" | "again"> | undefined;
+
+  function load(): Local {
+    return Option.getOrElse(decodeLocal(deps.storage.getItem(STORAGE_KEY)), () => EMPTY);
+  }
+  function derive() {
+    return state.edits.reduce((list, { change }) => applyChange(list, change), state.base.groups);
+  }
+  /** Reads what another tab saved first, so neither tab drops the other's edits. */
+  function update(next: (current: Local) => Local) {
+    state = next(load());
+    try {
+      deps.storage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch {
+      // Storage is full or blocked: the groups still work until the app closes.
+    }
+    groups = derive();
+    for (const listener of listeners) listener();
+  }
+  function add(change: Change) {
+    const edit = { id: deps.newId(), change };
+    update((current) => ({ ...current, edits: [...current.edits, edit] }));
+    deps.onEdit?.();
+  }
+
+  async function send(body?: string) {
+    const response = await deps.request(new URL("/v1/space-groups", await deps.origin()).href, {
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(10_000),
+      ...(body === undefined
+        ? {}
+        : { method: "POST", headers: { "content-type": "application/json" }, body }),
+    });
+    const value: unknown = await response.json().catch(() => null);
+    return { status: response.status, value };
+  }
+  const worthRetrying = (status: number) => status === 408 || status === 429 || status >= 500;
+
+  async function run(): Promise<"done" | "again"> {
+    try {
+      const read = await send();
+      const found = read.status === 200 ? Option.getOrNull(decodeStored(read.value)) : null;
+      if (!found) return worthRetrying(read.status) ? "again" : "done";
+      update((current) => ({ ...current, base: found }));
+      // Each conflict is another machine's edit landing first, so a few settle it.
+      for (let turn = 0; turn < 5 && state.edits.length > 0; turn += 1) {
+        const sent = new Set(state.edits.map(({ id }) => id));
+        const write = await send(JSON.stringify({ ...state.base, groups }));
+        const base =
+          write.status === 200
+            ? Option.getOrNull(decodeStored(write.value))
+            : write.status === 409
+              ? (Option.getOrNull(decodeConflict(write.value))?.current ?? null)
+              : null;
+        if (!base) return worthRetrying(write.status) ? "again" : "done";
+        update((current) => ({
+          base,
+          edits:
+            write.status === 200 ? current.edits.filter(({ id }) => !sent.has(id)) : current.edits,
+        }));
+      }
+      return state.edits.length > 0 ? "again" : "done";
+    } catch {
+      return "again";
+    }
+  }
+
+  return {
+    read: () => groups,
+    /** Edits the server has not taken yet. */
+    pending: () => state.edits.length,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    /** Takes in what another tab saved. */
+    reload: () => {
+      state = load();
+      groups = derive();
+      for (const listener of listeners) listener();
+    },
+    /** Matches the server. "again" means it could not be reached and is worth another try. */
+    sync: () =>
+      (syncing ??= run().finally(() => {
+        syncing = undefined;
+      })),
+    create(name: string) {
+      if (!name.trim()) return null;
+      const group = deps.newId();
+      add({ type: "create", group, name: name.trim() });
+      return group;
+    },
+    rename(group: string | null, name: string) {
+      if (group !== null && name.trim()) add({ type: "rename", group, name: name.trim() });
+    },
+    remove(group: string | null) {
+      if (group !== null) add({ type: "remove", group });
+    },
+    /** One place up (-1) or down (1). */
+    move(group: string | null, by: -1 | 1) {
+      const at = groups.findIndex(({ id }) => id === group);
+      if (group === null || at === -1 || !groups[at + by]) return;
+      add({ type: "move", group, before: groups[by === -1 ? at - 1 : at + 2]?.id ?? null });
+    },
+    /** `spaces` is every name one Space goes by; the first is kept. */
+    assign(spaces: readonly [string, ...string[]], group: string | null) {
+      add({ type: "assign", spaces, group });
+    },
+  };
+}

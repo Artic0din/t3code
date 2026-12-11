@@ -1,46 +1,421 @@
-import ThreadSidebar from "../components/Sidebar";
-import type { SidebarRouteReveal } from "../components/sidebar/routeReveal";
-import { resolveSidebarRowLayout } from "../components/sidebar/sidebarRowLayout";
-import { useSidebar } from "../components/ui/sidebar";
-import { useWorkspaceRail } from "./WorkspaceRail";
-import { WorkspaceRailFooter } from "./WorkspaceRailFooter";
+/* oxlint-disable t3code/no-untranslated-copy -- Workspace dashboard copy is English-only. */
+import { useAtomValue } from "@effect/atom-react";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { Link, useLocation, useNavigate } from "@tanstack/react-router";
+import {
+  ActivityIcon,
+  BookOpenIcon,
+  ChartNoAxesColumnIcon,
+  ChevronDownIcon,
+  HouseIcon,
+  KeyboardIcon,
+  LayoutGridIcon,
+  PlusIcon,
+  SearchIcon,
+  SettingsIcon,
+  SquarePenIcon,
+  ZapIcon,
+} from "lucide-react";
+import { useState, type ReactNode } from "react";
 
-// The rail lists chats as one-line titles.
-const RAIL_ROW_LAYOUT = resolveSidebarRowLayout({
-  top: ["title:truncate", "time"],
-  hidden: [
-    "projectIcon",
-    "projectName",
-    "environment",
-    "branch",
-    "terminals",
-    "pullRequest",
-    "issues",
-    "agents",
-    "subagents",
-  ],
-});
+import { openCommandPalette } from "../commandPaletteBus";
+import { useThreadJumpHintsVisible } from "../components/Sidebar.logic";
+import { useDraftTerminalLabels, useSidebarDrafts } from "../components/sidebar/SidebarDraftBlock";
+import { SidebarFolderDrop } from "../components/sidebar/SidebarFolderDrop";
+import { SidebarHostPressureWarning } from "../components/sidebar/SidebarHostPressureWarning";
+import { SidebarProviderUpdatePill } from "../components/sidebar/SidebarProviderUpdatePill";
+import { SidebarThreadUndoNotice } from "../components/sidebar/SidebarThreadUndoNotice";
+import {
+  SidebarUpdateArchitectureWarning,
+  SidebarUpdatePill,
+} from "../components/sidebar/SidebarUpdatePill";
+import { useActiveRowReveal, type SidebarRouteReveal } from "../components/sidebar/routeReveal";
+import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
+import {
+  SidebarContent,
+  SidebarFooter,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarTrigger,
+  useSidebar,
+} from "../components/ui/sidebar";
+import { shortcutLabelForCommand, threadJumpCommandForIndex } from "../keybindings";
+import { useQuietThreadShells } from "../state/entities";
+import { primaryServerKeybindingsAtom } from "../state/server";
+import { buildThreadRouteParams } from "../threadRoutes";
+import { CompactTime } from "./CompactTime";
+import { decisionAnchor } from "./decisionQueue";
+import { groupSpaces } from "./groupSpaces";
+import type { Space, Workspace } from "./model";
+import { requestAnchor } from "./RequestQueue";
+import { SidebarRecents } from "./SidebarRecents";
+import { SidebarSpaces, type Naming } from "./SidebarSpaces";
+import { ThreadMenuProvider, useThreadMenu } from "./ThreadMenu";
+import { draftRowKey, useOpenThread } from "./useOpenThread";
+import { useRecents } from "./useRecents";
+import { useThreadShortcuts, type SidebarRow } from "./useThreadShortcuts";
+import { useWorkspace } from "./useWorkspace";
+import { fridayComposerId, useWorkspaceDraft } from "./useWorkspaceDraft";
+import { useWorkspaceDecisions } from "./WorkspaceDecisions";
+import { useFriday, useSpaceGroups, useWorkspaceSync } from "./workspaceSync";
+
+/** The dashboard's own sidebar, in place of T3's thread list. */
 export function WorkspaceSidebar({ routeReveal }: { readonly routeReveal: SidebarRouteReveal }) {
-  const rail = useWorkspaceRail();
   const { isMobile, setOpenMobile } = useSidebar();
+  useWorkspaceSync();
   return (
     <div
       data-workspace-home-rail=""
       onClick={(event) => {
         const { currentTarget, target } = event;
         if (!isMobile || !(target instanceof Element) || !currentTarget.contains(target)) return;
-        if (
-          target.closest(
-            "a, :is([data-home-rail-brand], [data-home-rail-quick], [data-home-rail-nav]) button",
-          )
-        )
+        if (target.closest("a, :is([data-home-rail-quick], [data-home-rail-nav]) button"))
           setOpenMobile(false);
       }}
     >
-      <ThreadSidebar
-        routeReveal={routeReveal}
-        rail={{ ...rail, rowLayout: RAIL_ROW_LAYOUT, footer: <WorkspaceRailFooter /> }}
-      />
+      <SidebarFolderDrop>
+        <RailHeader />
+        <ThreadMenuProvider>
+          <RailSections routeReveal={routeReveal} />
+        </ThreadMenuProvider>
+        <RailFooter />
+      </SidebarFolderDrop>
     </div>
+  );
+}
+
+function RailHeader() {
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const navigate = useNavigate();
+  const friday = useFriday();
+  const { setOpenMobile } = useSidebar();
+  const { destination, openDraft } = useWorkspaceDraft();
+  const [opening, setOpening] = useState(false);
+  const [error, setError] = useState(false);
+  async function start(prompt?: string) {
+    if (opening) return;
+    setOpening(true);
+    setError(false);
+    try {
+      if (!(await openDraft(prompt))) setError(true);
+    } catch {
+      setError(true);
+    }
+    setOpening(false);
+  }
+
+  function askFriday() {
+    if (pathname === "/") {
+      document.getElementById(fridayComposerId)?.focus();
+      return;
+    }
+    void navigate({ to: "/", hash: fridayComposerId });
+  }
+
+  return (
+    <>
+      <header data-home-rail-brand="">
+        <Link to="/" aria-label="T3 Code" data-home-wordmark="">
+          <b>T3</b>
+          <i>custom</i>
+        </Link>
+        <SidebarTrigger aria-label="Toggle main sidebar" data-home-rail-icon="" />
+        <button
+          type="button"
+          data-home-rail-icon=""
+          aria-label="Search"
+          onClick={() => {
+            setOpenMobile(false);
+            openCommandPalette();
+          }}
+        >
+          <SearchIcon />
+        </button>
+      </header>
+      <div data-home-rail-quick="">
+        {friday ? (
+          <Link to="/$environmentId/$threadId" params={buildThreadRouteParams(friday)}>
+            <ZapIcon />
+            Friday
+          </Link>
+        ) : (
+          <button type="button" disabled={!destination} onClick={askFriday}>
+            <ZapIcon />
+            Friday
+          </button>
+        )}
+        <button
+          type="button"
+          disabled={!destination || opening}
+          aria-label="New chat"
+          onClick={() => void start()}
+        >
+          <SquarePenIcon />
+        </button>
+      </div>
+      <nav data-home-rail-nav="" aria-label="Workspace">
+        <Link to="/" activeOptions={{ exact: true }}>
+          <HouseIcon />
+          Home
+        </Link>
+        <Link to="/spaces" activeOptions={{ exact: true }}>
+          <LayoutGridIcon />
+          Spaces
+        </Link>
+        <Link to="/pulse">
+          <ActivityIcon />
+          Pulse
+        </Link>
+        <button type="button" disabled={!destination || opening} onClick={() => void start("$")}>
+          <BookOpenIcon />
+          Skills
+        </button>
+      </nav>
+      {error ? (
+        <p data-home-composer-error="" role="alert">
+          Couldn’t start a new thread
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+function RailSections({ routeReveal }: { readonly routeReveal: SidebarRouteReveal }) {
+  const { workspace } = useWorkspace();
+  const open = useOpenThread(useQuietThreadShells());
+  const recents = useRecents(workspace, open.rowKey);
+  const { draftIds } = useSidebarDrafts(null, open.draftId, useDraftTerminalLabels());
+  const groups = groupSpaces(workspace.spaces, useSpaceGroups());
+  const [naming, setNaming] = useState<Naming | null>(null);
+
+  const recentRows: SidebarRow[] = [
+    ...draftIds.map((draftId) => ({ key: draftRowKey(draftId), draftId })),
+    ...recents.threads.map((thread) => {
+      const ref = scopeThreadRef(thread.environmentId, thread.id);
+      return { key: threadKey(ref), ref };
+    }),
+  ];
+  const rows = new Map<string, SidebarRow>();
+  for (const { ref } of [
+    ...workspace.waiting,
+    ...groups.flatMap(({ spaces }) => spaces.flatMap((space) => space.lead ?? [])),
+  ])
+    rows.set(threadKey(ref), { key: threadKey(ref), ref });
+  for (const row of recentRows) rows.set(row.key, row);
+  useThreadShortcuts([...rows.values()], recentRows, open);
+
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const jumpLabels = new Map<string, string>();
+  if (useThreadJumpHintsVisible(keybindings, open.ref)) {
+    for (const [index, row] of recentRows.entries()) {
+      const command = threadJumpCommandForIndex(index);
+      if (!command) break;
+      const label = shortcutLabelForCommand(keybindings, command);
+      if (label) jumpLabels.set(row.key, label);
+    }
+  }
+
+  return (
+    <SidebarContent data-home-rail-sections="">
+      <NeedsMe workspace={workspace} />
+      <RailSection
+        title="Spaces"
+        action={
+          <button
+            type="button"
+            data-home-rail-icon=""
+            aria-label="New group"
+            onClick={() => setNaming({ create: null })}
+          >
+            <PlusIcon />
+          </button>
+        }
+      >
+        <SidebarSpaces groups={groups} naming={naming} setNaming={setNaming} />
+      </RailSection>
+      <RailSection title="Recents">
+        <SidebarRecents
+          threads={recents.threads}
+          draftIds={draftIds}
+          openKey={open.rowKey}
+          jumpLabels={jumpLabels}
+          revealRow={useActiveRowReveal(routeReveal, open.rowKey, open.sentInPlace)}
+        />
+        {recents.hasMore ? (
+          <button type="button" data-home-rail-more="" onClick={recents.showMore}>
+            Show more
+          </button>
+        ) : null}
+        {recents.showLess ? (
+          <button type="button" data-home-rail-more="" onClick={recents.showLess}>
+            Show less
+          </button>
+        ) : null}
+      </RailSection>
+    </SidebarContent>
+  );
+}
+
+function RailSection({
+  title,
+  count = 0,
+  action,
+  children,
+}: {
+  readonly title: string;
+  readonly count?: number;
+  readonly action?: ReactNode;
+  readonly children: ReactNode;
+}) {
+  return (
+    <div data-home-rail-section="">
+      <details open>
+        <summary>
+          <ChevronDownIcon />
+          {title} {count > 0 ? <b>{count}</b> : null}
+        </summary>
+        {children}
+      </details>
+      {action}
+    </div>
+  );
+}
+
+function NeedsMe({ workspace }: { readonly workspace: Workspace }) {
+  const decisions = useWorkspaceDecisions(workspace.spaces);
+  const count =
+    workspace.waiting.length + decisions.filter((row) => row.card.status === "open").length;
+  return (
+    <RailSection title="Needs me" count={count}>
+      {count === 0 ? <p data-home-rail-caught-up="">All caught up</p> : null}
+      {workspace.waiting.map((request) => (
+        <RequestLink
+          key={requestAnchor(request)}
+          request={request}
+          space={workspace.spaces.find((space) => space.waiting.includes(request))}
+        />
+      ))}
+      {decisions.map(({ card, space }) => (
+        <Link
+          key={card.key}
+          data-home-rail-request=""
+          to="/spaces/$environmentId/$projectId"
+          params={space.ref}
+          hash={decisionAnchor(card)}
+        >
+          {card.status === "open" ? <i data-home-attention-dot="" aria-hidden="true" /> : null}
+          <span>
+            <strong>{card.title}</strong>
+            <small>
+              {space.project.title}
+              {card.status === "sent" ? <> · Sent</> : null}
+            </small>
+          </span>
+        </Link>
+      ))}
+    </RailSection>
+  );
+}
+
+function RequestLink({
+  request,
+  space,
+}: {
+  readonly request: Workspace["waiting"][number];
+  readonly space: Space | undefined;
+}) {
+  const { menuProps } = useThreadMenu(request.ref);
+  const label = (
+    <>
+      <i data-home-attention-dot="" aria-hidden="true" />
+      <span>
+        <strong>{request.thread.title}</strong>
+        <small>
+          {request.project.title} ·{" "}
+          {request.kind === "approval" ? "needs your ok" : "asked a question"} ·{" "}
+          <CompactTime timestamp={request.since} />
+        </small>
+      </span>
+    </>
+  );
+  // A question is answered in its chat. A decision has a card on its Space's page.
+  return request.kind === "question" || !space ? (
+    <Link
+      data-home-rail-request=""
+      to="/$environmentId/$threadId"
+      params={buildThreadRouteParams(request.ref)}
+      {...menuProps}
+    >
+      {label}
+    </Link>
+  ) : (
+    <Link
+      data-home-rail-request=""
+      to="/spaces/$environmentId/$projectId"
+      params={space.ref}
+      hash={requestAnchor(request)}
+      {...menuProps}
+    >
+      {label}
+    </Link>
+  );
+}
+
+function RailFooter() {
+  const navigate = useNavigate();
+  const { isMobile, setOpenMobile } = useSidebar();
+  function open(to: "/settings" | "/settings/keybindings" | "/usage") {
+    if (isMobile) setOpenMobile(false);
+    void navigate({ to });
+  }
+  return (
+    <SidebarFooter>
+      <div className="-mb-1 flex flex-col gap-2 empty:hidden">
+        <SidebarHostPressureWarning />
+        <SidebarProviderUpdatePill />
+        <SidebarUpdateArchitectureWarning />
+      </div>
+      <SidebarMenu className="flex-row items-center">
+        <SidebarMenuItem className="min-w-0 flex-1">
+          <SidebarMenuButton onClick={() => open("/settings")}>
+            <SettingsIcon />
+            <span>Settings</span>
+          </SidebarMenuButton>
+        </SidebarMenuItem>
+        <FooterShortcut label="Usage" onClick={() => open("/usage")}>
+          <ChartNoAxesColumnIcon />
+        </FooterShortcut>
+        <FooterShortcut label="Keyboard shortcuts" onClick={() => open("/settings/keybindings")}>
+          <KeyboardIcon />
+        </FooterShortcut>
+        <SidebarThreadUndoNotice />
+        <SidebarUpdatePill />
+      </SidebarMenu>
+    </SidebarFooter>
+  );
+}
+
+function FooterShortcut({
+  label,
+  onClick,
+  children,
+}: {
+  readonly label: string;
+  readonly onClick: () => void;
+  readonly children: ReactNode;
+}) {
+  return (
+    <SidebarMenuItem className="shrink-0">
+      <SharedTooltipTrigger
+        render={
+          <SidebarMenuButton aria-label={label} onClick={onClick} size="icon">
+            {children}
+          </SidebarMenuButton>
+        }
+        label={label}
+      />
+    </SidebarMenuItem>
   );
 }

@@ -5,7 +5,6 @@ import {
   useEffect,
   useState,
   useSyncExternalStore,
-  type ComponentType,
   type CSSProperties,
   type ReactNode,
 } from "react";
@@ -423,13 +422,9 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
 export function AppSidebarLayout({
   children,
   showSidebar = true,
-  sidebar: SidebarContent = ThreadSidebar,
-  sidebarAttributes,
 }: {
   children: ReactNode;
   showSidebar?: boolean;
-  sidebar?: ComponentType<{ routeReveal: SidebarRouteReveal }>;
-  sidebarAttributes?: Record<`data-${string}`, string | undefined>;
 }) {
   const gt = useGT();
   const sidebarArea = workspaceAreaProps("sidebar", 0, gt`Threads`);
@@ -483,8 +478,6 @@ export function AppSidebarLayout({
       <SidebarProvider
         className="h-dvh! min-h-0!"
         data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
-        {...sidebarAttributes}
-        data-window-controls-inset={isMacosDesktop && !isWindowFullscreen ? "" : undefined}
         storageKey="chat_thread_sidebar_open"
         style={sidebarProviderStyle}
       >
@@ -510,7 +503,7 @@ export function AppSidebarLayout({
               }}
               style={windowControlsInsetStyle}
             >
-              <SidebarContent routeReveal={sidebarRouteReveal} />
+              <ThreadSidebar routeReveal={sidebarRouteReveal} />
               <SidebarRail onDoubleClick={resetSidebarWidth} />
             </Sidebar>
           </>

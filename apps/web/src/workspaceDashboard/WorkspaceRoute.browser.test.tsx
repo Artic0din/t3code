@@ -100,11 +100,14 @@ it("puts a refused archive back in the sidebar and keeps the chat open", async (
     // AppRoot brings its own router.
     router: false,
   });
-  const row = screen.getByRole("button", { name: /^Refused archive/ });
+  const sidebar = screen.getByRole("navigation", { name: "Threads" });
+  const row = sidebar.getByRole("link", { name: "Refused archive", exact: true });
   const message = screen.getByText("refused-archive: question 0", { exact: true });
   await expect.element(message).toBeVisible();
   await expect.element(row).toBeVisible();
-  await userEvent.click(screen.getByRole("button", { name: "Thread actions for Refused archive" }));
+  await userEvent.click(
+    sidebar.getByRole("button", { name: "Thread actions for Refused archive" }),
+  );
   await userEvent.click(page.getByRole("menuitem", { name: "Archive thread", exact: true }));
   await expect.element(row).not.toBeInTheDocument();
   await vi.waitFor(() => {

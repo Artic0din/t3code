@@ -13,7 +13,7 @@
   padding-inline-start: 8px;
 }
 [data-workspace-home][data-sidebar-state="collapsed"]
-  :is([data-workspace-area="space"], [data-slot="sidebar-inset"]) {
+  :is([data-workspace-area="space"], [data-slot="sidebar-inset"]:not([data-workspace-home-shell])) {
   margin-inline-start: 8px;
 }
 [data-workspace-home-canvas] {
