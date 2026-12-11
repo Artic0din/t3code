@@ -3,6 +3,8 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import {
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2GetShellSnapshotError,
+  RunId,
+  RuntimeRequestId,
   ThreadId,
   type OrchestrationV2Command,
   type OrchestrationV2GetOlderSettledThreadsInput,
@@ -14,6 +16,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import { Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -23,6 +26,7 @@ import "~/index.css";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import { installChatRouteCommands } from "~/shortcuts/chatRouteCommands";
+import { environmentThreadDetails } from "~/state/threads";
 import { useThreadSelectionStore } from "~/threadSelectionStore";
 
 import {
@@ -34,7 +38,7 @@ import {
   type FakeDriver,
 } from "../../test/fakeEnvironment";
 import { act, render } from "../../test/render";
-import { project, shell, summary } from "./fixtures.test-support";
+import { fixtureTime, project, shell, summary } from "./fixtures.test-support";
 import type { SpaceGroup } from "./spaceGroups";
 import { spaceGroups } from "./workspaceSync";
 
@@ -104,6 +108,7 @@ async function openApp({
   width = 1280,
   hold = () => false,
   groups = { version: 1, revision: 0, groups: [] },
+  decisions = [],
   settings = {},
 }: {
   readonly threads?: readonly EnvironmentThreadShell[];
@@ -112,6 +117,7 @@ async function openApp({
   readonly width?: number;
   readonly hold?: (command: OrchestrationV2Command) => boolean;
   readonly groups?: { version: 1; revision: number; groups: readonly SpaceGroup[] };
+  readonly decisions?: readonly Record<string, unknown>[];
   readonly settings?: Partial<typeof DEFAULT_CLIENT_SETTINGS>;
 }) {
   const before = { width: window.innerWidth, height: window.innerHeight };
@@ -137,6 +143,7 @@ async function openApp({
     );
     if (pathname === "/v1/friday")
       return friday ? Response.json(friday) : new Response(null, { status: 404 });
+    if (pathname === "/v1/decisions") return Response.json({ version: 1, candidates: decisions });
     if (pathname !== "/v1/space-groups") return otherFetch(input, init);
     if (feeds.fault === "offline") throw new TypeError("offline");
     if (feeds.fault && feeds.fault !== "read-only")
@@ -464,6 +471,111 @@ it.each([
   await page.getByRole("menuitem", { name: wanted.action, exact: true }).click();
   await expect.element(row).not.toBeInTheDocument();
   await vi.waitFor(() => expect(sent()).toHaveLength(2));
+});
+
+it("N4: an answered item leaves the count at once, shows as handed off while its chat works, then goes", async () => {
+  vi.stubEnv("VITE_WORKSPACE_DECISIONS_PATH", "/v1/decisions");
+  const details = vi.spyOn(environmentThreadDetails, "pendingRequestsAtom").mockReturnValue(
+    Atom.make({
+      approvals: [
+        {
+          requestId: RuntimeRequestId.make("ok"),
+          requestKind: "command" as const,
+          createdAt: fixtureTime,
+          detail: "vp test",
+          responseCapability: "live" as const,
+        },
+      ],
+      userInputs: [],
+    }),
+  );
+  try {
+    const answered = chat("Ship it", "answered", {
+      pendingRuntimeRequest: summary("ok", "command"),
+    });
+    const cover = shell("Cover design", borealis, { id: ThreadId.make("cover") });
+    const run = (requested: string) => ({
+      status: "running" as const,
+      latestRunId: RunId.make(requested),
+      latestRunRequestedAt: DateTime.makeUnsafe(requested),
+    });
+    const before = run("2026-01-01T00:00:00.000Z");
+    const after = run("2126-01-01T00:00:00.000Z");
+    await using app = await openApp({
+      threads: [answered, cover],
+      decisions: [
+        {
+          id: "cover",
+          scope: { environmentId: ENVIRONMENT_ID, projectId: borealis.id, threadId: cover.id },
+          source: "agent",
+          kind: "decision",
+          owner: "agent",
+          title: "Which cover?",
+          options: [{ label: "Short", instruction: "Use the short cover." }],
+          askedAt: Date.UTC(2026, 0),
+          updatedAt: Date.UTC(2026, 0),
+        },
+      ],
+    });
+    const home = page.getByRole("main");
+    const card = (title: string) => home.getByRole("article").filter({ hasText: title });
+    const needsMe = app.section("Needs me");
+    await expect.element(home.getByText("Two things are ready for you.")).toBeVisible();
+    await expect.element(needsMe.getByText("2", { exact: true })).toBeVisible();
+    expect(app.recents()).toEqual(["Cover design"]);
+
+    await card("Ship it").getByRole("button", { name: "Approve" }).click();
+    await expect.element(home.getByText("One thing is ready for you.")).toBeVisible();
+    await expect.element(needsMe.getByText("1", { exact: true })).toBeVisible();
+    // The server still lists the request.
+    const link = new RegExp(`^/spaces/${ENVIRONMENT_ID}/atlas#request-`);
+    const items = () =>
+      needsMe
+        .getByRole("link")
+        .elements()
+        .map((item) => item.textContent);
+    const handedOff = ["Ship itAtlas · Handed off", "Which cover?Borealis"];
+    expect(items()).toEqual(handedOff);
+    expect(app.hrefs("Needs me")[0]).toMatch(link);
+    expect(app.recents()).toEqual(["Cover design"]);
+    await serve([chat("Ship it", "answered", before), cover]);
+    expect(items()).toEqual(handedOff);
+    expect(app.hrefs("Needs me")[0]).toMatch(link);
+    await serve([chat("Ship it", "answered"), cover]);
+    expect(items()).toEqual(["Which cover?Borealis"]);
+    expect(app.recents().toSorted()).toEqual(["Cover design", "Ship it"]);
+    // Work the user asks for later isn't the answer's.
+    await serve([chat("Ship it", "answered", after), cover]);
+    expect(items()).toEqual(["Which cover?Borealis"]);
+
+    await card("Which cover?").getByRole("button", { name: "Short" }).click();
+    await card("Which cover?").getByRole("button", { name: "Confirm and send" }).click();
+    await expect.element(home.getByText("Zero things are ready for you.")).toBeVisible();
+    await expect.element(needsMe.getByText("All caught up")).toBeVisible();
+    expect(items()).toEqual([]);
+    await serve([answered, shell("Cover design", borealis, { id: cover.id, ...before })]);
+    expect(items()).toEqual(["Ship itAtlas · Handed off", "Which cover?Borealis · Handed off"]);
+    await expect.element(needsMe.getByText("All caught up")).not.toBeInTheDocument();
+
+    await serve([chat("Ship it", "answered", before), cover]);
+    expect(items()).toEqual(["Ship itAtlas · Handed off"]);
+    const store = "t3code:workspace-request-outcomes:v1";
+    const [[key, outcome]] = Object.entries<{ at: number }>(
+      JSON.parse(localStorage.getItem(store)!),
+    ) as [[string, { at: number }]];
+    const keep = (changes: object) =>
+      act(() => {
+        localStorage.setItem(store, JSON.stringify({ [key]: { ...outcome, ...changes } }));
+        window.dispatchEvent(new StorageEvent("storage", { key: store }));
+      });
+    await keep({ at: outcome.at - 16 * 60_000 });
+    expect(items()).toEqual([]);
+    await keep({ status: "dismissed" });
+    expect(items()).toEqual([]);
+  } finally {
+    details.mockRestore();
+    vi.unstubAllEnvs();
+  }
 });
 
 it("removes a chat from Needs me and its Space as it is archived", async () => {

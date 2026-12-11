@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { randomUUID } from "../../lib/utils";
 
 import { feedOrigin } from "../feedOrigin";
+import { withSendLock } from "../sendLock";
 import {
   decisionFeedback,
   loadDecisionFeed,
@@ -26,20 +27,27 @@ import {
 import {
   buildDecisionQueue,
   decisionKey,
+  decisionRevision,
+  isRefused,
   nextDecisionWake,
+  overlaps,
   type DecisionCandidate,
   type DecisionDisposition,
-  type DecisionHandoff,
   type DismissReason,
   type OpenDecisionCard,
   type SendDecisionHandoff,
 } from "./model";
+import { claimSend, writePendingSend } from "./pendingSend";
 
 const noCandidates: readonly DecisionCandidate[] = [];
 const noAnswers: DecisionFeed["answers"] = [];
 const nothingUnsent: UnsentFeedback = { unsaved: 0, refused: [] };
 const noHistory: readonly DecisionDisposition[] = [];
 const unavailable = "This decision has changed or is no longer open.";
+
+export function sendLockName(cardKey: string) {
+  return "t3.workspace.decision.send." + cardKey;
+}
 
 export interface UseDecisionQueueOptions {
   readonly candidates?: readonly DecisionCandidate[];
@@ -55,8 +63,13 @@ export interface DecisionQueueActions {
   readonly dismiss: (card: OpenDecisionCard, reason: DismissReason, note?: string) => void;
   readonly snooze: (card: OpenDecisionCard, until: number) => void;
   readonly markHandled: (card: OpenDecisionCard) => void;
-  readonly send: (card: OpenDecisionCard, request: DecisionHandoff) => Promise<void>;
+  /** `seen` is the ID of the unsent reply the user was shown. */
+  readonly send: (card: OpenDecisionCard, text: string, seen?: string) => Promise<void>;
 }
+
+type AnsweredCard = Pick<OpenDecisionCard, "key" | "scope" | "identities"> & {
+  readonly candidate: Pick<DecisionCandidate, "kind">;
+};
 
 type DispositionAction =
   | { readonly type: "dismissed"; readonly reason: DismissReason; readonly note?: string }
@@ -182,11 +195,12 @@ export function useDecisionQueue({
   }
   const history = mergeDecisionHistory([...volatile, ...stored], newestAnswers(stored));
   const cards = buildDecisionQueue(candidates, history, now);
-  const everyCard = buildDecisionQueue(
+  const open = new Set(cards.map((card) => card.key));
+  const hidden = buildDecisionQueue(
     candidates,
     history.filter((item) => item.type === "sent"),
     now,
-  );
+  ).flatMap((card) => (card.status === "open" && !open.has(card.key) ? [card] : []));
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the configured HTTP feed while mounted and after each answer, and aborts on path changes or unmount
   useEffect(() => {
@@ -274,7 +288,8 @@ export function useDecisionQueue({
     retry();
   }
 
-  function record(card: OpenDecisionCard, action: DispositionAction, eventId: string) {
+  /** Keeps an answer on this device and sends it to the feed. */
+  function record(card: AnsweredCard, action: DispositionAction, eventId: string) {
     const item: DecisionDisposition = {
       eventId,
       cardId: card.key,
@@ -294,27 +309,43 @@ export function useDecisionQueue({
     tellFeed([item], [decisionFeedback(item)]);
   }
 
-  function showHidden() {
-    const hidden = new Map(
-      history.filter((item) => item.type !== "sent").map((item) => [item.cardId, item]),
+  /** Dismisses any card, such as a request the feed doesn't list. */
+  function dismiss(card: AnsweredCard, reason: DismissReason, note = "") {
+    const trimmed = note.trim().slice(0, 1_024);
+    record(
+      card,
+      { type: "dismissed", reason, ...(trimmed ? { note: trimmed } : {}) },
+      randomUUID(),
     );
-    const restored = [...hidden.values()].map((item) =>
+  }
+
+  /** Takes back the dismissal, snooze or handling of these cards, here and in the feed. */
+  function restore(cardIds: ReadonlySet<string>) {
+    const local = loadHistory(storage);
+    const items = new Map<string, DecisionDisposition>();
+    for (const item of mergeDecisionHistory(local, newestAnswers(local))) {
+      if (item.type !== "sent" && cardIds.has(item.cardId)) items.set(item.cardId, item);
+    }
+    const restored = [...items.values()].map((item) =>
       restoredFeedback(item, Date.now(), randomUUID()),
     );
-    restoreHiddenDecisions(storage ?? window.localStorage);
+    restoreHiddenDecisions(storage ?? window.localStorage, cardIds);
     tellFeed(restored, restored);
+  }
+
+  function showHidden() {
+    const hiding = history.filter(
+      (item) =>
+        item.type !== "sent" && hidden.some((card) => overlaps(card.identities, item.identities)),
+    );
+    restore(new Set(hiding.map((item) => item.cardId)));
   }
 
   const actions: DecisionQueueActions = {
     canSend: sendHandoff !== undefined,
     unsavedReceipts: new Set(volatile.map((item) => item.eventId)),
     dismiss(card, reason, note) {
-      const trimmed = note?.trim().slice(0, 1_024);
-      record(
-        checkAvailable(card),
-        { type: "dismissed", reason, ...(trimmed ? { note: trimmed } : {}) },
-        randomUUID(),
-      );
+      dismiss(checkAvailable(card), reason, note);
     },
     snooze(card, until) {
       if (!Number.isSafeInteger(until) || until <= Date.now()) {
@@ -325,47 +356,46 @@ export function useDecisionQueue({
     markHandled(card) {
       record(checkAvailable(card), { type: "handled" }, randomUUID());
     },
-    async send(card, request) {
+    async send(card, reply, seen) {
       const confirmed = checkAvailable(card);
-      if (
-        !sendHandoff ||
-        confirmed.candidate.owner !== "agent" ||
-        request.cardId !== confirmed.key ||
-        request.scope.environmentId !== confirmed.scope.environmentId ||
-        request.scope.projectId !== confirmed.scope.projectId ||
-        request.scope.threadId !== confirmed.scope.threadId
-      ) {
-        throw new Error(unavailable);
-      }
-      const text = request.text.trim();
+      if (!sendHandoff || confirmed.candidate.owner !== "agent") throw new Error(unavailable);
+      const text = reply.trim();
       if (!text || text.length > 8_192) throw new Error("Enter a reply of 1 to 8,192 characters.");
-      const deliver = async () => {
+      await withSendLock(sendLockName(card.key), async () => {
+        // Another window may have sent one while this one waited.
         const current = checkAvailable(card);
-        await whileSending(inFlight.current, card.key, async () => {
-          const result = await sendHandoff({ ...request, text });
+        const { key, scope, title } = current;
+        const revision = decisionRevision(current);
+        const pending = claimSend(key, { text, scope, revision }, seen);
+        const { clientRequestId } = pending;
+        await whileSending(inFlight.current, key, async () => {
+          const handoff = { scope, cardId: key, clientRequestId, text };
+          const result = await sendHandoff(handoff).catch((failure: unknown) => {
+            if (isRefused(failure)) writePendingSend(key, { ...pending, refused: true });
+            throw failure;
+          });
           if (!result.messageId?.trim() || result.messageId.length > 256) {
             throw new Error("T3 did not return a message receipt.");
           }
-          record(
-            current,
-            { type: "sent", messageId: result.messageId, title: current.title },
-            request.clientRequestId,
-          );
+          record(current, { type: "sent", messageId: result.messageId, title }, clientRequestId);
+          // Without its receipt, a reload would offer the card again, and only this ID stops a repeat.
+          if (loadHistory(storage).some((item) => item.eventId === clientRequestId)) {
+            writePendingSend(key, null);
+          }
         });
-      };
-      if (window.navigator.locks) {
-        await window.navigator.locks.request("t3.workspace.decision.send." + card.key, deliver);
-      } else {
-        await deliver();
-      }
+      });
     },
   };
   return {
+    /** False until the feed has been read once. */
+    loaded: feed?.path === feedPath,
     cards,
     history,
     actions,
-    hiddenCount: everyCard.length - cards.length,
+    hiddenCount: hidden.length,
     showHidden,
+    dismiss,
+    restore,
     trouble: { outOfDate, ...unsent, retry, discard },
   };
 }

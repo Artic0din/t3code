@@ -1,4 +1,8 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import {
+  OrchestrationV2DispatchCommandError,
+  type CommandId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import "../index.css";
 import "./workspaceDashboard.css";
 
@@ -14,7 +18,7 @@ import * as Effect from "effect/Effect";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { vi } from "vite-plus/test";
+import { beforeEach, vi } from "vite-plus/test";
 import { environmentThreadDetails } from "../state/threads";
 
 const state = vi.hoisted(() => ({
@@ -24,6 +28,9 @@ const state = vi.hoisted(() => ({
   approve: vi.fn(),
   detailStream: vi.fn(),
   answer: vi.fn(),
+  dismissOnHost: vi.fn(),
+  reply: vi.fn(),
+  snooze: vi.fn(),
   openDraft: vi.fn(),
 }));
 
@@ -35,6 +42,10 @@ vi.mock("/src/state/entities.ts", async (original) => ({
   useProjects: () => state.projects,
   useAllEnvironmentShellsBootstrapped: () => true,
   readProject: () => state.projects[0] ?? null,
+  readThreadShell: ({ environmentId, threadId }: ScopedThreadRef) =>
+    state.threads.find(
+      (thread) => thread.environmentId === environmentId && thread.id === threadId,
+    ) ?? null,
 }));
 vi.mock("/src/state/environments.ts", async (original) => ({
   ...(await original<typeof import("~/state/environments")>()),
@@ -60,12 +71,20 @@ vi.mock("/src/state/threads.ts", async (original) => {
         ...actual.threadEnvironment.respondToUserInput,
         run: (_registry: unknown, target: unknown) => state.answer(target),
       },
+      dismissUserInput: {
+        ...actual.threadEnvironment.dismissUserInput,
+        run: (_registry: unknown, target: unknown) => state.dismissOnHost(target),
+      },
+      startTurn: {
+        ...actual.threadEnvironment.startTurn,
+        run: (_registry: unknown, target: unknown) => state.reply(target),
+      },
     },
   };
 });
 vi.mock("/src/hooks/useHandleNewThread.ts", () => ({ useNewThreadHandler: () => state.openDraft }));
 vi.mock("/src/hooks/useThreadActions.ts", () => ({
-  useThreadActions: () => ({ snoozeThread: vi.fn() }),
+  useThreadActions: () => ({ snoozeThread: state.snooze }),
 }));
 vi.mock("/src/components/ui/sidebar.tsx", async (original) => ({
   ...(await original<typeof import("~/components/ui/sidebar")>()),
@@ -74,6 +93,9 @@ vi.mock("/src/components/ui/sidebar.tsx", async (original) => ({
 vi.mock("/src/components/ProjectFavicon.tsx", () => ({ ProjectFavicon: () => null }));
 vi.mock("/src/components/NoProjectsHero.tsx", () => ({ NoProjectsHero: () => null }));
 vi.mock("/src/components/HostedEmptyState.tsx", () => ({ HostedEmptyState: () => null }));
+
+// Browser tests in one file share storage.
+beforeEach(() => window.localStorage.clear());
 
 export function setup(
   threads: readonly EnvironmentThreadShell[],
@@ -113,6 +135,37 @@ export function setup(
     });
   state.approve.mockReset().mockReturnValue(Effect.void);
   state.answer.mockReset().mockReturnValue(Effect.void);
+  state.dismissOnHost.mockReset().mockReturnValue(Effect.void);
+  state.reply.mockReset().mockReturnValue(Effect.void);
+  state.snooze.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.openDraft.mockReset().mockResolvedValue({ draftId: "draft", threadId: "new" });
   return { detail, subscribed, registry, detailSubscription, state };
+}
+
+/**
+ * A host that keeps a receipt for each command, as T3 does. Each of `faults` is what goes wrong
+ * with a command it has no receipt for: it refuses it, accepts it but can't say so, or never
+ * handles it. The error reads the same every time.
+ */
+export function receiptHost(...faults: ("refused" | "accepted" | "unhandled")[]) {
+  const receipts = new Map<CommandId, "refused" | "accepted">();
+  const run = Effect.fn("receiptHost")(function* ({
+    input: { commandId },
+  }: {
+    readonly input: { readonly commandId: CommandId };
+  }) {
+    const known = receipts.get(commandId);
+    const fault = known === undefined ? faults.shift() : undefined;
+    if (fault !== "unhandled") receipts.set(commandId, known ?? fault ?? "accepted");
+    if (fault === undefined && known !== "refused") return;
+    const cause = new Error("The cause differs.");
+    if (known) cause.name = "OrchestratorCommandPreviouslyRejectedError";
+    return yield* new OrchestrationV2DispatchCommandError({
+      commandId,
+      commandType: "any",
+      message: "The command failed.",
+      cause,
+    });
+  });
+  return { run, receipts: () => [...receipts.values()] };
 }

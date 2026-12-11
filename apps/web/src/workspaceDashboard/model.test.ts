@@ -367,7 +367,7 @@ it("drops only the dismissed request from a thread and its Space", () => {
   const isHidden = (key: string) => key === requestKey(request!);
 
   const dismissed = deriveWorkspace([own], [asking], now, isHidden);
-  expect(dismissed).toMatchObject({ waiting: [], hiddenCount: 1 });
+  expect(dismissed).toMatchObject({ waiting: [], hidden: [request] });
   expect(dismissed.spaces[0]!.waiting).toEqual([]);
 
   const askingAgain = shell("Asking", own, {

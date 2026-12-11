@@ -159,3 +159,7 @@
 [data-decision-receipt] span {
   flex: 1;
 }
+[data-decision-receipt] time {
+  color: var(--muted-foreground, GrayText);
+  font-size: 0.75rem;
+}

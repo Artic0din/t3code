@@ -4,7 +4,7 @@ import {
   type ScopedProjectRef,
   resolveEnvironmentMachineKind,
 } from "@t3tools/contracts";
-import { type Space, spaceHolds } from "./model";
+import { type Space, spaceHolds, spaceShows } from "./model";
 import { ThreadRows } from "./WorkspaceThreadRows";
 import { ProjectDecision, useWorkspaceDecisions } from "./WorkspaceDecisions";
 
@@ -225,12 +225,18 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
         {tab === "prs" && pullRequests.length === 0 && history.ready && (
           <p>No open pull requests</p>
         )}
-        {tab === "overview" && space && (space.waiting.length > 0 || decisions.length > 0) ? (
-          <section>
-            <SectionHeading count={space.waiting.length + openDecisions}>
-              Waiting on you
-            </SectionHeading>
-            <RequestQueue requests={space.waiting} focusedRequest={focusedRequest} />
+        {tab === "overview" && space ? (
+          <section className="empty:hidden">
+            {space.waiting.length > 0 || decisions.length > 0 ? (
+              <SectionHeading count={space.waiting.length + openDecisions}>
+                Waiting on you
+              </SectionHeading>
+            ) : null}
+            <RequestQueue
+              requests={space.waiting}
+              focusedRequest={focusedRequest}
+              showsReceipt={(outcome) => spaceShows(space, workspace.spaces, outcome)}
+            />
             {decisions.map(({ card, thread, actions }) => (
               <ProjectDecision
                 key={card.key}

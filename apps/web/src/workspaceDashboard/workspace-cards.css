@@ -120,3 +120,51 @@
 [data-workspace-request-action]::before {
   border-radius: 7px;
 }
+
+[data-workspace-request-receipt],
+[data-workspace-request-receipt] :is(p, a) {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+[data-workspace-request-receipt] {
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+}
+[data-workspace-request-receipt] p > svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: var(--success);
+}
+[data-workspace-request-receipt] time {
+  color: var(--muted-foreground);
+  font-size: 11px;
+  white-space: nowrap;
+}
+[data-workspace-request-receipt] a {
+  gap: 4px;
+  border-radius: 5px;
+  color: var(--muted-foreground);
+}
+[data-workspace-request-receipt] a:hover {
+  color: var(--foreground);
+}
+[data-workspace-request-receipt] a svg {
+  width: 12px;
+  height: 12px;
+}
+[data-home-request-index] [data-handled] {
+  display: flex;
+  min-height: 42px;
+  align-items: center;
+  gap: 12px;
+  color: var(--muted-foreground);
+  font-size: 14px;
+}
+[data-home-request-index] [data-handled] svg {
+  width: 26px;
+  padding: 6px;
+  flex-shrink: 0;
+}

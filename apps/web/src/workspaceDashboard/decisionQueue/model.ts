@@ -1,3 +1,5 @@
+import * as Schema from "effect/Schema";
+
 export interface DecisionScope {
   readonly environmentId: string;
   readonly projectId: string;
@@ -51,6 +53,12 @@ export const dismissReasons = [
   "wrong-context",
 ] as const;
 export type DismissReason = (typeof dismissReasons)[number];
+export const dismissReasonLabels = {
+  "already-handled": "Already handled",
+  "stale-suggestion": "Stale suggestion",
+  "not-relevant": "Not relevant",
+  "wrong-context": "Wrong context",
+} satisfies Record<DismissReason, string>;
 
 interface DispositionBase {
   readonly eventId: string;
@@ -79,6 +87,12 @@ export interface DecisionHandoff {
 export type SendDecisionHandoff = (
   request: DecisionHandoff,
 ) => Promise<{ readonly messageId: string }>;
+
+/** The host turned the message down, so a retry needs a new ID. */
+export class HandoffRefused extends Schema.TaggedError<HandoffRefused>()("HandoffRefused", {
+  message: Schema.String,
+}) {}
+export const isRefused = Schema.is(HandoffRefused);
 
 interface CardBase {
   readonly key: string;
@@ -125,6 +139,11 @@ function ordered(first: string, second: string): number {
 
 export function decisionKey({ scope, id }: DecisionCandidate): string {
   return JSON.stringify([scope.environmentId, scope.projectId, scope.threadId, id]);
+}
+
+/** The machine, project, chat and version of the decision a reply is written for. */
+export function decisionRevision({ candidate }: OpenDecisionCard): string {
+  return JSON.stringify([decisionKey(candidate), candidate.updatedAt]);
 }
 
 export function decisionAnchor(card: Pick<CardBase, "key">): string {
@@ -179,7 +198,7 @@ function meetsThreshold(candidate: DecisionCandidate): boolean {
   return (candidate.score ?? 0) >= threshold;
 }
 
-function overlaps(left: readonly string[], right: readonly string[]): boolean {
+export function overlaps(left: readonly string[], right: readonly string[]): boolean {
   return left.some((identity) => right.includes(identity));
 }
 

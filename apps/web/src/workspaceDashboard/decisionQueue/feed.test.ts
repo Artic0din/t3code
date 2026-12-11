@@ -109,14 +109,16 @@ describe("disposition history", () => {
       until: fixtureNow + 1,
     } as const;
     const sent = { ...base, eventId: "sent", type: "sent", messageId: "m", title: "t" } as const;
-    for (const item of [old, snoozed, sent]) persistDecisionDisposition(storage, item);
+    const other = { ...base, cardId: "other", eventId: "other", type: "handled" } as const;
+    for (const item of [old, snoozed, sent, other]) persistDecisionDisposition(storage, item);
     expect(readDecisionHistory(storage).map((item) => item.eventId)).toEqual([
+      "other",
       "sent",
       "long-snooze",
     ]);
 
-    restoreHiddenDecisions(storage);
-    expect(readDecisionHistory(storage)).toEqual([sent]);
+    restoreHiddenDecisions(storage, new Set([base.cardId]));
+    expect(readDecisionHistory(storage)).toEqual([other, sent]);
   });
 
   it("reads all four dismissal reasons and notes back from durable records", () => {

@@ -68,9 +68,11 @@ export interface Space {
 
 export interface Workspace {
   readonly spaces: readonly Space[];
+  /** Every chat, including those in no Space. */
+  readonly threads: readonly WorkspaceThread[];
   readonly running: readonly WorkspaceThread[];
   readonly waiting: readonly RequestNominee[];
-  readonly hiddenCount: number;
+  readonly hidden: readonly RequestNominee[];
 }
 
 function projectRef(project: EnvironmentProject) {
@@ -139,6 +141,11 @@ export function requestKey(request: Pick<RequestNominee, "ref" | "requestId">) {
   return JSON.stringify([threadKey(request.ref), request.requestId]);
 }
 
+/** The request a key from `requestKey` is for. */
+export function requestIdOf(key: string): string {
+  return JSON.parse(key)[1];
+}
+
 export function isWorkspaceProject(project: EnvironmentProject) {
   return project.archivedAt == null && !project.isScratch;
 }
@@ -151,6 +158,22 @@ export function spaceHolds(
   return space.copies.some(
     (copy) => copy.environmentId === ref.environmentId && copy.id === ref.projectId,
   );
+}
+
+/**
+ * Whether this is the one of `spaces` that shows what a chat of `project` asks. A lead's chats,
+ * from any project, show in its Space.
+ */
+export function spaceShows(
+  space: Space,
+  spaces: readonly Space[],
+  { ref, project }: { readonly ref: ScopedThreadRef; readonly project: ScopedProjectRef },
+) {
+  const key = threadKey(ref);
+  const owner = spaces.find(({ leads, leadChildren }) =>
+    [...leads, ...leadChildren].some((row) => threadKey(row.ref) === key),
+  );
+  return owner ? owner === space : spaceHolds(space, project);
 }
 
 export function deriveWorkspace(
@@ -261,7 +284,7 @@ export function deriveWorkspace(
 
   const rowsBySpace = new Map<string, WorkspaceThread[]>();
   const working = new Set<WorkspaceThread>();
-  let hiddenCount = 0;
+  const hidden: RequestNominee[] = [];
   const waiting = rows.flatMap((row) => {
     const owner = leadOwner(row) ?? projectKey(projectRef(row.project));
     const spaceRows = rowsBySpace.get(owner);
@@ -272,7 +295,7 @@ export function deriveWorkspace(
     const request = nominee(row, parentsByKey.get(threadKey(row.ref)), clock);
     if (request === null) return [];
     if (isHidden(requestKey(request))) {
-      hiddenCount += 1;
+      hidden.push(request);
       return [];
     }
     return [request];
@@ -362,5 +385,5 @@ export function deriveWorkspace(
       projectKey(left.ref).localeCompare(projectKey(right.ref)),
   );
 
-  return { spaces, running: [...working], waiting, hiddenCount };
+  return { spaces, threads: rows, running: [...working], waiting, hidden };
 }

@@ -1,43 +1,35 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Workspace dashboard copy is English-only. */
 import {
-  type AtomCommandResult,
-  isAtomCommandOutcomeUnknown,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import {
   type ProviderApprovalOption,
+  type ProviderUserInputAnswers,
   AuthOrchestrationOperateScope,
-  CommandId,
-  OrchestrationV2DispatchCommandError,
 } from "@t3tools/contracts";
 import type { RequestNominee } from "./RequestQueue";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@t3tools/client-runtime/state/threads";
-import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomRefresh, useAtomValue } from "@effect/atom-react";
 
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { Link } from "@tanstack/react-router";
 
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-
-import type { PendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
-import * as Schema from "effect/Schema";
+import type {
+  PendingThreadRequests,
+  ThreadPendingUserInput,
+} from "@t3tools/client-runtime/state/thread-requests";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { CheckIcon, ChevronRightIcon, CircleSlashIcon, ReplyIcon } from "lucide-react";
 
-import { useRef, useState } from "react";
+import { useContext, useState } from "react";
 
 import { CompactTime } from "./CompactTime";
 import { ProjectFavicon } from "../components/ProjectFavicon";
+import { toastManager } from "../components/ui/toast";
 import { requestConfirmDialog } from "../confirmDialog";
 import { RequestAction } from "./RequestAction";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../components/ui/menu";
-
-import { toastManager } from "../components/ui/toast";
 import { Textarea } from "../components/ui/textarea";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 
-import { randomUUID } from "../lib/utils";
 import {
   environmentThreadDetails,
   environmentThreadStateAtom,
@@ -46,35 +38,49 @@ import {
 
 import { useAtomCommand } from "../state/use-atom-command";
 import { buildThreadRouteParams } from "../threadRoutes";
+import { offerUndo, requestCardId, requestFeedCard } from "./dismissals";
 import { useHiddenRequests } from "./hiddenRequests";
 import { requestKey } from "./model";
 import { dashboardApprovalOptions, ApprovalDetails } from "./RequestApproval";
 
+import { DismissRequest } from "./RequestDismiss";
+import {
+  describeRequest,
+  isCurrent,
+  readOutcome,
+  replyKey as keyOfReply,
+  sendOnce,
+  useRequestOutcomes,
+  useSendStatus,
+  writeOutcome,
+  type RequestOutcome,
+  type RequestPayload,
+} from "./requestOutcomes";
 import { QuestionFields } from "./RequestQuestion";
+import { ClockTime } from "./RequestReceipt";
+import { SendStatus, useSendReply } from "./RequestReply";
 import { SnoozeRequest } from "./RequestSnooze";
 import { requestActionsClass } from "./requestStyles";
+import { useDismissals } from "./WorkspaceDecisions";
 
-type RequestCommand = (
-  commandId: CommandId,
-  signal: AbortSignal,
-) => Promise<AtomCommandResult<unknown, unknown>>;
-
-type ResponseState =
-  | { readonly status: "ready" | "submitting" | "sent" }
-  | { readonly status: "error"; readonly message: string }
-  | {
-      readonly status: "unconfirmed";
-      readonly command: RequestCommand;
-      readonly commandId: CommandId;
-    };
+type AnswerPayload = Exclude<RequestPayload, { type: "reply" }>;
 
 const emptyThreadStateAtom = Atom.make(AsyncResult.success(EMPTY_ENVIRONMENT_THREAD_STATE));
 
 const noPendingRequestsAtom = Atom.make<PendingThreadRequests | null>(null);
 
-const RESPONSE_TIMEOUT_MS = 15_000;
-
-const isDispatchError = Schema.is(OrchestrationV2DispatchCommandError);
+/** The chosen answers as their buttons read. */
+function answersLabel(question: ThreadPendingUserInput, answers: ProviderUserInputAnswers) {
+  const chosen = question.questions.flatMap(({ id, options }) =>
+    [answers[id] ?? []]
+      .flat()
+      .map(
+        (value) =>
+          options.find((option) => (option.value ?? option.label) === value)?.label ?? value,
+      ),
+  );
+  return chosen.length > 0 ? `“${chosen.join(", ")}”` : "";
+}
 
 export function RequestCard({
   request,
@@ -113,10 +119,7 @@ export function RequestCard({
     request.kind === "question"
       ? pending?.userInputs.find((entry) => entry.requestId === requestId)
       : undefined;
-  const canReply =
-    approval?.responseCapability === "live" &&
-    approval.supportsFeedback &&
-    (approval.options?.some((option) => option.decision === "decline") ?? true);
+  const canReply = approval?.responseCapability === "live";
   const canOperate = useEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope);
   const respondToApproval = useAtomCommand(threadEnvironment.respondToApproval, {
     reportFailure: false,
@@ -124,93 +127,95 @@ export function RequestCard({
   const respondToUserInput = useAtomCommand(threadEnvironment.respondToUserInput, {
     reportFailure: false,
   });
-  const dismissUserInput = useAtomCommand(threadEnvironment.dismissUserInput, {
-    reportFailure: false,
-  });
-  const [response, setResponse] = useState<ResponseState>({ status: "ready" });
-  const [reply, setReply] = useState<string | null>(null);
-  const responseLocked = useRef(false);
+  const sendReply = useSendReply();
+  const registry = useContext(RegistryContext);
+  /** The reply being written, and when it was last changed. */
+  const [draft, setDraft] = useState<{ readonly text: string; readonly at: number } | null>(null);
+  const [dismissing, setDismissing] = useState(false);
   const { hide } = useHiddenRequests();
-  function dismiss() {
-    const key = requestKey(request);
+  const dismissals = useDismissals();
+  const key = requestKey(request);
+  const replyKey = keyOfReply(key);
+  const outcomes = useRequestOutcomes();
+  const answer = outcomes[key];
+  const lastReply = outcomes[replyKey];
+  const answerStatus = useSendStatus(key, answer);
+  const replyStatus = useSendStatus(replyKey, lastReply);
+  const disabled = !canOperate || answerStatus === "sending" || answerStatus === "unconfirmed";
+  const lastText = lastReply?.payload?.type === "reply" ? lastReply.payload.text : "";
+  const replySent = lastReply?.status === "sent";
+  // The box stays open until the host has its text.
+  const reply =
+    draft && replySent && lastReply.at >= draft.at && lastText === draft.text.trim() ? null : draft;
+  const replyDisabled = !canOperate || replyStatus === "sending" || replyStatus === "unconfirmed";
+
+  /** Whether another window has begun sending this answer. */
+  function isBeingSent() {
+    const stored = readOutcome(key);
+    if (stored?.status !== "sending" || !isCurrent(stored, Date.now())) return false;
+    // One that was cut off is drawn as unconfirmed.
+    return answerStatus !== "unconfirmed" || stored.at !== answer?.at;
+  }
+
+  function setAside(status: "dismissed" | "handled") {
+    const previous = readOutcome(key);
+    writeOutcome(key, { ...describeRequest(request), status });
     hide(key);
-    const id = toastManager.add({
-      type: "info",
-      title: "Dismissed",
-      description: "The chat is still waiting for you.",
-      actionProps: {
-        children: "Undo",
-        onClick: () => {
-          toastManager.close(id);
-          hide(key, 0);
-        },
+    offerUndo(status === "dismissed" ? "Dismissed" : "Marked handled", () => {
+      hide(key, 0);
+      writeOutcome(key, previous ?? null);
+      dismissals?.restore(new Set([requestCardId(request)]));
+    });
+  }
+
+  function writeReply(text: string) {
+    setDraft({ text, at: Date.now() });
+  }
+
+  function send(payload: AnswerPayload, label: string, option?: ProviderApprovalOption) {
+    const warning =
+      option?.warning ??
+      (option?.decision === "acceptAlways" ? "Allow this request permanently?" : undefined);
+    void sendOnce({
+      key,
+      request: describeRequest(request),
+      seen: answer?.at,
+      payload,
+      label,
+      confirm: async () =>
+        warning === undefined ||
+        (await requestConfirmDialog(warning, { initialFocus: "cancel" })) === true,
+      isOpen: () => {
+        const live = registry.get(environmentThreadDetails.pendingRequestsAtom(ref));
+        return (
+          readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) &&
+          [...(live?.approvals ?? []), ...(live?.userInputs ?? [])].some(
+            (entry) => entry.requestId === requestId,
+          )
+        );
+      },
+      run: ({ commandId }, signal) => {
+        const input = { commandId, threadId };
+        switch (payload.type) {
+          case "approval":
+            return respondToApproval(
+              { environmentId, input: { ...input, requestId, decision: payload.decision } },
+              { signal },
+            );
+          case "question":
+            return respondToUserInput(
+              { environmentId, input: { ...input, requestId, answers: payload.answers } },
+              { signal },
+            );
+        }
       },
     });
   }
-  const disabled =
-    !canOperate ||
-    response.status === "submitting" ||
-    response.status === "unconfirmed" ||
-    response.status === "sent";
 
-  async function submit(
-    command: RequestCommand,
-    option?: ProviderApprovalOption,
-    retryId?: CommandId,
-  ) {
-    if (!canOperate || (disabled && retryId === undefined) || responseLocked.current) return;
-    responseLocked.current = true;
-    const fail = (error: unknown) => {
-      const fallback = "Couldn’t send the response.";
-      setResponse({ status: "error", message: thrownErrorMessage(error) ?? fallback });
-    };
-
-    if (option && (option.decision === "acceptAlways" || option.warning)) {
-      try {
-        const confirmed = await requestConfirmDialog(
-          option.warning ?? "Allow this request permanently?",
-          { initialFocus: "cancel" },
-        );
-        if (!confirmed) {
-          responseLocked.current = false;
-          return;
-        }
-      } catch (error) {
-        responseLocked.current = false;
-        fail(error);
-        return;
-      }
-    }
-
-    if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
-      responseLocked.current = false;
-      if (retryId === undefined) {
-        fail(new Error("This connection cannot change threads or projects."));
-      }
-      return;
-    }
-
-    const commandId = retryId ?? CommandId.make(randomUUID());
-    setResponse({ status: "submitting" });
-    const signal = AbortSignal.timeout(RESPONSE_TIMEOUT_MS);
-    const result = await command(commandId, signal);
-    responseLocked.current = false;
-    if (result._tag === "Success") {
-      setResponse({ status: "sent" });
-      toastManager.add({ type: "success", title: "Handed off" });
-      return;
-    }
-
-    const error = squashAtomCommandFailure(result);
-    // A failed reconnect cannot resolve the first attempt. Replay only that payload until the host answers.
-    if (isAtomCommandOutcomeUnknown(result) || (retryId !== undefined && !isDispatchError(error))) {
-      setResponse({ status: "unconfirmed", command, commandId });
-    } else {
-      fail(error);
-    }
+  function retry({ payload, label }: RequestOutcome) {
+    if (payload && payload.type !== "reply") send(payload, label ?? "");
   }
 
-  const showSent = response.status === "sent" && (approval !== undefined || question !== undefined);
   const openChat = (
     <RequestAction
       variant="outline"
@@ -243,54 +248,51 @@ export function RequestCard({
           disabled={disabled}
           snoozesThread={canOperate && question !== undefined && canSnooze(request.thread, { now })}
         />
-        <Menu>
-          <MenuTrigger
-            render={
-              <button
-                type="button"
-                data-workspace-request-utility=""
-                aria-label="Dismiss"
-                disabled={response.status === "submitting"}
-              />
-            }
-          >
-            <CircleSlashIcon aria-hidden />
-          </MenuTrigger>
-          <MenuPopup>
-            {["Already handled", "Stale suggestion", "Not relevant", "Wrong context"].map(
-              (reason) => (
-                <MenuItem
-                  key={reason}
-                  onClick={() => {
-                    if (!canOperate || !question?.dismissible) {
-                      dismiss();
-                      return;
-                    }
-                    void submit((commandId, signal) =>
-                      dismissUserInput(
-                        { environmentId, input: { commandId, threadId, requestId } },
-                        { signal },
-                      ),
-                    );
-                  }}
-                >
-                  {reason}
-                </MenuItem>
-              ),
-            )}
-          </MenuPopup>
-        </Menu>
+        <button
+          type="button"
+          data-workspace-request-utility=""
+          aria-label="Dismiss"
+          aria-expanded={dismissing}
+          disabled={answerStatus === "sending"}
+          onClick={() => setDismissing(!dismissing)}
+        >
+          <CircleSlashIcon aria-hidden />
+        </button>
         <button
           type="button"
           data-workspace-request-utility=""
           aria-label="Mark handled"
-          disabled={response.status === "submitting"}
-          onClick={dismiss}
+          disabled={answerStatus === "sending"}
+          onClick={() => {
+            if (isBeingSent()) setDismissing(false);
+            else setAside("handled");
+          }}
         >
           <CheckIcon aria-hidden />
         </button>
       </header>
       <div data-workspace-request-body="">
+        {dismissing ? (
+          <DismissRequest
+            onDismiss={(reason, note) => {
+              if (isBeingSent()) {
+                setDismissing(false);
+                return;
+              }
+              try {
+                dismissals?.dismiss(requestFeedCard(request), reason, note);
+              } catch (error) {
+                toastManager.add({
+                  type: "error",
+                  title: "Couldn’t dismiss",
+                  description: thrownErrorMessage(error) ?? "",
+                });
+                return;
+              }
+              setAside("dismissed");
+            }}
+          />
+        ) : null}
         <p data-workspace-request-meta="">
           <span>{request.project.title}</span>
           <ChevronRightIcon aria-hidden />
@@ -301,7 +303,7 @@ export function RequestCard({
             {`Parent chat: ${request.parentTitle}`}
           </p>
         ) : null}
-        {!approval && !question && !request.chatOnly && response.status !== "sent" ? (
+        {!approval && !question && !request.chatOnly ? (
           detailState === "loading" ? (
             <p className="text-xs text-muted-foreground" role="status">
               Loading…
@@ -320,17 +322,9 @@ export function RequestCard({
             request={question}
             disabled={disabled}
             openChat={openChat}
-            onSend={(answers) => {
-              void submit((commandId, signal) =>
-                respondToUserInput(
-                  {
-                    environmentId,
-                    input: { commandId, threadId, requestId, answers },
-                  },
-                  { signal },
-                ),
-              );
-            }}
+            onSend={(answers) =>
+              send({ type: "question", answers }, answersLabel(question, answers))
+            }
           />
         ) : (
           <div className={requestActionsClass}>
@@ -339,7 +333,7 @@ export function RequestCard({
                 Retry
               </RequestAction>
             ) : null}
-            {!showSent && approval?.responseCapability === "live"
+            {approval?.responseCapability === "live"
               ? dashboardApprovalOptions(approval.options).map((option) => (
                   <RequestAction
                     key={option.decision}
@@ -347,15 +341,9 @@ export function RequestCard({
                     disabled={disabled}
                     aria-description={option.warning}
                     onClick={() =>
-                      void submit(
-                        (commandId, signal) =>
-                          respondToApproval(
-                            {
-                              environmentId,
-                              input: { commandId, threadId, requestId, decision: option.decision },
-                            },
-                            { signal },
-                          ),
+                      send(
+                        { type: "approval", decision: option.decision },
+                        `“${option.label}”`,
                         option,
                       )
                     }
@@ -364,11 +352,11 @@ export function RequestCard({
                   </RequestAction>
                 ))
               : null}
-            {!showSent && canReply ? (
+            {canReply ? (
               <RequestAction
                 variant="outline"
-                disabled={disabled}
-                onClick={() => setReply(reply === null ? "" : null)}
+                disabled={replyDisabled}
+                onClick={() => (reply ? setDraft(null) : writeReply(replySent ? "" : lastText))}
                 aria-expanded={reply !== null}
               >
                 <ReplyIcon aria-hidden />
@@ -378,72 +366,56 @@ export function RequestCard({
             {openChat}
           </div>
         )}
-        {!showSent && reply !== null && canReply ? (
+        {reply !== null && canReply ? (
           <form
             className="flex min-w-0 flex-col items-start gap-2"
             onSubmit={(event) => {
               event.preventDefault();
-              if (!reply.trim()) return;
-              void submit((commandId, signal) =>
-                respondToApproval(
-                  {
-                    environmentId,
-                    input: {
-                      commandId,
-                      threadId,
-                      requestId,
-                      decision: "decline",
-                      feedback: reply.trim(),
-                    },
-                  },
-                  { signal },
-                ),
-              );
+              const text = reply.text.trim();
+              if (text) sendReply(replyKey, describeRequest(request), text, lastReply?.at);
             }}
           >
             <Textarea
               aria-label="Reply"
-              value={reply}
-              disabled={disabled}
-              onChange={(event) => setReply(event.target.value)}
+              value={reply.text}
+              disabled={replyDisabled}
+              onChange={(event) => writeReply(event.target.value)}
             />
-            <RequestAction type="submit" variant="outline" disabled={disabled || !reply.trim()}>
-              Decline and reply
+            <RequestAction
+              type="submit"
+              variant="outline"
+              disabled={replyDisabled || !reply.text.trim()}
+            >
+              Send
             </RequestAction>
           </form>
         ) : null}
-        {response.status === "error" ? (
-          <p className="text-xs text-destructive-foreground wrap-anywhere" role="alert">
-            {response.message}
+        {approval || question ? (
+          <SendStatus
+            status={answerStatus}
+            outcome={answer}
+            unconfirmed="Couldn’t confirm the response."
+            disabled={!canOperate}
+            onRetry={retry}
+          />
+        ) : null}
+        <SendStatus
+          status={replyStatus}
+          outcome={lastReply}
+          unconfirmed="Couldn’t confirm the reply."
+          disabled={!canOperate}
+          onRetry={(outcome) => sendReply(replyKey, outcome, lastText, outcome.at)}
+          onDiscard={() => {
+            writeOutcome(replyKey, null);
+            setDraft(null);
+          }}
+        />
+        {approval && replySent ? (
+          <p className="text-xs text-muted-foreground" role="status">
+            {"Reply sent "}
+            <ClockTime at={lastReply.at} />
+            {". The agent reads it when this turn ends."}
           </p>
-        ) : null}
-        {response.status === "unconfirmed" && (approval || question) ? (
-          <div className={requestActionsClass}>
-            <p className="text-xs text-destructive-foreground wrap-anywhere" role="alert">
-              Couldn’t confirm the response.
-            </p>
-            <RequestAction
-              variant="outline"
-              disabled={!canOperate}
-              onClick={() => void submit(response.command, undefined, response.commandId)}
-            >
-              Retry
-            </RequestAction>
-          </div>
-        ) : null}
-        {showSent ? (
-          <span
-            className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"
-            role="status"
-          >
-            <CheckIcon aria-hidden className="size-3.5" />
-            Sent
-          </span>
-        ) : null}
-        {response.status === "submitting" ? (
-          <span className="text-xs text-muted-foreground" role="status">
-            Sending…
-          </span>
         ) : null}
       </div>
     </article>

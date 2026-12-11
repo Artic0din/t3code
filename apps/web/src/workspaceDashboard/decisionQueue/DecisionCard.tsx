@@ -3,27 +3,23 @@ import { BellIcon, CheckIcon, CircleSlashIcon, MessageSquareIcon, ReplyIcon } fr
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
-import { randomUUID } from "../../lib/utils";
 
+import { ClockTime } from "../RequestReceipt";
+import { useSendGoing } from "../sendLock";
 import {
   decisionAnchor,
-  decisionKey,
+  decisionRevision,
+  dismissReasonLabels,
   dismissReasons,
   type DecisionCardView,
-  type DecisionHandoff,
   type DismissReason,
   type OpenDecisionCard,
 } from "./model";
-import type { DecisionQueueActions } from "./useDecisionQueue";
+import { usePendingSends, writePendingSend } from "./pendingSend";
+import { sendLockName, type DecisionQueueActions } from "./useDecisionQueue";
 
 import "./decisionCard.css";
 
-const reasonLabels = {
-  "already-handled": "Already handled",
-  "stale-suggestion": "Stale suggestion",
-  "not-relevant": "Not relevant",
-  "wrong-context": "Wrong context",
-} satisfies Record<DismissReason, string>;
 const kindLabels = {
   decision: "Decision",
   review: "Ready to review",
@@ -49,7 +45,7 @@ function keyOptions(options: NonNullable<OpenDecisionCard["candidate"]["options"
 
 type Panel =
   | { readonly type: "reply" }
-  | { readonly type: "confirm"; readonly request: DecisionHandoff; readonly revision: string }
+  | { readonly type: "confirm"; readonly text: string; readonly revision: string }
   | { readonly type: "dismiss" }
   | { readonly type: "snooze" }
   | { readonly type: "handled" };
@@ -65,9 +61,7 @@ interface DecisionCardProps {
   readonly canSend?: boolean;
 }
 
-function revision(card: OpenDecisionCard) {
-  return JSON.stringify([decisionKey(card.candidate), card.candidate.updatedAt]);
-}
+type Confirmation = Extract<Panel, { type: "confirm" }>;
 
 export function DecisionCard({
   card,
@@ -114,9 +108,9 @@ export function DecisionCard({
         />
       )}
       {sent && (
-        <div data-decision-receipt="" role="status">
+        <div data-decision-receipt="">
           <CheckIcon aria-hidden />
-          <span>
+          <span role="status">
             {threadLabel ? `Sent to ${threadLabel}` : "Sent to thread"}
             {actions.unsavedReceipts.has(card.receipt.eventId) && (
               <>
@@ -125,6 +119,7 @@ export function DecisionCard({
               </>
             )}
           </span>
+          <ClockTime at={card.receipt.at} />
           {threadLink}
         </div>
       )}
@@ -149,12 +144,30 @@ function OpenControls({
   readonly threadLink?: ReactNode;
   readonly canSend: boolean;
 }) {
-  const [panel, setPanel] = useState<Panel | null>(null);
-  const [text, setText] = useState("");
+  const unsent = usePendingSends()[card.key];
+  const revision = decisionRevision(card);
+  const current = unsent?.revision === revision;
+  // Nothing until the user opens or closes a panel, so an unsent reply opens its own.
+  const [chosen, setPanel] = useState<Panel | null>();
+  const panel: Panel | null =
+    chosen !== undefined || !unsent
+      ? (chosen ?? null)
+      : current
+        ? { type: "confirm", text: unsent.text, revision }
+        : { type: "reply" };
+  const [typed, setText] = useState<string>();
+  const text = typed ?? unsent?.text ?? "";
   const [note, setNote] = useState("");
   const [reason, setReason] = useState<DismissReason>();
-  const [sending, setSending] = useState(false);
-  const [error, setError] = useState("");
+  const [sendingHere, setSending] = useState(false);
+  const sending =
+    useSendGoing(sendLockName(card.key), unsent?.refused ? undefined : unsent?.at, sendingHere) ||
+    sendingHere;
+  const [failure, setError] = useState("");
+  const replying = panel?.type === "reply" || panel?.type === "confirm";
+  // This one goes as another message, since it answers something newer.
+  const mayRepeat = panel?.type === "confirm" && unsent && !current && !unsent.refused;
+  const error = failure || (replying && unsent && !sending && !mayRepeat ? unsentMessage() : "");
   const panelId = useId();
   const panelNode = useRef<HTMLDivElement>(null);
   const panelTrigger = useRef<HTMLElement | null>(null);
@@ -167,10 +180,19 @@ function OpenControls({
   const handledLabel = "Mark handled";
 
   const panelType = panel?.type;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves DOM focus to the visible panel after it commits
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves DOM focus to the panel the user opened after it commits
   useEffect(() => {
-    if (panelType) panelNode.current?.focus();
+    if (panelType && panelTrigger.current) panelNode.current?.focus();
   }, [panelType]);
+
+  function unsentMessage() {
+    if (!current) {
+      const chat = threadLabel ?? "its chat";
+      const arrived = unsent?.refused ? "" : ", and it may have arrived";
+      return `You wrote this for another chat or an earlier version${arrived}. Check it before sending it to ${chat}.`;
+    }
+    return unsent?.refused ? "Couldn’t send the reply." : "Couldn’t confirm the reply was sent.";
+  }
 
   function switchPanel(next: Panel | null) {
     if (sendingRef.current) return;
@@ -188,18 +210,8 @@ function OpenControls({
   }
 
   function prepare(instruction: string) {
-    const trimmed = instruction.trim();
-    if (!trimmed) return;
-    switchPanel({
-      type: "confirm",
-      request: {
-        scope: card.scope,
-        cardId: card.key,
-        clientRequestId: randomUUID(),
-        text: trimmed,
-      },
-      revision: revision(card),
-    });
+    const text = instruction.trim();
+    if (text) switchPanel({ type: "confirm", text, revision });
   }
 
   function apply(action: () => void) {
@@ -210,9 +222,19 @@ function OpenControls({
     }
   }
 
-  async function confirm(confirmation: Extract<Panel, { type: "confirm" }>) {
+  function discard() {
+    writePendingSend(card.key, null);
+    setText(undefined);
+    switchPanel(null);
+  }
+
+  async function confirm(confirmed: Confirmation) {
     if (sendingRef.current || !canSend) return;
-    if (confirmation.revision !== revision(card)) {
+    // Keeps the reply on show, even if its card changes before the host answers.
+    setPanel(confirmed);
+    if (confirmed.revision !== revision) {
+      setText(confirmed.text);
+      setPanel({ type: "reply" });
       setError("This decision changed. Review the latest details before sending a reply.");
       return;
     }
@@ -220,7 +242,7 @@ function OpenControls({
     setSending(true);
     setError("");
     try {
-      await actions.send(card, confirmation.request);
+      await actions.send(card, confirmed.text, unsent?.clientRequestId);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Couldn’t send the reply.");
     }
@@ -361,7 +383,8 @@ function OpenControls({
           {panel?.type === "confirm" && (
             <>
               <p>{threadLabel ? `Send to ${threadLabel}?` : "Send to owning thread?"}</p>
-              <p data-decision-draft="">{panel.request.text}</p>
+              <p data-decision-draft="">{panel.text}</p>
+              {mayRepeat && <p role="alert">Your earlier reply may already have arrived.</p>}
               <div data-decision-actions="">
                 <button
                   type="button"
@@ -386,7 +409,7 @@ function OpenControls({
                       checked={reason === value}
                       onChange={() => setReason(value)}
                     />
-                    {reasonLabels[value]}
+                    {dismissReasonLabels[value]}
                   </label>
                 ))}
               </fieldset>
@@ -438,6 +461,11 @@ function OpenControls({
           {panel && (
             <button type="button" disabled={sending} onClick={() => switchPanel(null)}>
               Cancel
+            </button>
+          )}
+          {replying && unsent && (
+            <button type="button" disabled={sending} onClick={discard}>
+              Discard reply
             </button>
           )}
           {error && <p role="alert">{error}</p>}

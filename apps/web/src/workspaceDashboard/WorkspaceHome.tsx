@@ -2,14 +2,17 @@
 import { ThreadRows } from "./WorkspaceThreadRows";
 import {
   ProjectDecision,
+  UnsentDecisionReply,
+  useDismissals,
   useHiddenDecisions,
-  useWorkspaceDecisions,
+  useUnsentDecisionReplies,
   WorkspaceDecisionTrouble,
 } from "./WorkspaceDecisions";
 
 import { decisionAnchor } from "./decisionQueue";
 import { projectKey } from "@t3tools/client-runtime/state/entities";
 import { Link } from "@tanstack/react-router";
+import { CheckIcon } from "lucide-react";
 
 import { useContext } from "react";
 import { AccountGivenNameContext } from "./accountGivenName";
@@ -19,8 +22,12 @@ import { SidebarInset } from "../components/ui/sidebar";
 import { isElectron } from "../env";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
+import { requestCardId } from "./dismissals";
 import { RequestQueue, requestAnchor } from "./RequestQueue";
 
+import { inRequestOrder, type HandledRequest } from "./requestOutcomes";
+import { useUndelivered } from "./RequestReceipt";
+import { useNeedsMe } from "./useNeedsMe";
 import { useWorkspace } from "./useWorkspace";
 import { SpaceMark, CompactSpaceLink, SectionHeading } from "./WorkspaceRows";
 
@@ -34,7 +41,8 @@ export function WorkspaceHome() {
   const { workspace, bootstrapped, showHidden } = useWorkspace();
   const { spaces, waiting, running } = workspace;
   const hiddenDecisions = useHiddenDecisions();
-  const hiddenCount = workspace.hiddenCount + hiddenDecisions.count;
+  const dismissals = useDismissals();
+  const hiddenCount = workspace.hidden.length + hiddenDecisions.count;
   const hour = new Date(useNowMinute() + "Z").getHours();
   const greeting =
     hour < 12
@@ -49,9 +57,9 @@ export function WorkspaceHome() {
           ? "Good evening,"
           : "Good evening";
   const activeSpaces = spaces.filter((space) => !space.quiet);
-  const decisions = useWorkspaceDecisions(spaces);
-  const openDecisions = decisions.filter((row) => row.card.status === "open");
-  const ready = waiting.length + openDecisions.length;
+  const { decisions, requests, count: ready } = useNeedsMe(workspace);
+  const unsentReplies = useUnsentDecisionReplies(decisions);
+  const index = inRequestOrder([...requests.waiting, ...requests.handled]);
   const readyCount = smallNumbers[ready] ?? ready;
   const readyText =
     ready === 1
@@ -83,35 +91,47 @@ export function WorkspaceHome() {
                   <span>{readyText}</span>
                 </p>
               </header>
-              {ready > 0 ? (
+              {index.length + decisions.length > 0 ? (
                 <ul data-home-request-index="" aria-label="Needs me">
-                  {waiting.map((request) => (
-                    <li key={requestAnchor(request)}>
-                      <button type="button" onClick={() => jumpToRequest(request)}>
-                        <span data-home-project-mark="">
-                          <SpaceMark project={request.project} />
-                        </span>
-                        {request.thread.title}
-                      </button>
-                    </li>
-                  ))}
-                  {openDecisions.map(({ card, space }) => (
-                    <li key={card.key}>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const target = document.getElementById(decisionAnchor(card));
-                          target?.focus({ preventScroll: true });
-                          target?.scrollIntoView({ block: "nearest" });
-                        }}
-                      >
-                        <span data-home-project-mark="">
-                          <SpaceMark project={space.project} />
-                        </span>
-                        {card.title}
-                      </button>
-                    </li>
-                  ))}
+                  {index.map((row) =>
+                    "status" in row ? (
+                      row.status === "dismissed" || row.status === "handled" ? (
+                        <HandledItem key={row.key} title={row.title} />
+                      ) : (
+                        <AnsweredItem key={row.key} outcome={row} />
+                      )
+                    ) : (
+                      <li key={requestAnchor(row)}>
+                        <button type="button" onClick={() => jumpToRequest(row)}>
+                          <span data-home-project-mark="">
+                            <SpaceMark project={row.project} />
+                          </span>
+                          {row.thread.title}
+                        </button>
+                      </li>
+                    ),
+                  )}
+                  {decisions.map(({ card, space }) =>
+                    card.status === "sent" ? (
+                      <HandledItem key={card.key} title={card.title} />
+                    ) : (
+                      <li key={card.key}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const target = document.getElementById(decisionAnchor(card));
+                            target?.focus({ preventScroll: true });
+                            target?.scrollIntoView({ block: "nearest" });
+                          }}
+                        >
+                          <span data-home-project-mark="">
+                            <SpaceMark project={space.project} />
+                          </span>
+                          {card.title}
+                        </button>
+                      </li>
+                    ),
+                  )}
                 </ul>
               ) : null}
               <section data-home-active-spaces="">
@@ -126,7 +146,7 @@ export function WorkspaceHome() {
             </div>
             <section data-workspace-home-requests="" aria-label="Needs me">
               <WorkspaceDecisionTrouble />
-              {waiting.length > 0 && <RequestQueue requests={waiting} />}
+              <RequestQueue requests={waiting} showsReceipt={() => true} />
               {decisions.map(({ card, space, thread, actions }) => (
                 <ProjectDecision
                   key={card.key}
@@ -137,15 +157,18 @@ export function WorkspaceHome() {
                   mark={<SpaceMark project={space.project} />}
                 />
               ))}
-              {ready === 0 && decisions.length === 0 && (
-                <p data-home-empty-requests="">No pending requests</p>
-              )}
+              {unsentReplies.map(([key, send]) => (
+                <UnsentDecisionReply key={key} cardKey={key} send={send} />
+              ))}
+              {index.length + requests.unsent.length + decisions.length + unsentReplies.length ===
+                0 && <p data-home-empty-requests="">No pending requests</p>}
               {hiddenCount > 0 ? (
                 <button
                   type="button"
                   data-home-show-hidden=""
                   onClick={() => {
                     showHidden();
+                    dismissals?.restore(new Set(workspace.hidden.map(requestCardId)));
                     hiddenDecisions.showAll?.();
                   }}
                 >
@@ -164,5 +187,20 @@ export function WorkspaceHome() {
         <FridayComposer />
       </div>
     </SidebarInset>
+  );
+}
+
+function AnsweredItem({ outcome }: { readonly outcome: HandledRequest }) {
+  const undelivered = useUndelivered(outcome);
+  const unsure = outcome.status === "sending" || outcome.status === "unconfirmed";
+  return undelivered || unsure ? <li>{outcome.title}</li> : <HandledItem title={outcome.title} />;
+}
+
+function HandledItem({ title }: { readonly title: string }) {
+  return (
+    <li data-handled="">
+      <CheckIcon aria-hidden />
+      <s>{title}</s>
+    </li>
   );
 }

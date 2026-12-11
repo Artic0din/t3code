@@ -193,10 +193,12 @@ export function discardFeedback(storage: Storage, eventIds: readonly string[]): 
   for (const eventId of eventIds) storage.removeItem(feedbackPrefix + eventId);
 }
 
-/** Brings back every dismissed, snoozed and handled decision. Sent receipts stay. */
-export function restoreHiddenDecisions(storage: Storage): void {
+/** Brings these cards back if they were dismissed, snoozed or handled. Sent receipts stay. */
+export function restoreHiddenDecisions(storage: Storage, cardIds: ReadonlySet<string>): void {
   for (const item of readDecisionHistory(storage)) {
-    if (item.type !== "sent") storage.removeItem(decisionHistoryPrefix + item.eventId);
+    if (item.type !== "sent" && cardIds.has(item.cardId)) {
+      storage.removeItem(decisionHistoryPrefix + item.eventId);
+    }
   }
   announceHistoryChange(storage);
 }
