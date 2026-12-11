@@ -1,6 +1,9 @@
 // @effect-diagnostics globalDate:off -- Fixture times are relative to the run.
 // Fixture feeds in exactly the shapes the dashboard decodes (decisionQueue/feed.ts,
-// spaceResources/model.ts, pulseFeed.ts). Every name in here is made up: the repo is public.
+// spaceResources/model.ts, pulseFeed.ts, spaceGroups.ts). Every name in here is made up: the repo
+// is public.
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 export interface ThreadScope {
   readonly environmentId: string;
@@ -182,6 +185,37 @@ export const spaceFeed = (project: { environmentId: string; projectId: string })
     ],
   };
 };
+
+const groups = Schema.Struct({
+  version: Schema.Literal(1),
+  revision: Schema.Int,
+  groups: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      name: Schema.String,
+      spaces: Schema.Array(Schema.String),
+    }),
+  ),
+});
+const decodeGroups = Schema.decodeUnknownOption(Schema.fromJsonString(groups));
+
+/** A server of Space groups. It starts with none, and refuses an edit of an old revision. */
+export function spaceGroupsServer() {
+  let kept: typeof groups.Type = { version: 1, revision: 0, groups: [] };
+  return ({ method, body }: { readonly method: string; readonly body: string }) => {
+    if (method !== "POST") return { status: 200, value: kept };
+    const sent = Option.getOrNull(decodeGroups(body));
+    if (!sent) return { status: 400, value: { error: "invalid" } };
+    // Sending again what is already kept is no conflict: its first answer may have been lost.
+    if (JSON.stringify(sent.groups) !== JSON.stringify(kept.groups)) {
+      if (sent.revision !== kept.revision) {
+        return { status: 409, value: { error: "conflict", current: kept } };
+      }
+      kept = { ...sent, revision: kept.revision + 1 };
+    }
+    return { status: 200, value: kept };
+  };
+}
 
 export const pulseFeed = (owner: { environmentId: string; threadId: string }) => ({
   version: 1,

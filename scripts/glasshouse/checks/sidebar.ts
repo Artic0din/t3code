@@ -23,14 +23,12 @@ appCheck("sidebar/four-menu-items", async (t) => {
 });
 
 appCheck("sidebar/named-assistant", async (t) => {
+  const { plain } = t.world.threads;
+  const { environmentId, threadId } = plain;
+  t.feeds.set("friday", () => ({ environmentId, threadId }));
   await t.open();
-  await t.click(
-    find
-      .sidebar(t.page)
-      .getByRole("button", { name: "Friday" })
-      .or(find.sidebar(t.page).getByRole("link", { name: "Friday" })),
-    "Friday",
-  );
+  await t.click(find.sidebar(t.page).getByRole("link", { name: "Friday" }), "Friday");
+  await t.page.waitForURL(`**${t.threadPath(plain)}`);
   await t.see(find.chatComposer(t.page), "Friday's own chat");
 });
 
@@ -106,11 +104,66 @@ appCheck("sidebar/no-canned-prompt", async (t) => {
   assert(prompt === "", `the Space's composer holds "${prompt}"`);
 });
 
+/** The names of the groups in the sidebar, from the top. */
+const groupNames = (t: Tools) =>
+  find
+    .sidebarSection(t.page, "Spaces")
+    .getByText(/^(Work|Personal|Family)$/)
+    .allTextContents();
+
+async function seeGroups(t: Tools, where: string) {
+  await t.eventually(
+    async () => (await groupNames(t)).join() === "Family,Work",
+    `the groups are not Family and then Work ${where}`,
+  );
+  await t.see(find.spaceRow(t.page, "Borealis", "Family"), `Borealis in Family ${where}`);
+  await t.see(find.spaceRow(t.page, "Atlas", "Work"), `Atlas in Work ${where}`);
+}
+
 appCheck("sidebar/work-and-personal", async (t) => {
   await t.open();
-  const section = find.sidebarSection(t.page, "Spaces");
-  await t.see(section.getByText("Work", { exact: true }), "a Work group of Spaces");
-  await t.see(section.getByText("Personal", { exact: true }), "a Personal group of Spaces");
+  const { page } = t;
+  const section = find.sidebarSection(page, "Spaces");
+  const actions = (name: string | RegExp) => section.getByRole("button", { name });
+  const item = (name: string) => page.getByRole("menuitem", { name, exact: true });
+  const name = section.getByRole("textbox", { name: "Group name" });
+
+  // The owner makes the groups, so the app may not bring its own.
+  const given = (await groupNames(t)).length + (await actions(/^Group actions for /).count());
+  assert(given === 0, "there are groups before the owner made one");
+
+  for (const [group, space] of [
+    ["Work", "Atlas"],
+    ["Personal", "Borealis"],
+  ] as const) {
+    await t.click(find.sidebar(page).getByRole("button", { name: "New group" }), "New group");
+    await t.see(name, "a name to type");
+    await name.fill(group);
+    await name.press("Enter");
+    await t.see(actions(`Group actions for ${group}`), `the group ${group}`);
+    await find.spaceRow(page, space).click({ button: "right" });
+    await t.see(item("Move to group"), "Move to group");
+    await item("Move to group").hover();
+    await t.click(page.getByRole("menuitemradio", { name: group }), `${group} in the menu`);
+    await t.see(find.spaceRow(page, space, group), `${space} in ${group}`);
+  }
+
+  await t.click(actions("Group actions for Personal"), "the actions for Personal");
+  await t.click(item("Rename"), "Rename");
+  await t.see(name, "a name to change");
+  await name.fill("Family");
+  await name.press("Enter");
+  await t.click(actions("Group actions for Family"), "the actions for Family");
+  await t.click(item("Move up"), "Move up");
+  await seeGroups(t, "after the edits");
+
+  await t.open();
+  await seeGroups(t, "after a reload");
+  await t.gone(find.sidebar(page).getByText("Waiting to sync"), "that the groups wait to sync");
+
+  const other = await t.elsewhere();
+  await other.open();
+  await seeGroups(other, "in another browser");
 });
 
 appCheck("sidebar/space-opens-lead", async (t) => {

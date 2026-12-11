@@ -110,6 +110,7 @@ export class Tools {
   readonly world: World;
   readonly feeds: FixtureFeeds;
   #made: Thread[] = [];
+  #others: BrowserContext[] = [];
   #sockets: WebSocketRoute[] = [];
   #cutUntil = 0;
 
@@ -127,6 +128,13 @@ export class Tools {
     await this.page.goto(this.stack.origin + path);
     await find.sidebar(this.page).waitFor({ timeout: 20_000 });
     await find.spaceRow(this.page, "Atlas").waitFor({ timeout: 20_000 });
+  }
+
+  /** A second browser, as on another machine: it shares nothing with this one but the servers. */
+  async elsewhere() {
+    const page = await newPage(this.context.browser()!, this.stack);
+    this.#others.push(page.context());
+    return new Tools({ ...this, page });
   }
 
   readonly spacePath = (project: Project) =>
@@ -252,6 +260,7 @@ export class Tools {
   readonly adopt = (thread: Thread) => void this.#made.push(thread);
 
   async cleanUp() {
+    for (const context of this.#others.splice(0)) await context.close();
     for (const { threadId } of this.#made.splice(0)) {
       await this.backend.dispatch({ type: "thread.delete", threadId }).catch(() => undefined);
     }
@@ -261,6 +270,17 @@ export class Tools {
 const reason = (error: unknown) =>
   (error instanceof Error ? error.message : String(error)).split("\n", 1)[0] ?? "";
 
+async function newPage(browser: Browser, stack: Stack, colorScheme: "light" | "dark" = "light") {
+  const context = await openContext(browser, stack, {
+    viewport: { width: 1440, height: 900 },
+    colorScheme,
+    timezoneId: "Australia/Melbourne",
+    locale: "en-US",
+  });
+  context.setDefaultTimeout(PATIENCE);
+  return context.newPage();
+}
+
 async function attempt(
   check: Extract<Check, { kind: "app" }>,
   app: { browser: Browser; stack: Stack; backend: Backend; world: World },
@@ -268,14 +288,8 @@ async function attempt(
   const { browser, stack } = app;
   stack.feeds.reset();
   stack.served.kind = "fixture";
-  const context = await openContext(browser, stack, {
-    viewport: { width: 1440, height: 900 },
-    colorScheme: check.options.colorScheme ?? "light",
-    timezoneId: "Australia/Melbourne",
-    locale: "en-US",
-  });
-  context.setDefaultTimeout(PATIENCE);
-  const t = new Tools({ ...app, page: await context.newPage() });
+  const page = await newPage(browser, stack, check.options.colorScheme);
+  const t = new Tools({ ...app, page });
   let crashed = false;
   t.page.on("crash", () => (crashed = true));
   const limit = new AbortController();
@@ -301,7 +315,7 @@ async function attempt(
     return { verdict: "red", why: reason(error) };
   } finally {
     limit.abort();
-    await context.close();
+    await t.context.close();
     await t.cleanUp();
   }
 }
