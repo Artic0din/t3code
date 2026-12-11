@@ -11,6 +11,7 @@ import {
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
 
+import type { EnvironmentThreadShell } from "./models.ts";
 import { createOptimisticThreadLifecycle } from "./threadLifecycle.ts";
 import {
   type EnvironmentShellState,
@@ -30,6 +31,7 @@ import {
 import { waitForTitleRegenerationOutcome } from "./threadTitleRegeneration.ts";
 import {
   type InterruptThreadTurnInput,
+  type UnarchiveThreadInput,
   type UpdateThreadMetadataInput,
   archiveThread,
   closeGuestShare,
@@ -88,6 +90,10 @@ export type LoadEarlierThreadHistoryInput = {
   readonly detach?: boolean;
   readonly gapSeamItemId?: string;
   readonly runId?: RunId | null;
+};
+
+type UnarchiveThreadCommandInput = UnarchiveThreadInput & {
+  readonly restoreFrom?: Pick<EnvironmentThreadShell, "environmentId" | "source">;
 };
 
 function applySettle(
@@ -303,7 +309,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     }),
     unarchive: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:unarchive",
-      execute: unarchiveThread,
+      execute: withShellReceipt((input: UnarchiveThreadCommandInput) => unarchiveThread(input)),
       scheduler,
       concurrency,
     }),
@@ -613,7 +619,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     }),
   });
   const optimistic = createOptimisticThreadLifecycle(triage.snapshotAtom, commandHistoryAtom);
-  const optimisticDelete = optimistic.wrap(commands.delete, "hide-row");
+  const optimisticDelete = optimistic.wrap(commands.delete, "delete");
   const settle = optimistic.wrap(commands.settle, (thread, _input, now, accepted) =>
     applySettle(thread, now, accepted),
   );
@@ -656,7 +662,13 @@ export function createThreadEnvironmentAtoms<R, E>(
   };
   return {
     ...commands,
-    archive: optimistic.wrap(commands.archive, "hide-row"),
+    archive: optimistic.wrap(commands.archive, "archive"),
+    unarchive: optimistic.wrap(commands.unarchive, {
+      unarchive: ({ environmentId, input: { threadId, restoreFrom } }) =>
+        restoreFrom?.environmentId === environmentId && restoreFrom.source.id === threadId
+          ? restoreFrom.source
+          : undefined,
+    }),
     delete: {
       label: optimisticDelete.label,
       run: (registry, target) =>
