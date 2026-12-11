@@ -1,6 +1,6 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Workspace dashboard copy is English-only. */
 import { type ScopedProjectRef, resolveEnvironmentMachineKind } from "@t3tools/contracts";
-import { type Space, spaceHolds } from "./model";
+import { type Space, spaceHolds, spaceShows } from "./model";
 import { latestMessage, ThreadRows } from "./WorkspaceThreadRows";
 import { ProjectDecision, useWorkspaceDecisions } from "./WorkspaceDecisions";
 
@@ -167,7 +167,7 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
             <RequestQueue
               requests={space.waiting}
               focusedRequest={focusedRequest}
-              showsReceipt={(outcome) => spaceHolds(space, outcome.project)}
+              showsReceipt={(outcome) => spaceShows(space, workspace.spaces, outcome)}
             />
             {decisions.map(({ card, thread, actions }) => (
               <ProjectDecision

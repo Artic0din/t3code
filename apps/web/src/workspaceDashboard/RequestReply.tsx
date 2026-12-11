@@ -20,6 +20,7 @@ export function useSendReply() {
     key: string,
     { ref, project, title, since }: Pick<RequestOutcome, "ref" | "project" | "title" | "since">,
     text: string,
+    seen: number | undefined,
   ) => {
     const { environmentId, threadId } = ref;
     const thread = readThreadShell(ref);
@@ -34,6 +35,7 @@ export function useSendReply() {
     void sendOnce({
       key,
       request: { ref, project, title, since, kind: "reply" },
+      seen,
       payload: { type: "reply", text },
       label: "the reply",
       isOpen: () => readEnvironmentScope(environmentId, AuthOrchestrationOperateScope),
@@ -124,7 +126,7 @@ export function UnsentReply({
         outcome={outcome}
         unconfirmed="Couldn’t confirm the reply."
         disabled={!canOperate}
-        onRetry={() => sendReply(key, outcome, text)}
+        onRetry={() => sendReply(key, outcome, text, outcome.at)}
         onDiscard={() => writeOutcome(key, null)}
       />
       <div className={requestActionsClass}>

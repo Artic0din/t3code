@@ -11,7 +11,7 @@ import { useV2ItemSupport } from "../state/v2ItemSupport";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { formatShortTimestamp } from "../timestampFormat";
 import { requestIdOf } from "./model";
-import type { RequestOutcome } from "./requestOutcomes";
+import { useSendStatus, type RequestOutcome } from "./requestOutcomes";
 
 /** The time of day `at`, as the user's settings show times. */
 export function ClockTime({ at }: { readonly at: number }) {
@@ -79,15 +79,16 @@ export function RequestReceipt({
   readonly focused: boolean;
 }) {
   const undelivered = useUndelivered(outcome);
+  const status = useSendStatus(outcome.key, outcome);
   const label = outcome.label ?? "";
   return (
     <RequestOutcomeCard outcome={outcome} anchor={anchor} focused={focused}>
       <div data-workspace-request-receipt="">
-        {undelivered ? (
+        {undelivered || status === "unconfirmed" ? (
           <p role="alert" className="text-destructive-foreground">
             {`Couldn’t confirm the agent got ${label || "your answer"}.`}
           </p>
-        ) : outcome.status === "sent" ? (
+        ) : status === "sent" ? (
           <p role="status">
             <CheckIcon aria-hidden />
             <span>{`Sent ${label}`.trim()}</span>

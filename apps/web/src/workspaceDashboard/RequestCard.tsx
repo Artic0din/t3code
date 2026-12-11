@@ -168,6 +168,7 @@ export function RequestCard({
     void sendOnce({
       key,
       request: describeRequest(request),
+      seen: answer?.at,
       payload,
       label,
       confirm: async () =>
@@ -353,7 +354,7 @@ export function RequestCard({
             onSubmit={(event) => {
               event.preventDefault();
               const text = reply.text.trim();
-              if (text) sendReply(replyKey, describeRequest(request), text);
+              if (text) sendReply(replyKey, describeRequest(request), text, lastReply?.at);
             }}
           >
             <Textarea
@@ -385,7 +386,7 @@ export function RequestCard({
           outcome={lastReply}
           unconfirmed="Couldn’t confirm the reply."
           disabled={!canOperate}
-          onRetry={(outcome) => sendReply(replyKey, outcome, lastText)}
+          onRetry={(outcome) => sendReply(replyKey, outcome, lastText, outcome.at)}
           onDiscard={() => {
             writeOutcome(replyKey, null);
             setDraft(null);

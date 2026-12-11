@@ -155,6 +155,24 @@ export function spaceHolds(
   );
 }
 
+/**
+ * Whether this is the one of `spaces` that shows what a chat of `project` asks. A lead's chats,
+ * from any project, show in its Space.
+ */
+export function spaceShows(
+  space: Space,
+  spaces: readonly Space[],
+  { ref, project }: { readonly ref: ScopedThreadRef; readonly project: ScopedProjectRef },
+) {
+  const key = threadKey(ref);
+  const owner = spaces.find(({ lead, retiredLeads, leadChildren }) =>
+    [...(lead ? [lead] : []), ...retiredLeads, ...leadChildren].some(
+      (row) => threadKey(row.ref) === key,
+    ),
+  );
+  return owner ? owner === space : spaceHolds(space, project);
+}
+
 export function deriveWorkspace(
   projects: readonly EnvironmentProject[],
   visibleShells: readonly EnvironmentThreadShell[],

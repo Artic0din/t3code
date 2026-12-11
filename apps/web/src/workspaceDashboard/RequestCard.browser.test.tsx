@@ -7,6 +7,7 @@ import type {
 import { CommandId, RuntimeRequestId } from "@t3tools/contracts";
 import type { EnvironmentThread } from "@t3tools/client-runtime/state/shell";
 import { RegistryContext } from "@effect/atom-react";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
@@ -86,6 +87,8 @@ function one(
       </ToastProvider>
     </RegistryContext.Provider>
   );
+  const spaceOf = ({ id }: typeof own) =>
+    wrap(<WorkspaceSpace projectRef={{ environmentId: local, projectId: id }} />);
   return {
     ...fixture,
     [Symbol.dispose]() {
@@ -99,8 +102,9 @@ function one(
       return wrap(<WorkspaceHomeRoute hosted={false} />);
     },
     get space() {
-      return wrap(<WorkspaceSpace projectRef={{ environmentId: local, projectId: own.id }} />);
+      return spaceOf(own);
     },
+    spaceOf,
     /** The host settles the request and the thread stops asking. */
     settle() {
       fixture.state.threads = [shell(title, own)];
@@ -437,6 +441,33 @@ it("D6: the same reply in two windows has one ID", async () => {
   expect(test.state.reply.mock.calls.map(([target]) => target.input.commandId)).toEqual(["theirs"]);
 });
 
+it("D6: a window that hasn't shown another's reply yet doesn't send it again", async () => {
+  using _clock = fakeTimers();
+  using test = one();
+  const replyKey = test.key + ":reply";
+  await using screen = await render(test.home);
+  const card = screen.getByRole("article");
+  await card.getByRole("button", { name: "Reply" }).click();
+  await card.getByRole("textbox", { name: "Reply" }).fill("Skip the tests folder.");
+  // The other window's write, which this window hears of only later.
+  const outcomes = "t3code:workspace-request-outcomes:v1";
+  const theirs = {
+    ...described(test),
+    kind: "reply",
+    status: "sent",
+    at: vi.getMockedSystemTime()!.valueOf(),
+    label: "the reply",
+    payload: { type: "reply", text: "Skip the tests folder." },
+  };
+  window.localStorage.setItem(outcomes, JSON.stringify({ [replyKey]: theirs }));
+  const send = card.getByRole("button", { name: "Send", exact: true }).element();
+  await act(() => (send as HTMLButtonElement).click());
+  await otherWindow(replyKey).finish();
+  expect(test.state.reply).not.toHaveBeenCalled();
+  await act(() => window.dispatchEvent(new StorageEvent("storage", { key: outcomes })));
+  await expect.element(card.getByText(/^Reply sent/)).toBeVisible();
+});
+
 it("D7: a Space shows what was sent from it after its last request", async () => {
   using test = one();
   await using space = await render(test.space);
@@ -446,6 +477,32 @@ it("D7: a Space shows what was sent from it after its last request", async () =>
   await space.rerender(test.space);
   await expect.element(space.getByText("Waiting on you")).not.toBeInTheDocument();
   await expect.element(space.getByText("Sent “Approve”", { exact: true })).toBeVisible();
+});
+
+it("D7: a chat's receipt stays in the Space its request was in, its lead's", async () => {
+  const own = project("local");
+  const other = project("other");
+  const lead = shell("Lead", own, { pinnedAt: DateTime.makeUnsafe(fixtureTime) });
+  const child = (waits: boolean) =>
+    shell("Check files", other, {
+      lineage: { rootThreadId: lead.id, parentThreadId: lead.id, relationshipToParent: "subagent" },
+      pendingRuntimeRequest: waits ? summary("ask", "command") : null,
+    });
+  using test = one(ok, "Check files", [
+    [child(true), lead],
+    [own, other],
+  ]);
+  await using space = await render(test.space);
+  await space.getByRole("button", { name: "Approve", exact: true }).click();
+  const receipt = space.getByText("Sent “Approve”", { exact: true });
+  await expect.element(receipt).toBeVisible();
+  test.state.threads = [child(false), lead];
+  await test.pending(gone);
+  await space.rerender(test.space);
+  await expect.element(receipt).toBeVisible();
+  await space.rerender(test.spaceOf(other));
+  await expect.element(space.getByRole("heading", { name: "other" })).toBeVisible();
+  await expect.element(receipt).not.toBeInTheDocument();
 });
 
 it("D7: an answer in a Space shows on Home", async () => {
@@ -512,6 +569,41 @@ it("D8: an answer T3 couldn't deliver says so instead of Sent", async () => {
     details.mockRestore();
   }
 });
+
+it.each(["unconfirmed", "sending"] as const)(
+  "D8: an answer that was %s as its request cleared says so for a day",
+  async (status) => {
+    using _clock = fakeTimers();
+    using test = one();
+    await using screen = await render(test.home);
+    await act(() =>
+      writeOutcome(test.key, {
+        ...described(test),
+        status,
+        label: "“Approve”",
+        commandId: CommandId.make("before-reload"),
+        payload: { type: "approval", decision: "accept" },
+      }),
+    );
+    await test.settle();
+    await screen.rerender(test.home);
+    const card = screen.getByRole("article");
+    await expect
+      .element(card.getByRole("alert"))
+      .toHaveTextContent("Couldn’t confirm the agent got “Approve”.");
+    await expect
+      .element(card.getByRole("link", { name: "View" }))
+      .toHaveAttribute("href", "/local/Check%20files");
+    expect(card.getByRole("button").all()).toHaveLength(0);
+    const item = screen.getByRole("list", { name: "Needs me" }).getByText("Check files");
+    await expect.element(item).not.toHaveStyle({ textDecorationLine: "line-through" });
+    await expect.element(screen.getByText("Zero things are ready for you.")).toBeVisible();
+    await expect.element(screen.getByText("No pending requests")).not.toBeInTheDocument();
+    vi.setSystemTime(vi.getMockedSystemTime()!.valueOf() + 25 * 3_600_000);
+    await act(() => vi.advanceTimersByTime(60_000));
+    expect(card.query()).toBeNull();
+  },
+);
 
 it("D8: an answered card clears after 15 minutes", async () => {
   using _clock = fakeTimers();

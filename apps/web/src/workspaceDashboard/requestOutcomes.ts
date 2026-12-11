@@ -58,7 +58,7 @@ export type RequestOutcome = typeof outcome.Type;
 /** A request or suggestion that no longer needs the user. */
 export type HandledRequest = RequestOutcome & {
   readonly key: string;
-  readonly status: "sent" | "dismissed" | "handled";
+  readonly status: Exclude<RequestOutcome["status"], "failed">;
 };
 
 const outcomesStorageKey = "t3code:workspace-request-outcomes:v1";
@@ -119,8 +119,9 @@ export function describeRequest({ ref, project, thread, kind, since }: Space["wa
 
 /**
  * Splits off what the user has dealt with: answered requests drop out of `waiting`, and `handled`
- * holds them, the dismissed and the handled for 15 minutes. `openDecisions` are the keys of the
- * feed's open cards.
+ * holds them, the dismissed and the handled for 15 minutes. It holds an answer that was never
+ * confirmed for a day, once its request stops waiting. `openDecisions` are the keys of the feed's
+ * open cards.
  */
 export function useHandledRequests(
   waiting: Space["waiting"],
@@ -145,9 +146,8 @@ export function useHandledRequests(
     handled: Object.entries(entries).flatMap(([key, entry]): HandledRequest[] => {
       const { status, kind } = entry;
       if (kind === "reply") return [];
-      if (status === "sent") return [{ ...entry, key, status }];
-      if (status !== "dismissed" && status !== "handled") return [];
-      return open.has(key) ? [] : [{ ...entry, key, status }];
+      if (status === "failed") return [];
+      return status === "sent" || !open.has(key) ? [{ ...entry, key, status }] : [];
     }),
   };
 }
@@ -167,7 +167,7 @@ export function inRequestOrder<T extends Ordered>(requests: readonly T[]): reado
 const inFlight = new Set<string>();
 
 /** False for a send that a reload cut off. */
-export function isSending(key: string) {
+function isSending(key: string) {
   return inFlight.has(key);
 }
 
@@ -225,6 +225,7 @@ export async function settleCommand(
 export async function sendOnce({
   key,
   request,
+  seen,
   payload,
   label,
   confirm,
@@ -233,6 +234,8 @@ export async function sendOnce({
 }: {
   readonly key: string;
   readonly request: Pick<RequestOutcome, "ref" | "project" | "title" | "kind" | "since">;
+  /** When the outcome the user was shown was saved, if they were shown one. */
+  readonly seen: number | undefined;
   readonly payload: RequestPayload;
   readonly label: string;
   readonly confirm?: () => Promise<boolean>;
@@ -244,13 +247,13 @@ export async function sendOnce({
 }): Promise<void> {
   if (inFlight.has(key)) return;
   inFlight.add(key);
-  const seen = readOutcome(key)?.at;
   try {
     if (confirm && !(await confirm())) return;
     await withSendLock(sendLockName(key), async () => {
       const previous = readOutcome(key);
-      // Another window has dealt with it since the user pressed send here.
-      if (previous?.at !== seen) return;
+      // Another window has dealt with it since this one drew it. One too old to draw doesn't count.
+      const expired = previous && seen === undefined && !isCurrent(previous, Date.now());
+      if (previous?.at !== seen && !expired) return;
       if (!isOpen() || (previous?.status === "sent" && previous.kind !== "reply")) return;
 
       const repeat =

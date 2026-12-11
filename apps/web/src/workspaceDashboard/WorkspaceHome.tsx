@@ -188,7 +188,8 @@ export function WorkspaceHome() {
 
 function AnsweredItem({ outcome }: { readonly outcome: HandledRequest }) {
   const undelivered = useUndelivered(outcome);
-  return undelivered ? <li>{outcome.title}</li> : <HandledItem title={outcome.title} />;
+  const unsure = outcome.status === "sending" || outcome.status === "unconfirmed";
+  return undelivered || unsure ? <li>{outcome.title}</li> : <HandledItem title={outcome.title} />;
 }
 
 function HandledItem({ title }: { readonly title: string }) {

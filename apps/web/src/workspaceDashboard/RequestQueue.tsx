@@ -4,13 +4,7 @@ import { requestKey, type Space } from "./model";
 import { RequestCard } from "./RequestCard";
 import { RequestReceipt } from "./RequestReceipt";
 import { UnsentReply } from "./RequestReply";
-import {
-  inRequestOrder,
-  isSending,
-  useHandledRequests,
-  useRequestOutcomes,
-  type RequestOutcome,
-} from "./requestOutcomes";
+import { inRequestOrder, useHandledRequests, type RequestOutcome } from "./requestOutcomes";
 
 export type RequestNominee = Space["waiting"][number];
 
@@ -35,8 +29,7 @@ export function RequestQueue({
   readonly showsReceipt?: (outcome: RequestOutcome) => boolean;
 }) {
   const now = useNowMinute() + ":00.000Z";
-  const outcomes = useRequestOutcomes();
-  const { unsent } = useHandledRequests(requests);
+  const { handled, unsent } = useHandledRequests(requests);
   const waiting = new Map(requests.map((request) => [requestKey(request), request]));
   const belongs = (outcome: RequestOutcome) =>
     showsReceipt
@@ -46,14 +39,12 @@ export function RequestQueue({
             project.environmentId === outcome.project.environmentId &&
             project.id === outcome.project.projectId,
         );
-  const receipts = Object.entries(outcomes).flatMap(([key, outcome]) => {
-    const { kind, status } = outcome;
-    if (kind !== "approval" && kind !== "question") return [];
-    // The thread can stop asking before the host's answer arrives.
-    const answered =
-      status === "sent" || (status === "sending" && isSending(key) && !waiting.has(key));
-    return answered && (waiting.has(key) || belongs(outcome)) ? [{ ...outcome, key }] : [];
-  });
+  const receipts = handled.filter(
+    (outcome) =>
+      outcome.status !== "dismissed" &&
+      outcome.status !== "handled" &&
+      (waiting.has(outcome.key) || belongs(outcome)),
+  );
   const answered = new Set(receipts.map((receipt) => receipt.key));
   const rows = inRequestOrder([
     ...receipts,
