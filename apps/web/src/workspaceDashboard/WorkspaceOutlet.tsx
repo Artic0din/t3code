@@ -5,6 +5,7 @@ import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
 import { HostedEmptyState } from "../components/HostedEmptyState";
 import { useEnvironments } from "../state/environments";
+import { WorkspaceChatBreadcrumb } from "./WorkspaceChatBreadcrumb";
 import { WorkspaceHome } from "./WorkspaceHome";
 
 const rootRoute = getRouteApi("__root__");
@@ -23,6 +24,7 @@ export function WorkspaceOutlet() {
       ) : (
         <Outlet />
       )}
+      <WorkspaceChatBreadcrumb />
       {/* Stays mounted between Home and a chat, so a dictation survives the move. */}
       {inChat ? <GlobalVoiceInputIndicator hidden={!isHome} /> : null}
     </>

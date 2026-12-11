@@ -48,6 +48,7 @@ export function WorkspaceHome() {
         : name
           ? "Good evening,"
           : "Good evening";
+  const activeSpaces = spaces.filter((space) => !space.quiet);
   const decisions = useWorkspaceDecisions(spaces);
   const openDecisions = decisions.filter((row) => row.card.status === "open");
   const ready = waiting.length + openDecisions.length;
@@ -115,15 +116,12 @@ export function WorkspaceHome() {
               ) : null}
               <section data-home-active-spaces="">
                 <header>
-                  <h2>Active spaces</h2>
+                  <h2>{activeSpaces.length > 0 ? "Active spaces" : "Recent spaces"}</h2>
                   <Link to="/spaces">All spaces</Link>
                 </header>
-                {spaces
-                  .filter((space) => !space.quiet)
-                  .slice(0, 4)
-                  .map((space) => (
-                    <CompactSpaceLink key={projectKey(space.ref)} space={space} showActivity />
-                  ))}
+                {(activeSpaces.length > 0 ? activeSpaces : spaces).slice(0, 4).map((space) => (
+                  <CompactSpaceLink key={projectKey(space.ref)} space={space} showActivity />
+                ))}
               </section>
             </div>
             <section data-workspace-home-requests="" aria-label="Needs me">
