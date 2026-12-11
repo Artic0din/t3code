@@ -1,6 +1,13 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { loadDecisionFeed, parseDecisionFeed, postDecisionFeedback } from "./feed";
+import {
+  decisionFeedback,
+  loadDecisionFeed,
+  parseDecisionAnswers,
+  parseDecisionFeed,
+  postDecisionFeedback,
+  restoredFeedback,
+} from "./feed";
 import {
   decisionFixture,
   decisionStorageFixture,
@@ -9,9 +16,13 @@ import {
 } from "./fixtures.test-fixtures";
 import {
   decisionHistoryPrefix,
+  flushDecisionFeedback,
+  mergeDecisionHistory,
   persistDecisionDisposition,
+  queueDecisionFeedback,
   readDecisionHistory,
   restoreHiddenDecisions,
+  waitingAnswers,
 } from "./history";
 import { decisionKey, dismissReasons, type DecisionDisposition } from "./model";
 
@@ -22,7 +33,7 @@ const signal = new AbortController().signal;
 
 describe("decision feed", () => {
   it("sanitizes approved fields and skips malformed or unsupported candidates", () => {
-    expect(parseDecisionFeed({ ...fixture, version: 2 })).toEqual([]);
+    expect(parseDecisionFeed({ ...fixture, version: 2 })).toBeNull();
     expect(
       parseDecisionFeed({
         ...fixture,
@@ -50,24 +61,28 @@ describe("decision feed", () => {
     expect(request).not.toHaveBeenCalled();
   });
 
-  it("requests an explicitly configured same-origin feed and reports unavailable data", async () => {
+  it("requests an explicitly configured feed and reports unavailable data", async () => {
     const request = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(Response.json(fixture))
       .mockResolvedValueOnce(new Response("missing", { status: 404 }))
       .mockResolvedValueOnce(new Response("misconfigured"))
+      .mockResolvedValueOnce(Response.json({ version: 1 }))
       .mockResolvedValueOnce(
         new Response(" ".repeat(1_048_577), { headers: { "content-type": "application/json" } }),
       )
       .mockRejectedValueOnce(new Error("offline"));
-    expect(await loadDecisionFeed("/decisions.json", origin, signal, request)).toEqual([candidate]);
+    expect(await loadDecisionFeed("/decisions.json", origin, signal, request)).toEqual({
+      candidates: [candidate],
+      answers: [],
+    });
     expect(request.mock.calls[0]?.[0]?.toString()).toBe(origin + "/decisions.json");
     expect(request.mock.calls[0]?.[1]).toMatchObject({
-      mode: "same-origin",
+      mode: "cors",
       redirect: "error",
       cache: "no-store",
     });
-    for (let read = 0; read < 4; read++) {
+    for (let read = 0; read < 5; read++) {
       expect(await loadDecisionFeed("/decisions.json", origin, signal, request)).toBeNull();
     }
   });
@@ -138,30 +153,137 @@ describe("disposition history", () => {
     );
   });
 
-  it("sends only metadata when same-origin feedback is explicitly configured", async () => {
-    const request = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
-    const item = {
-      ...base,
-      eventId: "private-note",
-      type: "dismissed",
-      reason: "already-handled",
-      note: "private note",
-    } satisfies DecisionDisposition;
-    await postDecisionFeedback(undefined, origin, item, request);
-    await postDecisionFeedback("//external.test/feedback", origin, item, request);
+  const dismissed = {
+    ...base,
+    eventId: "dismissed",
+    type: "dismissed",
+    reason: "already-handled",
+    note: "Handled offline",
+  } satisfies DecisionDisposition;
+  const sent = {
+    ...base,
+    eventId: "sent",
+    type: "sent",
+    messageId: "accepted-message",
+    title: candidate.title,
+  } satisfies DecisionDisposition;
+
+  const saved = () => Response.json({ version: 1, result: "created" });
+
+  it("sends everything the feed needs, and nothing when it isn't configured", async () => {
+    const request = vi.fn<typeof fetch>().mockImplementation(async () => saved());
+    await postDecisionFeedback(undefined, origin, decisionFeedback(sent), signal, request);
+    await postDecisionFeedback(
+      "//external.test/feedback",
+      origin,
+      decisionFeedback(sent),
+      signal,
+      request,
+    );
     expect(request).not.toHaveBeenCalled();
-    await postDecisionFeedback("/feedback", origin, item, request);
-    expect(request.mock.calls[0]?.[0]?.toString()).toBe(origin + "/feedback");
-    expect(request.mock.calls[0]?.[1]).toMatchObject({ method: "POST", redirect: "error" });
-    expect(JSON.parse(String(request.mock.calls[0]?.[1]?.body))).toEqual({
-      version: 1,
-      eventId: item.eventId,
-      scope: item.scope,
-      cardId: item.cardId,
-      kind: item.kind,
-      type: "dismissed",
-      at: item.at,
-      reason: item.reason,
+    for (const item of [dismissed, sent]) {
+      expect(
+        await postDecisionFeedback("/feedback", origin, decisionFeedback(item), signal, request),
+      ).toBe("saved");
+      const { identities: _, ...event } = item;
+      const [url, init] = request.mock.lastCall ?? [];
+      expect(String(url)).toBe(origin + "/feedback");
+      expect(init).toMatchObject({ method: "POST", mode: "cors", redirect: "error" });
+      expect(JSON.parse(String(init?.body))).toEqual({ version: 1, ...event });
+    }
+  });
+
+  it("keeps an unsent answer under the same event ID until the feed takes it", async () => {
+    const storage = decisionStorageFixture();
+    queueDecisionFeedback(storage, decisionFeedback(sent));
+    queueDecisionFeedback(storage, decisionFeedback({ ...dismissed, at: fixtureNow + 1 }));
+    const answers: (() => Promise<Response>)[] = [
+      () => Promise.reject(new Error("offline")),
+      async () => new Response(null, { status: 503 }),
+      // The wrong address, such as the app's own, can answer anything but the feed's receipt.
+      async () => new Response("<!doctype html>"),
+      async () => new Response(" ".repeat(70_000) + '{"result":"created"}'),
+      async () => saved(),
+      async () => new Response(null, { status: 204 }),
+    ];
+    const sentIds: string[] = [];
+    const request = vi.fn<typeof fetch>().mockImplementation(async (_, init) => {
+      sentIds.push(JSON.parse(String(init?.body)).eventId);
+      return answers.shift()!();
     });
+    for (let poll = 0; poll < 5; poll++) {
+      await flushDecisionFeedback(storage, "/feedback", origin, signal, request);
+    }
+    expect(sentIds).toEqual(["sent", "sent", "sent", "sent", "sent", "dismissed"]);
+    expect(storage.length).toBe(0);
+  });
+
+  it("counts an answer the feed doesn't have yet", () => {
+    const storage = decisionStorageFixture();
+    queueDecisionFeedback(storage, restoredFeedback(dismissed, fixtureNow + 5, "restored"));
+    const elsewhere = parseDecisionAnswers({
+      version: 1,
+      candidates: [],
+      feedback: [restoredFeedback(dismissed, 1, "earlier"), decisionFeedback(dismissed)],
+    });
+    expect(mergeDecisionHistory([], elsewhere)).toEqual([dismissed]);
+    expect(mergeDecisionHistory([], [...elsewhere, ...waitingAnswers(storage)])).toEqual([]);
+  });
+
+  it("keeps an answer that failed without holding up other cards' answers", async () => {
+    const storage = decisionStorageFixture();
+    const other = { ...dismissed, eventId: "other", cardId: "other", at: fixtureNow + 2 };
+    queueDecisionFeedback(storage, decisionFeedback(dismissed));
+    queueDecisionFeedback(storage, restoredFeedback(dismissed, fixtureNow + 1, "restored"));
+    queueDecisionFeedback(storage, decisionFeedback(other));
+    storage.setItem("t3.workspace.decision-feedback.v1.broken", "{");
+    for (const [status, posted] of [
+      // This one may still get through, so what came after it on the same card has to wait.
+      [401, ["dismissed", "other"]],
+      [403, ["dismissed"]],
+      [500, ["dismissed"]],
+      // This one never will.
+      [400, ["dismissed", "restored"]],
+      [409, ["dismissed"]],
+    ] as const) {
+      const ids: string[] = [];
+      const request = vi.fn<typeof fetch>().mockImplementation(async (_, init) => {
+        const { eventId } = JSON.parse(String(init?.body));
+        ids.push(eventId);
+        return eventId === "dismissed" ? new Response(null, { status }) : saved();
+      });
+      const left = await flushDecisionFeedback(storage, "/feedback", origin, signal, request);
+      expect(ids).toEqual(posted);
+      expect(left).toBe(status >= 400 && status !== 400 && status !== 409 ? 2 : 1);
+    }
+    expect(waitingAnswers(storage)).toEqual([dismissed]);
+  });
+
+  it("applies answers given on another device, where the last one the feed got wins", () => {
+    const elsewhere = decisionFeedback(dismissed);
+    const restored = restoredFeedback(dismissed, fixtureNow - 5, "restored");
+    const snoozed = { ...base, eventId: "snoozed", type: "snoozed", at: 1, until: 2 } as const;
+    const read = (...feedback: unknown[]) =>
+      parseDecisionAnswers({ version: 1, candidates: [], feedback });
+    expect(read()).toEqual([]);
+    expect(parseDecisionAnswers({ version: 1, candidates: [] })).toEqual([]);
+    expect(read(elsewhere, { ...elsewhere, type: "approved" }, "x")).toEqual([dismissed]);
+
+    const ids = (...args: Parameters<typeof mergeDecisionHistory>) =>
+      mergeDecisionHistory(...args).map((item) => item.eventId);
+    expect(ids([], read(elsewhere))).toEqual(["dismissed"]);
+    expect(ids([dismissed], read())).toEqual(["dismissed"]);
+    expect(ids([dismissed], read(elsewhere))).toEqual(["dismissed"]);
+    // Clocks differ between devices, so a restore can look older than what it undoes.
+    expect(ids([dismissed], read(elsewhere, restored))).toEqual([]);
+    expect(ids([dismissed], read(restored))).toEqual([]);
+    expect(ids([dismissed], read(restored, elsewhere))).toEqual(["dismissed"]);
+    // A later snooze replaces a dismissal, so the card is back when the snooze ends.
+    expect(ids([dismissed], read(decisionFeedback({ ...snoozed, identities: [] })))).toEqual([
+      "snoozed",
+    ]);
+    // A reply that went out can't be taken back, so its receipt stays.
+    expect(ids([sent], read(restored))).toEqual(["sent"]);
+    expect(ids([], read(decisionFeedback(sent), elsewhere, restored))).toEqual(["sent"]);
   });
 });

@@ -2,12 +2,24 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { randomUUID } from "../../lib/utils";
 
-import { loadDecisionFeed, postDecisionFeedback } from "./feed";
+import { feedOrigin } from "../feedOrigin";
 import {
+  decisionFeedback,
+  loadDecisionFeed,
+  postDecisionFeedback,
+  restoredFeedback,
+  type DecisionFeed,
+  type DecisionFeedback,
+} from "./feed";
+import {
+  flushDecisionFeedback,
+  mergeDecisionHistory,
   persistDecisionDisposition,
+  queueDecisionFeedback,
   readDecisionHistory,
   restoreHiddenDecisions,
   subscribeToDecisionHistory,
+  waitingAnswers,
 } from "./history";
 import {
   buildDecisionQueue,
@@ -22,6 +34,7 @@ import {
 } from "./model";
 
 const noCandidates: readonly DecisionCandidate[] = [];
+const noAnswers: DecisionFeed["answers"] = [];
 const noHistory: readonly DecisionDisposition[] = [];
 const unavailable = "This decision has changed or is no longer open.";
 
@@ -56,6 +69,45 @@ function loadHistory(storage: Storage | undefined) {
   }
 }
 
+function loadWaiting(storage: Storage | undefined) {
+  try {
+    return waitingAnswers(storage ?? window.localStorage);
+  } catch {
+    return noAnswers;
+  }
+}
+
+async function sendWaiting(
+  storage: Storage | undefined,
+  path: string | undefined,
+  origin: string,
+  signal: AbortSignal,
+) {
+  if (!path) return 0;
+  try {
+    return await flushDecisionFeedback(storage ?? window.localStorage, path, origin, signal);
+  } catch {
+    // Stopped, or this device can't keep answers, so none are waiting.
+    return 0;
+  }
+}
+
+async function keepFeedback(
+  storage: Storage | undefined,
+  path: string,
+  items: readonly DecisionFeedback[],
+) {
+  try {
+    for (const item of items) queueDecisionFeedback(storage ?? window.localStorage, item);
+  } catch (error) {
+    // This device can't keep the answers, so this is their only chance to be sent.
+    console.error("Couldn’t keep answers for the decision feed", error);
+    const origin = await feedOrigin();
+    const { signal } = new AbortController();
+    for (const item of items) await postDecisionFeedback(path, origin, item, signal);
+  }
+}
+
 async function whileSending(pending: Set<string>, key: string, send: () => Promise<void>) {
   pending.add(key);
   try {
@@ -74,8 +126,11 @@ export function useDecisionQueue({
 }: UseDecisionQueueOptions = {}) {
   const [feed, setFeed] = useState<{
     readonly path: string;
-    readonly candidates: readonly DecisionCandidate[];
+    readonly candidates: DecisionFeed["candidates"];
+    readonly answers: DecisionFeed["answers"];
   }>();
+  const [trouble, setTrouble] = useState({ outOfDate: false, unsaved: 0 });
+  const refreshNow = useRef<(() => void) | undefined>(undefined);
   const [now, setNow] = useState(Date.now);
   const stored = useSyncExternalStore(
     (notify) =>
@@ -92,7 +147,8 @@ export function useDecisionQueue({
     feed && feed.path === feedPath
       ? [...providedCandidates, ...feed.candidates]
       : providedCandidates;
-  const history = volatile.length ? [...volatile, ...stored] : stored;
+  const answers = feed && feed.path === feedPath ? feed.answers : noAnswers;
+  const history = mergeDecisionHistory([...volatile, ...stored], answers);
   const cards = buildDecisionQueue(candidates, history, now);
   const everyCard = buildDecisionQueue(
     candidates,
@@ -100,30 +156,38 @@ export function useDecisionQueue({
     now,
   );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the configured HTTP feed while mounted and aborts on path changes or unmount
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the configured HTTP feed while mounted and after each answer, and aborts on path changes or unmount
   useEffect(() => {
-    if (!feedPath) return;
+    if (!feedPath && !feedbackPath) return;
     let active: AbortController | undefined;
-    function refresh() {
-      const path = feedPath;
-      if (!path) return;
+    async function refresh() {
       active?.abort();
-      const controller = new AbortController();
-      active = controller;
-      void loadDecisionFeed(path, window.location.origin, controller.signal).then((entries) => {
-        // A failed poll keeps the open cards, and any reply being typed in them.
-        if (controller.signal.aborted || entries === null) return;
-        setFeed({ path, candidates: entries });
-        setNow(Date.now());
+      active = new AbortController();
+      const { signal } = active;
+      const origin = await feedOrigin();
+      // Send first, so the poll can't undo what this device just did.
+      const unsaved = await sendWaiting(storage, feedbackPath, origin, signal);
+      const entries = feedPath ? await loadDecisionFeed(feedPath, origin, signal) : null;
+      if (signal.aborted) return;
+      setTrouble({ outOfDate: Boolean(feedPath) && entries === null, unsaved });
+      // A failed poll keeps the open cards, and any reply being typed in them.
+      if (!feedPath || entries === null) return;
+      setFeed({
+        path: feedPath,
+        ...entries,
+        answers: [...entries.answers, ...loadWaiting(storage)],
       });
+      setNow(Date.now());
     }
-    refresh();
-    const timer = window.setInterval(refresh, 60_000);
+    refreshNow.current = () => void refresh();
+    refreshNow.current();
+    const timer = window.setInterval(refreshNow.current, 60_000);
     return () => {
+      refreshNow.current = undefined;
       active?.abort();
       window.clearInterval(timer);
     };
-  }, [feedPath]);
+  }, [feedPath, feedbackPath, storage]);
 
   const wake = nextDecisionWake(candidates, history, now);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- schedules a browser timer for the next snooze, receipt or ranking boundary
@@ -138,7 +202,7 @@ export function useDecisionQueue({
     if (inFlight.current.has(card.key)) throw new Error("This reply is already being sent.");
     const active = buildDecisionQueue(
       candidates,
-      [...volatile, ...loadHistory(storage)],
+      mergeDecisionHistory([...volatile, ...loadHistory(storage)], answers),
       Date.now(),
     ).find((entry) => entry.status === "open" && entry.key === card.key);
     if (
@@ -149,6 +213,16 @@ export function useDecisionQueue({
       throw new Error(unavailable);
     }
     return active;
+  }
+
+  function retry() {
+    refreshNow.current?.();
+  }
+
+  function tellFeed(given: DecisionFeed["answers"], items: readonly DecisionFeedback[]) {
+    setFeed((current) => current && { ...current, answers: [...current.answers, ...given] });
+    if (feedbackPath) void keepFeedback(storage, feedbackPath, items);
+    retry();
   }
 
   function record(card: OpenDecisionCard, action: DispositionAction, eventId: string) {
@@ -162,15 +236,24 @@ export function useDecisionQueue({
       ...action,
     };
     try {
-      const target = storage ?? window.localStorage;
-      persistDecisionDisposition(target, item);
+      persistDecisionDisposition(storage ?? window.localStorage, item);
     } catch {
       if (item.type !== "sent") throw new Error("Couldn’t save the decision on this device.");
       setVolatile((previous) => [item, ...previous]);
       setNow(item.at);
-      return;
     }
-    if (feedbackPath) void postDecisionFeedback(feedbackPath, window.location.origin, item);
+    tellFeed([item], [decisionFeedback(item)]);
+  }
+
+  function showHidden() {
+    const hidden = new Map(
+      history.filter((item) => item.type !== "sent").map((item) => [item.cardId, item]),
+    );
+    const restored = [...hidden.values()].map((item) =>
+      restoredFeedback(item, Date.now(), randomUUID()),
+    );
+    restoreHiddenDecisions(storage ?? window.localStorage);
+    tellFeed(restored, restored);
   }
 
   const actions: DecisionQueueActions = {
@@ -233,6 +316,7 @@ export function useDecisionQueue({
     history,
     actions,
     hiddenCount: everyCard.length - cards.length,
-    showHidden: () => restoreHiddenDecisions(storage ?? window.localStorage),
+    showHidden,
+    trouble: { ...trouble, retry },
   };
 }

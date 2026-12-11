@@ -3,8 +3,14 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { act, fakeTimers, render, type Screen } from "../../../test/render";
 import { SharedTooltipProvider } from "../../components/ui/shared-tooltip";
 import { DecisionCard } from "./DecisionCard";
-import { decisionFixture, decisionStorageFixture, fixtureScope } from "./fixtures.test-fixtures";
-import { readDecisionHistory } from "./history";
+import { DecisionFeedTrouble } from "./DecisionFeedTrouble";
+import {
+  decisionFixture,
+  decisionStorageFixture,
+  fixtureNow,
+  fixtureScope,
+} from "./fixtures.test-fixtures";
+import { queueDecisionFeedback, readDecisionHistory } from "./history";
 import { decisionAnchor, decisionKey, type SendDecisionHandoff } from "./model";
 import { useDecisionQueue, type UseDecisionQueueOptions } from "./useDecisionQueue";
 
@@ -26,6 +32,8 @@ function Queue({ focused, ...options }: UseDecisionQueueOptions & { focused?: bo
           threadLabel="Fixture thread"
         />
       ))}
+      <DecisionFeedTrouble {...queue.trouble} />
+      {queue.hiddenCount > 0 && <button onClick={queue.showHidden}>Show hidden</button>}
     </SharedTooltipProvider>
   );
 }
@@ -231,5 +239,150 @@ describe("the shared decision card", () => {
     await expect
       .element(article(screen).getByRole("status"))
       .toHaveTextContent("Sent to Fixture thread");
+  });
+
+  it("gets every answer to the feed once, after an outage, and to every other device", async () => {
+    type Event = { readonly eventId: string; readonly type: string };
+    const events: Event[] = [];
+    let status = 503;
+    let refused = 0;
+    const fetch = vi.spyOn(window, "fetch").mockImplementation(async (input, init) => {
+      const { pathname } = new URL(String(input), window.location.href);
+      if (pathname === "/workspace-feeds.json") return new Response(null, { status: 404 });
+      if (init?.method === "POST") {
+        if (status !== 200) {
+          refused++;
+          return new Response(null, { status });
+        }
+        const { version: _, ...event } = JSON.parse(String(init.body));
+        events.push(event);
+        return Response.json({ version: 1, result: "created" });
+      }
+      // The latest of each kind of answer, in the order they got here.
+      const latest = new Map<string, Event>();
+      for (const event of events) {
+        const kind = ["sent", "restored"].includes(event.type) ? event.type : "hidden";
+        latest.delete(kind);
+        latest.set(kind, event);
+      }
+      return Response.json({ version: 1, candidates, feedback: [...latest.values()] });
+    });
+    const sendHandoff = vi.fn<SendDecisionHandoff>().mockResolvedValue({ messageId: "message" });
+    const feed = { feedPath: "/decisions", feedbackPath: "/feedback", sendHandoff };
+    const types = () => events.map((event) => event.type);
+    const here = decisionStorageFixture();
+    const elsewhere = decisionStorageFixture();
+    try {
+      await using screen = await render(<Queue {...feed} storage={here} />);
+      await article(screen).getByRole("button", { name: "Mark handled" }).click();
+      await article(screen).getByRole("button", { name: "Confirm handled" }).click();
+      await expect.element(article(screen)).not.toBeInTheDocument();
+      await expect.element(screen.getByText("1 answer wasn’t saved.")).toBeVisible();
+      status = 401;
+      refused = 0;
+      await screen.getByRole("button", { name: "Try again" }).click();
+      await vi.waitFor(() => expect(refused).toBe(1));
+      await expect.element(screen.getByText("1 answer wasn’t saved.")).toBeVisible();
+      expect(types()).toEqual([]);
+      status = 200;
+      await screen.getByRole("button", { name: "Try again" }).click();
+      await expect.element(screen.getByText("1 answer wasn’t saved.")).not.toBeInTheDocument();
+      expect(types()).toEqual(["handled"]);
+      expect(here.length).toBe(1);
+      await screen.unmount();
+
+      await using other = await render(<Queue {...feed} storage={elsewhere} />);
+      await other.getByRole("button", { name: "Show hidden" }).click();
+      await expect.element(article(other)).toBeVisible();
+      await vi.waitFor(() => expect(types()).toEqual(["handled", "restored"]));
+      await article(other).getByRole("button", { name: "Mark handled" }).click();
+      await article(other).getByRole("button", { name: "Confirm handled" }).click();
+      await vi.waitFor(() => expect(types()).toHaveLength(3));
+      await other.getByRole("button", { name: "Show hidden" }).click();
+      await vi.waitFor(() => expect(types()).toHaveLength(4));
+
+      // Brought back, although this device still remembers handling it.
+      await using back = await render(<Queue {...feed} storage={here} />);
+      await article(back).getByRole("button", { name: "Use the short cover" }).click();
+      await article(back).getByRole("button", { name: "Confirm and send" }).click();
+      await vi.waitFor(() =>
+        expect(types()).toEqual(["handled", "restored", "handled", "restored", "sent"]),
+      );
+      await other.unmount();
+      await using last = await render(<Queue {...feed} storage={decisionStorageFixture()} />);
+      await expect
+        .element(article(last).getByRole("status"))
+        .toHaveTextContent("Sent to Fixture thread");
+      await expect
+        .element(last.getByRole("button", { name: "Show hidden" }))
+        .not.toBeInTheDocument();
+      expect(new Set(events.map((event) => event.eventId)).size).toBe(5);
+    } finally {
+      fetch.mockRestore();
+    }
+  });
+
+  it("sends a waiting answer once from two windows, and only while one is open", async () => {
+    const posts: { readonly signal: AbortSignal; readonly answer: (value: Response) => void }[] =
+      [];
+    const fetch = vi.spyOn(window, "fetch").mockImplementation(async (input, init) => {
+      const { pathname } = new URL(String(input), window.location.href);
+      if (pathname === "/workspace-feeds.json") return new Response(null, { status: 404 });
+      if (init?.method !== "POST") return Response.json({ version: 1, candidates });
+      const { promise, resolve, reject } = Promise.withResolvers<Response>();
+      init.signal!.addEventListener("abort", () => reject(init.signal!.reason));
+      posts.push({ signal: init.signal!, answer: resolve });
+      return promise;
+    });
+    const feed = { feedPath: "/decisions", feedbackPath: "/feedback" };
+    const storage = decisionStorageFixture();
+    queueDecisionFeedback(storage, {
+      version: 1,
+      eventId: "waiting",
+      cardId: decisionKey(card),
+      scope: fixtureScope,
+      kind: card.kind,
+      type: "handled",
+      at: fixtureNow,
+    });
+    try {
+      await using first = await render(<Queue {...feed} storage={storage} />);
+      await using second = await render(<Queue {...feed} storage={storage} />);
+      await vi.waitFor(() => expect(posts).toHaveLength(1));
+      await first.unmount();
+      expect(posts[0]!.signal.aborted).toBe(true);
+      await vi.waitFor(() => expect(posts).toHaveLength(2));
+      posts[1]!.answer(Response.json({ version: 1, result: "created" }));
+      await vi.waitFor(() => expect(storage.length).toBe(0));
+      await second.unmount();
+      expect(posts).toHaveLength(2);
+    } finally {
+      fetch.mockRestore();
+    }
+  });
+
+  it("keeps the cards and says so when the feed breaks", async () => {
+    using _clock = fakeTimers();
+    let body: unknown = { version: 1, candidates };
+    const fetch = vi.spyOn(window, "fetch").mockImplementation(async () => Response.json(body));
+    const shown = (check: () => void) => vi.waitFor(check);
+    const stale = (screen: Screen) => screen.getByText("Decisions may be out of date.");
+    try {
+      await using screen = await render(
+        <Queue feedPath="/decisions" storage={decisionStorageFixture()} />,
+      );
+      await shown(() => expect(article(screen).query()).not.toBeNull());
+      expect(stale(screen).query()).toBeNull();
+      body = { version: 1, candidates: "none" };
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      await shown(() => expect(stale(screen).query()).not.toBeNull());
+      expect(article(screen).query()).not.toBeNull();
+      body = { version: 1, candidates: [] };
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      await shown(() => expect(article(screen).query()).toBeNull());
+      expect(stale(screen).query()).toBeNull();
+    } finally {
+      fetch.mockRestore();
+    }
   });
 });

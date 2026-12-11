@@ -1,7 +1,14 @@
-import { parseDecisionDisposition } from "./feed";
+import {
+  parseDecisionAnswers,
+  parseDecisionDisposition,
+  postDecisionFeedback,
+  type DecisionAnswer,
+  type DecisionFeedback,
+} from "./feed";
 import { learningWindowMs, type DecisionDisposition } from "./model";
 
 export const decisionHistoryPrefix = "t3.workspace.decisions.v1.";
+const feedbackPrefix = "t3.workspace.decision-feedback.v1.";
 const historyChange = "t3:decision-history-change";
 const snapshots = new WeakMap<
   Storage,
@@ -85,6 +92,82 @@ export function persistDecisionDisposition(storage: Storage, item: DecisionDispo
   }
   storage.setItem(decisionHistoryPrefix + item.eventId, JSON.stringify(item));
   announceHistoryChange(storage);
+}
+
+/**
+ * Every reply that was sent, with what hides each card now. `answers` are in the order the feed
+ * got them, because devices' clocks differ. The last one for a card replaces this device's own.
+ */
+export function mergeDecisionHistory(
+  local: readonly DecisionDisposition[],
+  answers: readonly DecisionAnswer[],
+): readonly DecisionDisposition[] {
+  const own = new Map(local.map((item) => [item.eventId, item]));
+  const sent = new Map<string, DecisionDisposition>();
+  const latest = new Map<string, DecisionAnswer>();
+  for (const item of answers) {
+    if (item.type !== "sent") latest.set(item.cardId, own.get(item.eventId) ?? item);
+    else if (!own.has(item.eventId)) sent.set(item.eventId, item);
+  }
+  return [
+    ...local.filter((item) => item.type === "sent" || !latest.has(item.cardId)),
+    ...sent.values(),
+    ...[...latest.values()].flatMap((item) => (item.type === "restored" ? [] : [item])),
+  ];
+}
+
+/** Keeps an answer until the feed has it. */
+export function queueDecisionFeedback(storage: Storage, item: DecisionFeedback): void {
+  storage.setItem(feedbackPrefix + item.eventId, JSON.stringify(item));
+}
+
+function waitingFeedback(storage: Storage): readonly DecisionFeedback[] {
+  const items: DecisionFeedback[] = [];
+  for (let index = 0; index < storage.length; index++) {
+    const key = storage.key(index);
+    if (!key?.startsWith(feedbackPrefix)) continue;
+    try {
+      items.push(JSON.parse(storage.getItem(key)!) as DecisionFeedback);
+    } catch {
+      // A malformed entry does not hold up the others.
+    }
+  }
+  return items.sort((left, right) => left.at - right.at);
+}
+
+/** The answers the feed doesn't have yet. */
+export function waitingAnswers(storage: Storage): readonly DecisionAnswer[] {
+  return parseDecisionAnswers({
+    version: 1,
+    candidates: [],
+    feedback: waitingFeedback(storage),
+  });
+}
+
+/** Sends every kept answer, oldest first, and counts the ones that still aren't saved. */
+export async function flushDecisionFeedback(
+  storage: Storage,
+  path: string,
+  origin: string,
+  signal: AbortSignal,
+  request = fetch,
+): Promise<number> {
+  async function send() {
+    const held = new Set<string>();
+    for (const item of waitingFeedback(storage)) {
+      // A card's answers stay in order, because the feed's last one wins.
+      if (held.has(item.cardId)) continue;
+      const result = await postDecisionFeedback(path, origin, item, signal, request);
+      if (result === "offline") break;
+      if (result === "saved") storage.removeItem(feedbackPrefix + item.eventId);
+      if (result === "failed") held.add(item.cardId);
+    }
+    return waitingFeedback(storage).length;
+  }
+  // One window sends at a time, so no answer goes out twice.
+  return globalThis.navigator?.locks
+    ? navigator.locks.request("t3.workspace.decision-feedback", { signal }, send)
+    : send();
 }
 
 /** Brings back every dismissed, snoozed and handled decision. Sent receipts stay. */

@@ -1,7 +1,7 @@
 import type { ScopedProjectRef } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
-import { render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 import { fixtureProject, fixtureResources, otherEnvironment } from "./fixtures.test-support";
 import { SpaceFiles, SpaceMeetings, useSpaceResources, type SpaceResourceData } from "./index";
 
@@ -120,6 +120,11 @@ it("keeps files and decisions during lead changes and drops data when the enviro
   );
   await expect.element(screen.getByText("No files yet.")).toBeVisible();
   await expect.element(screen.getByText("No meetings yet.")).toBeVisible();
+
+  const unfed = { ...fixtureResources, files: [], meetings: [] };
+  await screen.rerender(<Panels data={{ ...unfed, notConnected: ["files", "meetings"] }} />);
+  await expect.element(screen.getByText("Files are unavailable.")).toBeVisible();
+  await expect.element(screen.getByText("Meetings are unavailable.")).toBeVisible();
 });
 
 it("renders offline feed states and ignores an old project's late response", async () => {
@@ -147,6 +152,27 @@ it("renders offline feed states and ignores an old project's late response", asy
       expect.objectContaining({ redirect: "error" }),
     );
     await expect.element(screen.getByText("Installer review")).not.toBeInTheDocument();
+  } finally {
+    fetch.mockRestore();
+  }
+});
+
+it("tries again after a failed read", async () => {
+  using _clock = fakeTimers();
+  let working = false;
+  const fetch = vi
+    .spyOn(window, "fetch")
+    .mockImplementation(async () =>
+      working ? Response.json(fixtureResources) : new Response(null, { status: 503 }),
+    );
+  try {
+    await using screen = await render(<Panels feedPath="/__space-test-feed" />);
+    const shown = (text: string) =>
+      vi.waitFor(() => expect(screen.getByText(text).query()).not.toBeNull());
+    await shown("Files are unavailable.");
+    working = true;
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    await shown("Installer review");
   } finally {
     fetch.mockRestore();
   }

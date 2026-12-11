@@ -3,8 +3,10 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import * as Effect from "effect/Effect";
-import { FetchHttpClient, HttpClient } from "effect/http";
 import { AsyncResult, Atom } from "effect/reactivity";
+
+import { feedOrigin } from "./feedOrigin";
+import { readSpaceBody } from "./spaceResources/resourceFetch";
 
 const count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const link = Schema.String.check(Schema.isPattern(/^https:\/\//i));
@@ -67,23 +69,19 @@ export function readPulseReport(input: unknown): PulseReport | null {
   return Option.getOrNull(Schema.decodeUnknownOption(pulseReport)(input));
 }
 
+export async function loadPulseReport(path: string, origin: string, signal: AbortSignal) {
+  const url = URL.parse(path, origin);
+  if (!url || url.origin !== origin || url.username || url.password) return null;
+  const response = await fetch(url, { mode: "cors", redirect: "error", cache: "no-store", signal });
+  const body = await readSpaceBody(response, 1024 * 1024);
+  return body && readPulseReport(JSON.parse(await body.text()));
+}
+
 const pulseReportAtom = Atom.family((path: string) =>
   Atom.make(
-    Effect.gen(function* () {
-      if (!path) return null;
-      const url = URL.parse(path, document.baseURI);
-      if (!url || url.origin !== window.location.origin || url.username || url.password)
-        return null;
-      const response = yield* HttpClient.get(url.href);
-      if (response.status < 200 || response.status >= 300) return null;
-      return readPulseReport(yield* response.json);
-    }).pipe(
-      Effect.provideService(FetchHttpClient.RequestInit, {
-        mode: "same-origin",
-        redirect: "error",
-        cache: "no-store",
-      }),
-      Effect.provide(FetchHttpClient.layer),
+    Effect.promise(async (signal) =>
+      path ? loadPulseReport(path, await feedOrigin(), signal).catch(() => null) : null,
+    ).pipe(
       Effect.timeout("10 seconds"),
       Effect.orElseSucceed(() => null),
     ),

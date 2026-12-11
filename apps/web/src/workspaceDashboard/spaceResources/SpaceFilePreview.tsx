@@ -4,6 +4,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 
 import { AudioPreview } from "~/components/files/AudioPreview";
 
+import { feedOrigin } from "../feedOrigin";
 import type { SpaceFile } from "./model";
 import { loadSpacePreview, staticHtmlPreview } from "./preview";
 
@@ -95,20 +96,19 @@ export function SpaceFilePreview({
   useEffect(() => {
     const controller = new AbortController();
     let objectUrl: string | undefined;
-    void loadSpacePreview(
-      file,
-      window.location.origin,
-      controller.signal,
-      thumbnail ? 512 * 1024 : undefined,
-    ).then((preview) => {
-      if (controller.signal.aborted) return;
-      if (preview === null || "text" in preview) {
-        setLoaded({ file, preview });
-      } else {
-        objectUrl = URL.createObjectURL(preview.blob);
-        setLoaded({ file, preview: { kind: preview.kind, url: objectUrl } });
-      }
-    });
+    void feedOrigin()
+      .then((origin) =>
+        loadSpacePreview(file, origin, controller.signal, thumbnail ? 512 * 1024 : undefined),
+      )
+      .then((preview) => {
+        if (controller.signal.aborted) return;
+        if (preview === null || "text" in preview) {
+          setLoaded({ file, preview });
+        } else {
+          objectUrl = URL.createObjectURL(preview.blob);
+          setLoaded({ file, preview: { kind: preview.kind, url: objectUrl } });
+        }
+      });
     return () => {
       controller.abort();
       if (objectUrl !== undefined) URL.revokeObjectURL(objectUrl);

@@ -34,13 +34,15 @@ import { DashboardPage } from "./WorkspaceSpaceLayout";
 export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProjectRef }) {
   const { environments } = useEnvironments();
   const [selected, setSelected] = useState({ key: "", hash: "", tab: "overview" });
-  const resources = useSpaceResources(projectRef, {
-    feedPath: import.meta.env.VITE_WORKSPACE_SPACE_FEED_PATH,
-  });
   const { workspace, bootstrapped } = useWorkspace();
   const focusedRequest = useLocation({ select: (location) => location.hash });
   const key = projectKey(projectRef);
   const space = workspace.spaces.find((candidate) => spaceHolds(candidate, projectRef));
+  const repository = space?.project.repositoryIdentity?.canonicalKey;
+  const resources = useSpaceResources(projectRef, {
+    feedPath: import.meta.env.VITE_WORKSPACE_SPACE_FEED_PATH,
+    ...(repository ? { repository } : {}),
+  });
   const machines = environments.filter((environment) =>
     space?.copies.some((copy) => copy.environmentId === environment.environmentId),
   );

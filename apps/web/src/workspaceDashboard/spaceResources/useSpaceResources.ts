@@ -1,17 +1,26 @@
 import type { ScopedProjectRef } from "@t3tools/contracts";
 import { useEffect, useState } from "react";
 
+import { feedOrigin } from "../feedOrigin";
 import { sameProject, type SpaceResourceData, type SpaceResourceState } from "./model";
 import { loadSpaceResources, spaceFeedUrl } from "./resourceFetch";
 
 export function useSpaceResources(
   project: ScopedProjectRef,
-  { data, feedPath }: { readonly data?: SpaceResourceData; readonly feedPath?: string } = {},
+  {
+    data,
+    feedPath,
+    repository,
+  }: {
+    readonly data?: SpaceResourceData;
+    readonly feedPath?: string;
+    readonly repository?: string;
+  } = {},
 ): SpaceResourceState {
   const { environmentId, projectId } = project;
   const url =
     data === undefined && feedPath && typeof window !== "undefined"
-      ? spaceFeedUrl(feedPath, window.location.origin, project)
+      ? spaceFeedUrl(feedPath, window.location.origin, project, repository)
       : null;
   const [result, setResult] = useState<{
     readonly url: string;
@@ -20,13 +29,24 @@ export function useSpaceResources(
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A feed read follows the selected project and aborts when its scope changes.
   useEffect(() => {
-    if (url === null) return;
+    if (url === null || !feedPath) return;
     const controller = new AbortController();
-    void loadSpaceResources(url, { environmentId, projectId }, controller.signal).then((data) => {
-      if (!controller.signal.aborted) setResult({ url, data });
-    });
-    return () => controller.abort();
-  }, [url, environmentId, projectId]);
+    const project = { environmentId, projectId };
+    const current = url;
+    let retry: number | undefined;
+    async function read(path: string) {
+      const source = spaceFeedUrl(path, await feedOrigin(), project, repository);
+      const data = source ? await loadSpaceResources(source, project, controller.signal) : null;
+      if (controller.signal.aborted) return;
+      setResult({ url: current, data });
+      if (data === null) retry = window.setTimeout(() => void read(path), 60_000);
+    }
+    void read(feedPath);
+    return () => {
+      controller.abort();
+      window.clearTimeout(retry);
+    };
+  }, [url, feedPath, environmentId, projectId, repository]);
 
   if (data === undefined && url !== null && result?.url !== url) {
     return { status: "loading", project };

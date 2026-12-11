@@ -16,11 +16,14 @@ export function spaceFeedUrl(
   path: string,
   origin: string,
   { environmentId, projectId }: ScopedProjectRef,
+  repository?: string,
 ) {
   const url = sameOriginUrl(path, origin);
   if (url === null) return null;
   url.searchParams.set("environmentId", environmentId);
   url.searchParams.set("projectId", projectId);
+  // A project has a different ID on each machine, but one repository.
+  if (repository) url.searchParams.set("repository", repository);
   return url.href;
 }
 
@@ -29,7 +32,7 @@ export async function fetchSpaceResponse(url: string, signal: AbortSignal, timeo
     cache: "no-store",
     credentials: "same-origin",
     redirect: "error",
-    mode: "same-origin",
+    mode: "cors",
     signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)]),
   });
 }
