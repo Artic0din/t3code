@@ -8,7 +8,6 @@ import { PULL_REQUEST } from "../seed.ts";
 import * as find from "../selectors.ts";
 import { InfrastructureError } from "../stack.ts";
 
-// The owner removed Analytics, so Pulse has six of the seven tabs the post shows.
 const TABS = ["All", "Machines", "Devices", "Usage", "Wallets", "Shipping"];
 
 const fixture = (t: Tools) => pulseFeed(t.world.threads.plain);
@@ -56,7 +55,7 @@ const answer =
     return { ...frame, exit: { ...exit, value: change(exit.value ?? {}) } };
   };
 
-feedCheck("pulse/seven-tabs-with-alerts", async (t) => {
+feedCheck("pulse/six-tabs-with-alerts", async (t) => {
   const feed = fixture(t);
   serve(t, {
     ...feed,
