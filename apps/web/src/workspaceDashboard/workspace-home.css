@@ -6,15 +6,6 @@
   overflow: hidden;
   background: var(--home-rail);
   color: var(--foreground);
-  padding-block: 8px;
-  padding-inline-end: 8px;
-}
-[data-workspace-home][data-sidebar-state="collapsed"] [data-workspace-home-shell] {
-  padding-inline-start: 8px;
-}
-[data-workspace-home][data-sidebar-state="collapsed"]
-  :is([data-workspace-area="space"], [data-slot="sidebar-inset"]:not([data-workspace-home-shell])) {
-  margin-inline-start: 8px;
 }
 [data-workspace-home-canvas] {
   position: relative;
@@ -23,14 +14,12 @@
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
-  border: 1px solid var(--workspace-canvas-border);
-  border-radius: 12px;
 }
 [data-workspace-home-canvas],
 [data-workspace-chat] {
   --workspace-canvas-border: color-mix(
     in srgb,
-    light-dark(#e6e3e0, #29282b),
+    var(--border),
     var(--contrast-foreground) var(--appearance-contrast-border-boost, 0%)
   );
 }
@@ -43,54 +32,118 @@
   overflow: auto;
   scrollbar-width: thin;
   overscroll-behavior-y: contain;
-  scroll-padding-block: 24px calc(var(--home-composer-height, 85px) + 41px);
+  scroll-padding-block: 18px;
 }
+
 [data-workspace-home-grid] {
   display: grid;
-  grid-template-columns: minmax(0, 0.687fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) clamp(248px, 28cqi, 318px);
+  grid-template-areas: "day day" "requests summary";
   align-items: start;
-  gap: clamp(24px, 5.26cqi, 62px);
-  max-width: 1320px;
+  column-gap: clamp(22px, 3cqi, 40px);
+  row-gap: 24px;
+  max-width: 1270px;
   margin-inline: auto;
-  padding: max(0px, calc(clamp(56px, 6.13cqi, 72px) - var(--home-titlebar-height, 0px)))
-    clamp(22px, 4.08cqi, 48px) calc(var(--home-composer-height, 85px) + 40px);
+  padding: max(18px, calc(40px - var(--home-titlebar-height, 0px))) clamp(18px, 3.9cqi, 52px) 36px;
 }
-[data-workspace-home-overview] {
+[data-home-day] {
+  grid-area: day;
   display: flex;
-  min-width: 0;
-  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding-bottom: 22px;
+  border-bottom: 1px solid var(--border);
 }
-[data-workspace-home-overview] h1 {
-  margin: 6px 0 0;
-  font-size: clamp(36px, 4.05cqi, 48px);
-  line-height: 0.96;
+[data-home-day] h1 {
+  font-size: clamp(24px, 2.65cqi, 32px);
+  line-height: 1.18;
   overflow-wrap: anywhere;
 }
-[data-workspace-home-overview] h1 span {
-  display: block;
+[data-home-day] p {
+  font-size: 14px;
+  line-height: 1.45;
+  margin-top: 5px;
   color: var(--muted-foreground);
 }
-[data-workspace-home-overview] header p {
-  margin-top: 17px;
+[data-workspace-home-shell] [data-home-day] time {
+  font: inherit;
+  font-size: 14px;
+  white-space: nowrap;
+  font-weight: 550;
+  text-align: end;
+}
+[data-home-day] time span {
+  display: block;
+  font-size: 12px;
+  font-weight: 500;
   color: var(--muted-foreground);
-  font-size: 15px;
-  line-height: 25px;
+  margin-bottom: 2px;
+}
+[data-workspace-home-requests] {
+  grid-area: requests;
+}
+[data-home-queue-title] {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 17px;
+  line-height: 24px;
+  font-weight: 640;
+  letter-spacing: -0.018em;
+  margin-bottom: 3px;
+}
+[data-home-queue-title] svg {
+  color: var(--workspace-blue);
+  width: 19px;
+  height: 19px;
+}
+[data-home-queue-title] span {
+  color: var(--muted-foreground);
+  font-weight: 500;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+[data-workspace-home-overview] {
+  grid-area: summary;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
+  min-width: 0;
+}
+[data-workspace-home-overview] h2 {
+  font-size: 14px;
+  font-weight: 620;
+  color: var(--foreground);
+  line-height: 24px;
+  letter-spacing: -0.015em;
 }
 [data-home-request-index] {
   display: grid;
-  gap: 4px;
-  margin-top: 28px;
+  margin-top: 10px;
+}
+[data-home-request-index] li + li {
+  border-top: 1px solid var(--dashboard-hairline);
 }
 [data-home-request-index] button {
   display: flex;
-  min-height: 42px;
+  min-height: 40px;
   width: 100%;
   align-items: center;
-  gap: 12px;
-  padding-inline-end: 8px;
-  border-radius: 8px;
+  gap: 9px;
+  border-radius: 6px;
+  padding: 6px;
   text-align: start;
-  font-size: 14px;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 18px;
+}
+[data-home-request-index] [data-home-project-mark] {
+  border: 0;
+  background: none;
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
 }
 [data-home-request-index] button:hover {
   background: var(--accent);
@@ -104,7 +157,6 @@
   outline-offset: 2px;
 }
 [data-home-active-spaces] {
-  margin-top: 31px;
   font-size: 13px;
 }
 [data-home-active-spaces] header {
@@ -114,14 +166,14 @@
   color: var(--muted-foreground);
 }
 [data-home-active-spaces] header a {
-  color: var(--foreground);
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  color: var(--workspace-blue);
+  align-self: center;
+  font-size: 12px;
 }
 [data-workspace-home-requests] {
   display: flex;
   flex-direction: column;
-  gap: 21px;
+  gap: 12px;
   min-width: 0;
 }
 [data-home-empty-requests] {
@@ -138,9 +190,9 @@
   font-size: 13px;
 }
 [data-decision-feed-trouble] button {
-  color: var(--foreground);
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  color: var(--workspace-blue);
+  align-self: center;
+  font-size: 12px;
 }
 [data-home-show-hidden] {
   justify-self: start;
@@ -151,28 +203,18 @@
   text-underline-offset: 3px;
 }
 
-@container (max-width: 735px) {
+@container (max-width: 765px) {
   [data-workspace-home-grid] {
+    grid-template-areas: "day" "requests" "summary";
     grid-template-columns: minmax(0, 1fr);
+    row-gap: 18px;
   }
-  [data-workspace-home-overview] header p {
-    margin-top: 24px;
-  }
-  [data-home-request-index],
-  [data-home-active-spaces] {
-    margin-top: 18px;
+  [data-home-day] {
+    padding-bottom: 16px;
   }
 }
-@media (max-width: 767px) {
-  [data-workspace-home-shell] {
-    padding: 5px;
+@container (max-width: 465px) {
+  [data-home-day] time {
+    display: none;
   }
-}
-[data-workspace-home-scroll],
-[data-space-scroll]:has(> * > [data-space-composer-clearance]) {
-  mask-image: linear-gradient(
-    to bottom,
-    black calc(100% - var(--home-composer-height, 85px) - 23px),
-    transparent calc(100% - var(--home-composer-height, 85px))
-  );
 }

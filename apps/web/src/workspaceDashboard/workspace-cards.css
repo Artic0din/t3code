@@ -2,13 +2,13 @@
   display: flex;
   min-width: 0;
   flex-direction: column;
-  gap: 21px;
+  gap: 12px;
 }
 [data-workspace-request-card] {
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: 13px;
+  border-radius: 10px;
   background: var(--card);
   outline-offset: 2px;
 }
@@ -17,11 +17,11 @@
 }
 [data-workspace-request-heading] {
   display: flex;
-  min-height: 46px;
+  min-height: 40px;
   align-items: center;
   gap: 10px;
-  padding: 7px 16px 7px 18px;
-  background: var(--dashboard-band);
+  padding: 10px 14px 4px 16px;
+  background: var(--card);
 }
 [data-workspace-request-heading] [data-home-project-mark] {
   width: 22px;
@@ -34,9 +34,9 @@
   min-width: 0;
   padding-top: 1px;
   overflow-wrap: anywhere;
-  font-size: 14.5px;
+  font-size: 15px;
   line-height: 21px;
-  font-weight: 450;
+  font-weight: 610;
 }
 [data-workspace-request-heading] time {
   margin-inline-end: 4px;
@@ -50,12 +50,12 @@
   min-width: 0;
   flex-direction: column;
   gap: 11px;
-  padding: 14px 18px 16px;
+  padding: 6px 16px 14px;
   font-size: 13px;
 }
 [data-workspace-request-body] button,
 [data-workspace-request-body] a {
-  font-weight: 450;
+  font-weight: 520;
 }
 [data-workspace-request-body] :is(button, a)[class*="border-input"] {
   border-color: var(--border);

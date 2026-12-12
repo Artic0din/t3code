@@ -12,6 +12,7 @@ import {
   HouseIcon,
   KeyboardIcon,
   LayoutGridIcon,
+  PanelsTopLeftIcon,
   PlusIcon,
   SearchIcon,
   SettingsIcon,
@@ -135,8 +136,10 @@ function RailHeader() {
     <>
       <header data-home-rail-brand="">
         <Link to="/" aria-label="T3 Code" data-home-wordmark="">
-          <b>T3</b>
-          <i>custom</i>
+          <span>
+            <PanelsTopLeftIcon aria-hidden="true" />
+          </span>
+          <b>Workspace</b>
         </Link>
         <SidebarTrigger aria-label="Toggle main sidebar" data-home-rail-icon="" />
         <button

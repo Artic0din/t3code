@@ -10,29 +10,29 @@
   --sidebar-row-hover: var(--contrast-accent);
   --sidebar-row-active: var(--home-rail-active);
   --sidebar-row-selected: var(--home-rail-active);
-  --home-rail: light-dark(#f4f2f0, #1b1a1d);
-  --home-rail-button: light-dark(#fff, #202022);
-  --home-rail-active: light-dark(#e3e1dd, #2c2c2e);
-  --workspace-canvas: light-dark(#fdfbf9, #141316);
+  --home-rail: light-dark(#edf0f5, #212328);
+  --home-rail-button: light-dark(#fff, #303238);
+  --home-rail-active: light-dark(#d7e6ff, #213e68);
+  --workspace-canvas: light-dark(#f8f9fc, #18191d);
   --background: var(--workspace-canvas);
-  --card: light-dark(#fff, #1f1f21);
-  --dashboard-band: light-dark(#f1f0ec, #252527);
+  --card: light-dark(#fff, #24262b);
+  --dashboard-band: light-dark(#f1f4f8, #292c32);
   --dashboard-hairline: color-mix(in srgb, var(--contrast-border) 55%, transparent);
-  --dashboard-track: light-dark(#eceae8, #262628);
-  --dashboard-inset: light-dark(#fdfbf9, #141316);
-  --contrast-foreground: light-dark(#1b1a18, #f4f3f6);
-  --contrast-muted-foreground: light-dark(#66645e, #a6a5aa);
-  --contrast-accent: light-dark(#e3e1de, #2e2e31);
+  --dashboard-track: light-dark(#e6e9ef, #303238);
+  --dashboard-inset: light-dark(#f8f9fc, #18191d);
+  --contrast-foreground: light-dark(#191c23, #f4f5f8);
+  --contrast-muted-foreground: light-dark(#586173, #afb6c3);
+  --contrast-accent: light-dark(#e0e5ed, #32353c);
   --contrast-border: color-mix(
     in srgb,
-    light-dark(#e3e0dc, #333336),
+    light-dark(#dce1e9, #393c44),
     var(--contrast-foreground) var(--appearance-contrast-border-boost, 0%)
   );
   --contrast-input: color-mix(in srgb, var(--contrast-border), var(--contrast-foreground) 10%);
-  --contrast-ring: light-dark(#645f59, #b4b0ac);
+  --workspace-blue: light-dark(#095ece, #78b1ff);
+  --contrast-ring: var(--workspace-blue);
   --contrast-placeholder: var(--contrast-muted-foreground);
-  --primary: var(--contrast-foreground);
-  --primary-foreground: var(--background);
+
   --popover: var(--card);
   --secondary: var(--contrast-accent);
   --contrast-secondary-foreground: var(--contrast-foreground);
@@ -62,14 +62,16 @@
     [data-workspace-area="space"],
     [data-workspace-pulse]
   ) {
-  font-family: "Commissioner Variable", var(--font-sans);
+  font-family: -apple-system, BlinkMacSystemFont, system-ui, var(--font-sans);
 }
-:is([data-workspace-home-overview], [data-space-heading], [data-spaces], [data-workspace-pulse])
-  h1 {
-  font-family: "Newsreader Variable", "Iowan Old Style", Georgia, serif;
-  font-variation-settings: "opsz" 28;
-  font-weight: 340;
-  letter-spacing: -0.04em;
+[data-workspace-home-shell],
+[data-workspace-area="space"] {
+  --primary: light-dark(#0962d7, #1265cc);
+  --primary-foreground: #fff;
+}
+:is([data-home-day], [data-space-heading], [data-spaces], [data-workspace-pulse]) h1 {
+  font-weight: 650;
+  letter-spacing: -0.032em;
 }
 [data-workspace-area="home"] time,
 [data-workspace-area="space"] time,
@@ -81,15 +83,15 @@
   font: inherit;
 }
 [data-workspace-home]:has([data-workspace-home-rail]) [data-app-sidebar] {
-  border-inline-end-width: 0;
+  border-inline-end: 1px solid var(--border);
 }
 @media (min-width: 768px) {
   [data-workspace-home] > [data-slot="sidebar-inset"]:where(:not([data-workspace-home-shell])),
   [data-workspace-area="space"] {
-    margin: 8px 8px 8px 0;
-    height: calc(100dvh - 16px);
-    border: 1px solid var(--contrast-border);
-    border-radius: 12px;
+    margin: 0;
+    height: 100dvh;
+    border: 0;
+    border-radius: 0;
     background: var(--background);
   }
   [data-workspace-home] {

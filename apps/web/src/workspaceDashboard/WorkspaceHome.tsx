@@ -12,7 +12,7 @@ import {
 import { decisionAnchor } from "./decisionQueue";
 import { projectKey } from "@t3tools/client-runtime/state/entities";
 import { Link } from "@tanstack/react-router";
-import { CheckIcon } from "lucide-react";
+import { CheckIcon, InboxIcon } from "lucide-react";
 
 import { useContext } from "react";
 import { AccountGivenNameContext } from "./accountGivenName";
@@ -43,7 +43,8 @@ export function WorkspaceHome() {
   const hiddenDecisions = useHiddenDecisions();
   const dismissals = useDismissals();
   const hiddenCount = workspace.hidden.length + hiddenDecisions.count;
-  const hour = new Date(useNowMinute() + "Z").getHours();
+  const today = new Date(useNowMinute() + "Z");
+  const hour = today.getHours();
   const greeting =
     hour < 12
       ? name
@@ -79,74 +80,26 @@ export function WorkspaceHome() {
         {isElectron ? <WorkspacePageHeader electron /> : null}
         <div data-workspace-home-scroll="">
           <div data-workspace-home-grid="">
-            <div data-workspace-home-overview="">
-              <header>
+            <header data-home-day="">
+              <div>
                 <h1>
                   {greeting}
-                  {name && <span>{name}</span>}
+                  {name && <span> {name}</span>}
                 </h1>
                 <p>
-                  {complete
-                    ? "Checked across your spaces, PRs, and machines."
-                    : "Some sources haven’t been checked yet."}
-                  <br />
                   <span>{readyText}</span>
+                  {!complete && <span> Some sources haven’t been checked yet.</span>}
                 </p>
-              </header>
-              {index.length + decisions.length > 0 ? (
-                <ul data-home-request-index="" aria-label="Needs me">
-                  {index.map((row) =>
-                    "status" in row ? (
-                      row.status === "dismissed" || row.status === "handled" ? (
-                        <HandledItem key={row.key} title={row.title} />
-                      ) : (
-                        <AnsweredItem key={row.key} outcome={row} />
-                      )
-                    ) : (
-                      <li key={requestAnchor(row)}>
-                        <button type="button" onClick={() => jumpToRequest(row)}>
-                          <span data-home-project-mark="">
-                            <SpaceMark project={row.project} />
-                          </span>
-                          {row.thread.title}
-                        </button>
-                      </li>
-                    ),
-                  )}
-                  {decisions.map(({ card, space }) =>
-                    card.status === "sent" ? (
-                      <HandledItem key={card.key} title={card.title} />
-                    ) : (
-                      <li key={card.key}>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const target = document.getElementById(decisionAnchor(card));
-                            target?.focus({ preventScroll: true });
-                            target?.scrollIntoView({ block: "nearest" });
-                          }}
-                        >
-                          <span data-home-project-mark="">
-                            <SpaceMark project={space.project} />
-                          </span>
-                          {card.title}
-                        </button>
-                      </li>
-                    ),
-                  )}
-                </ul>
-              ) : null}
-              <section data-home-active-spaces="">
-                <header>
-                  <h2>{activeSpaces.length > 0 ? "Active spaces" : "Recent spaces"}</h2>
-                  <Link to="/spaces">All spaces</Link>
-                </header>
-                {(activeSpaces.length > 0 ? activeSpaces : spaces).slice(0, 4).map((space) => (
-                  <CompactSpaceLink key={projectKey(space.ref)} space={space} showActivity />
-                ))}
-              </section>
-            </div>
+              </div>
+              <time dateTime={today.toISOString()}>
+                <span>{today.toLocaleDateString(undefined, { weekday: "long" })}</span>
+                {today.toLocaleDateString(undefined, { day: "numeric", month: "long" })}
+              </time>
+            </header>
             <section data-workspace-home-requests="" aria-label="Needs me">
+              <h2 data-home-queue-title="">
+                <InboxIcon aria-hidden="true" /> Needs me <span>{ready}</span>
+              </h2>
               <WorkspaceDecisionTrouble />
               <RequestQueue requests={waiting} showsReceipt={() => true} />
               {decisions.map(({ card, space, thread, actions }) => (
@@ -179,12 +132,69 @@ export function WorkspaceHome() {
                 </button>
               ) : null}
             </section>
-            {running.length > 0 ? (
-              <section className="col-span-full">
-                <SectionHeading>Running chats</SectionHeading>
-                <ThreadRows rows={running} showProject />
+            <div data-workspace-home-overview="">
+              {index.length + decisions.length > 0 ? (
+                <section data-home-shortcuts="">
+                  <h2>Jump to request</h2>
+                  <ul data-home-request-index="" aria-label="Needs me">
+                    {index.map((row) =>
+                      "status" in row ? (
+                        row.status === "dismissed" || row.status === "handled" ? (
+                          <HandledItem key={row.key} title={row.title} />
+                        ) : (
+                          <AnsweredItem key={row.key} outcome={row} />
+                        )
+                      ) : (
+                        <li key={requestAnchor(row)}>
+                          <button type="button" onClick={() => jumpToRequest(row)}>
+                            <span data-home-project-mark="">
+                              <SpaceMark project={row.project} />
+                            </span>
+                            {row.thread.title}
+                          </button>
+                        </li>
+                      ),
+                    )}
+                    {decisions.map(({ card, space }) =>
+                      card.status === "sent" ? (
+                        <HandledItem key={card.key} title={card.title} />
+                      ) : (
+                        <li key={card.key}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const target = document.getElementById(decisionAnchor(card));
+                              target?.focus({ preventScroll: true });
+                              target?.scrollIntoView({ block: "nearest" });
+                            }}
+                          >
+                            <span data-home-project-mark="">
+                              <SpaceMark project={space.project} />
+                            </span>
+                            {card.title}
+                          </button>
+                        </li>
+                      ),
+                    )}
+                  </ul>
+                </section>
+              ) : null}
+              <section data-home-active-spaces="">
+                <header>
+                  <h2>{activeSpaces.length > 0 ? "Active spaces" : "Recent spaces"}</h2>
+                  <Link to="/spaces">All spaces</Link>
+                </header>
+                {(activeSpaces.length > 0 ? activeSpaces : spaces).slice(0, 4).map((space) => (
+                  <CompactSpaceLink key={projectKey(space.ref)} space={space} showActivity />
+                ))}
               </section>
-            ) : null}
+              {running.length > 0 ? (
+                <section data-home-running="">
+                  <SectionHeading>Running chats</SectionHeading>
+                  <ThreadRows rows={running} showProject />
+                </section>
+              ) : null}
+            </div>
           </div>
         </div>
         <FridayComposer />

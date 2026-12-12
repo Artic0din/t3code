@@ -30,7 +30,6 @@ export function DashboardPage({
           className="gap-8 pt-8 @min-[48rem]:px-10 @min-[48rem]:pt-10"
         >
           {children}
-          {composer ? <div data-space-composer-clearance="" aria-hidden /> : null}
         </WorkspacePageContainer>
       </div>
       {composer}
