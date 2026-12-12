@@ -99,12 +99,12 @@ function RailHeader() {
   const { destination, openDraft } = useWorkspaceDraft();
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState(false);
-  async function start(prompt?: string) {
+  async function start() {
     if (opening) return;
     setOpening(true);
     setError(false);
     try {
-      if (!(await openDraft(prompt))) setError(true);
+      if (!(await openDraft())) setError(true);
     } catch {
       setError(true);
     }
@@ -173,10 +173,10 @@ function RailHeader() {
           <ActivityIcon />
           Pulse
         </Link>
-        <button type="button" disabled={!destination || opening} onClick={() => void start("$")}>
+        <Link to="/skills">
           <BookOpenIcon />
           Skills
-        </button>
+        </Link>
       </nav>
       {error ? (
         <p data-home-composer-error="" role="alert">

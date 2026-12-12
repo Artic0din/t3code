@@ -94,7 +94,7 @@
     "source": "plain",
     "baseline": "MATCH",
     "knownGap": false,
-    "note": "Skills opens a draft; WD:272",
+    "note": "Skills opens its own page; WD:272",
     "check": "sidebar/four-menu-items",
     "proof": "view"
   },
