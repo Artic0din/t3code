@@ -27,17 +27,32 @@ const DEFAULTS: typeof prefs.Type = {
   sorts: { recents: "activity", spaces: "manual", groups: "manual" },
   filters: { recents: NO_FILTER, spaces: NO_FILTER },
 };
+type Prefs = typeof prefs.Type;
+// Each choice has its own key, so two open tabs never write over each other's other choices.
 const PREFS_KEY = "t3code:workspace-sidebar-lists:v1";
-const decodePrefs = Schema.decodeUnknownOption(Schema.fromJsonString(prefs));
+const decodeFilter = Schema.decodeUnknownOption(Schema.fromJsonString(listFilter));
+
+function readPrefs(storage: Pick<Storage, "getItem">): Prefs {
+  const get = (key: string) => storage.getItem(`${PREFS_KEY}:${key}`);
+  const sort = <L extends keyof Sorts>(list: L) =>
+    (SORTS[list] as readonly Sorts[L][]).find((by) => by === get(`sort:${list}`)) ??
+    DEFAULTS.sorts[list];
+  const filter = (list: keyof Prefs["filters"]) =>
+    Option.getOrElse(decodeFilter(get(`filter:${list}`)), () => NO_FILTER);
+  return {
+    sorts: { recents: sort("recents"), spaces: sort("spaces"), groups: sort("groups") },
+    filters: { recents: filter("recents"), spaces: filter("spaces") },
+  };
+}
 
 /** Each list's sort and filter, kept on this machine only. */
 export function createListPrefs(storage: Pick<Storage, "getItem" | "setItem">) {
   const listeners = new Set<() => void>();
-  let value = Option.getOrElse(decodePrefs(storage.getItem(PREFS_KEY)), () => DEFAULTS);
-  function set(next: typeof value) {
+  let value = readPrefs(storage);
+  function set(key: string, stored: string, next: Prefs) {
     value = next;
     try {
-      storage.setItem(PREFS_KEY, JSON.stringify(value));
+      storage.setItem(`${PREFS_KEY}:${key}`, stored);
     } catch {
       // Storage is full or blocked: the choice still holds until the app closes.
     }
@@ -49,10 +64,20 @@ export function createListPrefs(storage: Pick<Storage, "getItem" | "setItem">) {
       listeners.add(listener);
       return () => void listeners.delete(listener);
     },
-    sort: (list: keyof Sorts, by: Sorts[keyof Sorts]) =>
-      set({ ...value, sorts: { ...value.sorts, [list]: by } }),
-    filter: (list: keyof typeof value.filters, filter: ListFilter) =>
-      set({ ...value, filters: { ...value.filters, [list]: filter } }),
+    /** Takes in what another tab chose. */
+    reload: () => {
+      const next = readPrefs(storage);
+      if (JSON.stringify(next) === JSON.stringify(value)) return;
+      value = next;
+      for (const listener of listeners) listener();
+    },
+    sort: <L extends keyof Sorts>(list: L, by: Sorts[L]) =>
+      set(`sort:${list}`, by, { ...value, sorts: { ...value.sorts, [list]: by } }),
+    filter: (list: keyof Prefs["filters"], filter: ListFilter) =>
+      set(`filter:${list}`, JSON.stringify(filter), {
+        ...value,
+        filters: { ...value.filters, [list]: filter },
+      }),
   };
 }
 

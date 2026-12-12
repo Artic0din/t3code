@@ -131,7 +131,7 @@ function SpaceList({
     const next = (by: -1 | 1) => {
       const other = spaces[index + by];
       return canOrder && group && other?.pinned === space.pinned
-        ? () => spaceGroups.place(spaceNames(space), spaceNames(other))
+        ? () => void spaceGroups.place(spaceNames(space), spaceNames(other))
         : undefined;
     };
     return {
@@ -221,7 +221,7 @@ function SortableSpaces({
     const from = rows.find(({ key }) => key === active.id)?.space;
     const onto = rows.find(({ key }) => key === over?.id)?.space;
     if (from && onto && from !== onto && from.pinned === onto.pinned) {
-      spaceGroups.place(spaceNames(from), spaceNames(onto));
+      void spaceGroups.place(spaceNames(from), spaceNames(onto));
     }
   }
   return (
