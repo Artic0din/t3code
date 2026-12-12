@@ -10,8 +10,11 @@ interface Stored {
 /** A server that keeps groups by revision, and any number of machines using it. */
 function world() {
   const server: Stored & {
-    /** What happens to the next requests, in order: none, an outage, a status, or a lost reply. */
-    faults: ("none" | "offline" | "lost" | number)[];
+    /**
+     * What happens to the next requests, in order: none, an outage, a status, a lost reply, or a
+     * status sent only once the promise gives it.
+     */
+    faults: ("none" | "offline" | "lost" | number | Promise<number>)[];
     address: string | null;
     writes: number;
     onWrite?: () => void;
@@ -32,6 +35,7 @@ function world() {
     const fault = server.faults.shift();
     if (fault === "offline") throw new TypeError("offline");
     if (typeof fault === "number") return reply(fault, {});
+    if (fault instanceof Promise) return reply(await fault, {});
     const stored = () => ({ version: 1, revision: server.revision, groups: server.groups });
     if (init.method !== "POST") return reply(200, stored());
     expect(new Headers(init.headers).get("content-type")).toBe("application/json");
@@ -169,6 +173,20 @@ it("says a move was not saved, and shows the feed's order, when it can't be conf
   expect(await desk.sync()).toBe("done");
   expect(server.writes).toBe(writes);
   expect(desk.shown()).toEqual([["Garden", "repo/b", "repo/c", "repo/d", "repo/a"]]);
+});
+
+it("keeps a move out of other edits' writes while it waits for its reply", async () => {
+  const { server, desk } = await twoMachines(["repo/a", "repo/b"]);
+  let answer = (_status: number) => {};
+  server.faults.push(new Promise((resolve) => (answer = resolve)));
+  const moving = desk.place(["repo/b"], ["repo/a"]);
+  desk.create("Boats");
+  expect(await desk.sync()).toBe("done");
+  expect(server.groups[0]?.spaces).toEqual(["repo/a", "repo/b"]);
+  answer(502);
+  await moving;
+  expect(desk.lost()).toBe(1);
+  expect(desk.shown()).toEqual([["Garden", "repo/a", "repo/b"], ["Boats"]]);
 });
 
 it("does not write over another machine's change when a move meets it", async () => {

@@ -101,14 +101,14 @@ export function createSpaceGroups(deps: {
   function load(): Local {
     return Option.getOrElse(decodeLocal(deps.storage.getItem(STORAGE_KEY)), () => EMPTY);
   }
+  /** The feed's last answer with the queued edits on top: all a write may carry. */
+  function edited() {
+    return state.edits.reduce((list, { change }) => applyChange(list, change), state.base.groups);
+  }
   function derive() {
-    const edited = state.edits.reduce(
-      (list, { change }) => applyChange(list, change),
-      state.base.groups,
-    );
     const move = moving;
-    if (!move) return edited;
-    return edited.map((group) =>
+    if (!move) return edited();
+    return edited().map((group) =>
       group.id === move.id && sameOrder(group.spaces.toSorted(), move.spaces.toSorted())
         ? { ...group, spaces: move.spaces }
         : group,
@@ -183,7 +183,7 @@ export function createSpaceGroups(deps: {
       // Each conflict is another machine's edit landing first, so a few settle it.
       for (let turn = 0; turn < 5 && isUnsent(); turn += 1) {
         const sent = new Set(state.edits.map(({ id }) => id));
-        const write = await send(JSON.stringify({ ...state.base, revision, groups }));
+        const write = await send(JSON.stringify({ ...state.base, revision, groups: edited() }));
         const done = write.status === 200 ? Option.getOrNull(decodeStored(write.value)) : null;
         const conflict =
           write.status === 409 ? Option.getOrNull(decodeConflict(write.value)) : null;
@@ -262,7 +262,7 @@ export function createSpaceGroups(deps: {
       const at = rest.indexOf(to) + (group.spaces.indexOf(from) < group.spaces.indexOf(to) ? 1 : 0);
       const move = { ...group, spaces: rest.toSpliced(at, 0, from) };
       const sent = new Set(state.edits.map(({ id }) => id));
-      const body = groups.map((each) => (each.id === move.id ? move : each));
+      const body = edited().map((each) => (each.id === move.id ? move : each));
       moving = move;
       groups = derive();
       notify();
