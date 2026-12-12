@@ -1,3 +1,4 @@
+import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
@@ -34,7 +35,7 @@ const decodeEntry = Schema.decodeUnknownOption(
  */
 export function createSkillQueue<A>(options: {
   readonly cap: number;
-  /** A question unanswered this long fails, freeing its machine's slot. */
+  /** A question unanswered this long fails, freeing its machine's slot; so do sources whose machine's signal takes this long. */
   readonly timeoutMs: number;
   /** A good answer this old is asked again when the page next shows it; its row stays meanwhile. */
   readonly maxAgeMs: number;
@@ -57,7 +58,11 @@ export function createSkillQueue<A>(options: {
   type Queued = { readonly key: string; fresh: boolean };
   // A complete plan that drops a question's source while it is out discards its reply.
   type Out = { readonly fresh: boolean; dropped: boolean };
-  type Machine = { readonly inFlight: Map<string, Out>; queue: Queued[] };
+  type Machine = {
+    readonly inFlight: Map<string, Out>;
+    queue: Queued[];
+    signalWait?: ReturnType<typeof setTimeout> | undefined;
+  };
   const machines = new Map<string, Machine>();
   const answers = new Map<string, Answer<A>>();
   // Each stored entry's size in characters.
@@ -79,13 +84,14 @@ export function createSkillQueue<A>(options: {
     stored.delete(key);
     attempt((storage) => storage.removeItem(prefix + key));
   };
-  // Shown answers stay until the app closes; only their stored copies go.
+  // Shown answers stay until the app closes; only their stored copies go, newest kept first.
   const trim = () => {
     const age = (key: string) => answers.get(key)?.checked?.checkedAt ?? 0;
     let used = 0;
     for (const key of [...stored.keys()].toSorted((a, b) => age(b) - age(a))) {
-      used += stored.get(key)!;
-      if (used > budget) forget(key);
+      const size = stored.get(key)!;
+      if (used + size > budget) forget(key);
+      else used += size;
     }
   };
   // Stored keys are untrusted: one that names no machine is dropped.
@@ -124,6 +130,9 @@ export function createSkillQueue<A>(options: {
   trim();
   // Each key has its own entry, so two open tabs never write over each other's answers.
   const save = (key: string, value: A, checked: Checked) => {
+    const held = decodeEntry(attempt((storage) => storage.getItem(prefix + key)));
+    // Another tab may have stored an answer asked after this one.
+    if (Option.exists(held, (entry) => entry.checkedAt > checked.checkedAt)) return;
     const raw = JSON.stringify({ ...checked, value });
     const saved = attempt((storage) => {
       storage.setItem(prefix + key, raw);
@@ -164,17 +173,18 @@ export function createSkillQueue<A>(options: {
       Date.now() - answer.checked.checkedAt >= options.maxAgeMs
     );
   };
+  const fail = (key: string, cause: Cause.Cause<unknown>) => {
+    const previous = answers.get(key);
+    answers.set(key, {
+      result: AsyncResult.failureWithPrevious(cause, {
+        previous: Option.fromNullishOr(previous?.result),
+      }),
+      checked: previous?.checked,
+    });
+  };
+  const late = () => Cause.fail(new Error("No answer in time."));
   const store = (key: string, result: AsyncResult.AsyncResult<A, unknown>, checked: Checked) => {
-    if (result._tag === "Failure") {
-      const previous = answers.get(key);
-      answers.set(key, {
-        result: AsyncResult.failureWithPrevious(result.cause, {
-          previous: Option.fromNullishOr(previous?.result),
-        }),
-        checked: previous?.checked,
-      });
-      return;
-    }
+    if (result._tag === "Failure") return fail(key, result.cause);
     answers.set(key, { result, checked });
     if (result._tag === "Success") save(key, result.value, checked);
   };
@@ -191,10 +201,21 @@ export function createSkillQueue<A>(options: {
     for (const listener of listeners) listener();
   };
   const pump = () => {
-    for (const [id, { inFlight, queue }] of machines) {
+    for (const [id, found] of machines) {
+      const { inFlight, queue } = found;
       const signal = signals.get(id);
-      // Until the machine's signal is known, no answer could say what it was asked under.
-      if (signal === undefined) continue;
+      // Until the machine's signal is known, no answer could say what it was asked under. Its
+      // sources fail if it stays unknown, and its arrival asks them again.
+      if (signal === undefined) {
+        if (queue.length > 0) {
+          found.signalWait ??= setTimeout(() => {
+            found.signalWait = undefined;
+            for (const { key } of found.queue.splice(0)) fail(key, late());
+            publish();
+          }, options.timeoutMs);
+        }
+        continue;
+      }
       // A source asked again while out waits for its answer, so it is never asked twice at once.
       while (inFlight.size < options.cap) {
         const next = queue.find(({ key }) => !inFlight.has(key));
@@ -215,10 +236,7 @@ export function createSkillQueue<A>(options: {
           pump();
           publish();
         };
-        const deadline = setTimeout(
-          () => settle(AsyncResult.fail(new Error("No answer in time."))),
-          options.timeoutMs,
-        );
+        const deadline = setTimeout(() => settle(AsyncResult.failure(late())), options.timeoutMs);
         options
           .ask(asking, fresh)
           .then(settle, (error: unknown) => settle(AsyncResult.fail(error)));
@@ -273,9 +291,10 @@ export function createSkillQueue<A>(options: {
       const previous = signals.get(machineId);
       signals.set(machineId, value);
       if (previous === value) return;
+      clearTimeout(machines.get(machineId)?.signalWait);
       for (const key of planned) {
         if (options.machineOf(key) !== machineId || machine(key).inFlight.has(key)) continue;
-        if (outdated(key)) enqueue(key);
+        if (due(key)) enqueue(key);
       }
       update();
     },

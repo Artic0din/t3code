@@ -2,7 +2,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { AgentToolsList, WS_METHODS } from "@t3tools/contracts";
+import { AgentToolsList, isProviderWorkspaceSnapshotPending, WS_METHODS } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
@@ -71,23 +71,34 @@ const skillQueue = createSkillQueue<AgentToolsList>({
     if (source.kind === "list") {
       const { cwd } = source;
       if (fresh && cwd !== undefined) {
-        // `tools.list` reuses a folder scan up to five minutes old; Refresh rescans it first.
+        // `tools.list` reuses a folder scan up to five minutes old; Refresh rescans it first, one
+        // agent at a time so the Space keeps to its one question.
+        const askedAt = Date.now();
         const providers =
           appAtomRegistry.get(serverEnvironment.providersValueAtom(environmentId)) ?? [];
-        const scans = await Promise.all(
-          providers
-            .filter((provider) => provider.enabled)
-            .map(({ instanceId }) =>
-              runAtomCommand(
-                appAtomRegistry,
-                serverEnvironment.refreshProviders,
-                { environmentId, input: { instanceId, cwd, fresh: true } },
-                { reportFailure: false },
-              ),
-            ),
-        );
-        const failed = scans.find(AsyncResult.isFailure);
-        if (failed !== undefined) return AsyncResult.failure(failed.cause);
+        for (const { instanceId } of providers.filter((provider) => provider.enabled)) {
+          const scanned = await runAtomCommand(
+            appAtomRegistry,
+            serverEnvironment.refreshProviders,
+            { environmentId, input: { instanceId, cwd, fresh: true } },
+            { reportFailure: false },
+          );
+          if (scanned._tag === "Failure") return AsyncResult.failure(scanned.cause);
+          // A rescan that fails answers with the folder's last complete scan, which `tools.list`
+          // would reuse.
+          // shortcut: a machine clock behind this one by more than the request's trip fails a good
+          // Refresh; compare server times if the reply ever carries one.
+          const snapshot = scanned.value.providers
+            .find((provider) => provider.instanceId === instanceId)
+            ?.workspaceSnapshots?.find((candidate) => candidate.cwd === cwd);
+          if (
+            snapshot !== undefined &&
+            !isProviderWorkspaceSnapshotPending(snapshot) &&
+            Date.parse(snapshot.checkedAt) < askedAt
+          ) {
+            return AsyncResult.fail(new Error(`Couldn't rescan ${cwd}.`));
+          }
+        }
       }
       const listed = await runAtomCommand(
         appAtomRegistry,
