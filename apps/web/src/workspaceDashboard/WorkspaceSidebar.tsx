@@ -53,7 +53,7 @@ import { CompactTime } from "./CompactTime";
 import { decisionAnchor } from "./decisionQueue";
 import { everyChatListKnownAtom } from "./everyChatListKnown";
 import { filterSpaces, groupSpaces } from "./groupSpaces";
-import { ListMenu } from "./ListMenu";
+import { ListMenu, STATUSES } from "./ListMenu";
 import { spaceShows, type Space } from "./model";
 import { requestAnchor } from "./RequestQueue";
 import { draftTitle, SidebarRecents, type RecentRow } from "./SidebarRecents";
@@ -68,6 +68,7 @@ import { useThreadShortcuts, type SidebarRow } from "./useThreadShortcuts";
 import { useWorkspace } from "./useWorkspace";
 import { fridayComposerId, useWorkspaceDraft } from "./useWorkspaceDraft";
 import {
+  listPrefs,
   useCanMoveSpaces,
   useFriday,
   useListPrefs,
@@ -278,6 +279,9 @@ function RailSections({ routeReveal }: { readonly routeReveal: SidebarRouteRevea
               <GroupSync />
               <ListMenu
                 list="Spaces"
+                filter={filters.spaces}
+                onFilter={(filter) => listPrefs.filter("spaces", filter)}
+                statuses={STATUSES}
                 sorts={[
                   { list: "spaces", label: "Spaces" },
                   { list: "groups", label: "Groups" },
@@ -306,7 +310,15 @@ function RailSections({ routeReveal }: { readonly routeReveal: SidebarRouteRevea
         </RailSection>
         <RailSection
           title="Recents"
-          action={<ListMenu list="Recents" sorts={[{ list: "recents", label: "Sort" }]} />}
+          action={
+            <ListMenu
+              list="Recents"
+              filter={filters.recents}
+              onFilter={(filter) => listPrefs.filter("recents", filter)}
+              statuses={STATUSES}
+              sorts={[{ list: "recents", label: "Sort" }]}
+            />
+          }
         >
           <SidebarRecents
             rows={recentList}
