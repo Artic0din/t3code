@@ -1,17 +1,6 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-export const SORTS = {
-  recents: ["activity", "name"],
-  spaces: ["manual", "name", "activity"],
-  groups: ["manual", "name", "activity"],
-} as const;
-export type Sorts = { readonly [List in keyof typeof SORTS]: (typeof SORTS)[List][number] };
-const sortList = Schema.Literals(["recents", "spaces", "groups"]);
-const sortBy = Schema.Literals(["activity", "name", "manual"]);
-// The feed keeps only groups, so the sorts ride in one it never shows, as "list=by" entries.
-const SORTS_GROUP = { id: "t3code:sidebar-sorts", name: "Sidebar sorts" };
-
 const group = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
@@ -34,12 +23,6 @@ const change = Schema.Union([
     before: Schema.NullOr(Schema.String),
   }),
   Schema.Struct({
-    type: Schema.Literal("place"),
-    space: Schema.String,
-    before: Schema.NullOr(Schema.String),
-  }),
-  Schema.Struct({ type: Schema.Literal("sort"), list: sortList, by: sortBy }),
-  Schema.Struct({
     type: Schema.Literal("assign"),
     spaces: Schema.Array(Schema.String),
     group: Schema.NullOr(Schema.String),
@@ -47,34 +30,46 @@ const change = Schema.Union([
 ]);
 const edit = Schema.Struct({ id: Schema.String, change });
 const local = Schema.Struct({ base: stored, edits: Schema.Array(edit) });
+/** One Space dropped before or after another of its group. `sentAt`: the revision a write that
+ * may have landed was sent against. */
+const spaceMove = Schema.Struct({
+  id: Schema.String,
+  group: Schema.String,
+  space: Schema.String,
+  target: Schema.String,
+  side: Schema.Literals(["before", "after"]),
+  sentAt: Schema.NullOr(Schema.Int),
+});
 
 export type SpaceGroup = typeof group.Type;
 type Change = typeof change.Type;
 type Local = typeof local.Type;
+type SpaceMove = typeof spaceMove.Type;
 /** "again": could not be reached. "refused": said no. "off": this app has no feed. */
 type Outcome = "done" | "again" | "refused" | "off";
 
 const EMPTY: Local = { base: { version: 1, revision: 0, groups: [] }, edits: [] };
 const STORAGE_KEY = "t3code:workspace-space-groups:v1";
+// Moves wait under their own key, so an older build's decoder never meets them and drops its edits.
+const MOVES_KEY = "t3code:workspace-space-moves:v1";
 const decodeStored = Schema.decodeUnknownOption(stored);
 const decodeLocal = Schema.decodeUnknownOption(Schema.fromJsonString(local));
 const decodeConflict = Schema.decodeUnknownOption(Schema.Struct({ current: stored }));
+const decodeMoves = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(spaceMove)));
+
+/** Moves within the latest order; a move whose Space or target left the group does nothing. */
+function applyMove(groups: readonly SpaceGroup[], move: SpaceMove): readonly SpaceGroup[] {
+  return groups.map((group) => {
+    const { spaces } = group;
+    if (group.id !== move.group || move.space === move.target) return group;
+    if (!spaces.includes(move.space) || !spaces.includes(move.target)) return group;
+    const rest = spaces.filter((space) => space !== move.space);
+    const at = rest.indexOf(move.target) + (move.side === "after" ? 1 : 0);
+    return { ...group, spaces: rest.toSpliced(at, 0, move.space) };
+  });
+}
 
 function applyChange(groups: readonly SpaceGroup[], change: Change): readonly SpaceGroup[] {
-  if (change.type === "place") {
-    return groups.map((group) => {
-      if (!group.spaces.includes(change.space)) return group;
-      const rest = group.spaces.filter((space) => space !== change.space);
-      const at = change.before === null ? rest.length : rest.indexOf(change.before);
-      return at === -1 ? group : { ...group, spaces: rest.toSpliced(at, 0, change.space) };
-    });
-  }
-  if (change.type === "sort") {
-    const entry = `${change.list}=${change.by}`;
-    const kept = groups.find(({ id }) => id === SORTS_GROUP.id) ?? { ...SORTS_GROUP, spaces: [] };
-    const spaces = [...kept.spaces.filter((at) => !at.startsWith(`${change.list}=`)), entry];
-    return [...groups.filter((group) => group !== kept), { ...kept, spaces }];
-  }
   const here = change.group === null ? -1 : groups.findIndex(({ id }) => id === change.group);
   const target = groups[here];
   switch (change.type) {
@@ -115,10 +110,8 @@ export function createSpaceGroups(deps: {
   const listeners = new Set<() => void>();
   let isSaved = true;
   let state = load();
-  let all: readonly SpaceGroup[] = [];
-  let groups: readonly SpaceGroup[] = [];
-  let sorts: Sorts = { recents: "activity", spaces: "manual", groups: "manual" };
-  refresh();
+  let moves = loadMoves();
+  let groups = derive();
   let syncing: Promise<Outcome> | undefined;
   let outcome: Outcome = "again";
   /** The feed lost every group, and the saved ones are not back on it yet. */
@@ -127,34 +120,34 @@ export function createSpaceGroups(deps: {
   function load(): Local {
     return Option.getOrElse(decodeLocal(deps.storage.getItem(STORAGE_KEY)), () => EMPTY);
   }
-  function refresh() {
-    all = state.edits.reduce((list, { change }) => applyChange(list, change), state.base.groups);
-    groups = all.filter(({ id }) => id !== SORTS_GROUP.id);
-    const kept = all.find(({ id }) => id === SORTS_GROUP.id)?.spaces ?? [];
-    const pick = <By extends string>(list: keyof Sorts, options: readonly [By, ...By[]]) =>
-      options.find((by) => kept.includes(`${list}=${by}`)) ?? options[0];
-    const next = {
-      recents: pick("recents", SORTS.recents),
-      spaces: pick("spaces", SORTS.spaces),
-      groups: pick("groups", SORTS.groups),
-    };
-    if (JSON.stringify(next) !== JSON.stringify(sorts)) sorts = next;
+  function loadMoves(): readonly SpaceMove[] {
+    return Option.getOrElse(decodeMoves(deps.storage.getItem(MOVES_KEY)), () => []);
   }
-  /** Which of a Space's names its group keeps. */
-  const entryOf = (names: readonly string[]) =>
-    groups.flatMap((group) => group.spaces.filter((space) => names.includes(space)))[0];
+  function derive() {
+    const edited = state.edits.reduce(
+      (list, { change }) => applyChange(list, change),
+      state.base.groups,
+    );
+    return moves.reduce(applyMove, edited);
+  }
   /** Reads what another tab saved, so neither tab drops the other's edits. */
   const latest = () => (isSaved ? load() : state);
-  function update(next: (current: Local) => Local) {
+  const latestMoves = () => (isSaved ? loadMoves() : moves);
+  function update(
+    next: (current: Local) => Local,
+    nextMoves: (current: readonly SpaceMove[]) => readonly SpaceMove[] = (current) => current,
+  ) {
     state = next(latest());
+    moves = nextMoves(latestMoves());
     try {
       deps.storage.setItem(STORAGE_KEY, JSON.stringify(state));
+      deps.storage.setItem(MOVES_KEY, JSON.stringify(moves));
       isSaved = true;
     } catch {
       // Storage is full or blocked: the groups still work until the app closes.
       isSaved = false;
     }
-    refresh();
+    groups = derive();
     notify();
   }
   function notify() {
@@ -190,7 +183,13 @@ export function createSpaceGroups(deps: {
       return wasReset ? current : { ...current, base: found };
     });
   }
-  const isUnsent = () => wasReset || state.edits.length > 0;
+  const isUnsent = () => wasReset || state.edits.length > 0 || moves.length > 0;
+  /** Marks moves as sent against `revision`, or as not sent with null. */
+  const markMoves = (ids: ReadonlySet<string>, sentAt: number | null) =>
+    update(
+      (current) => current,
+      (current) => current.map((move) => (ids.has(move.id) ? { ...move, sentAt } : move)),
+    );
 
   async function run(): Promise<Outcome> {
     try {
@@ -200,21 +199,42 @@ export function createSpaceGroups(deps: {
       if (!found) return failure(read.status);
       let { revision } = found;
       take(found);
+      // A write whose reply was lost may have landed. Once the feed moved on, replaying its
+      // moves could undo another machine's, so the feed's order stands.
+      update(
+        (current) => current,
+        (current) =>
+          current.flatMap((move) =>
+            move.sentAt === null
+              ? [move]
+              : move.sentAt === revision
+                ? [{ ...move, sentAt: null }]
+                : [],
+          ),
+      );
       // Each conflict is another machine's edit landing first, so a few settle it.
       for (let turn = 0; turn < 5 && isUnsent(); turn += 1) {
         const sent = new Set(state.edits.map(({ id }) => id));
-        const write = await send(JSON.stringify({ ...state.base, revision, groups: all }));
+        const sentMoves = new Set(moves.map(({ id }) => id));
+        markMoves(sentMoves, revision);
+        const write = await send(JSON.stringify({ ...state.base, revision, groups }));
         const saved = write.status === 200 ? Option.getOrNull(decodeStored(write.value)) : null;
         const conflict =
           write.status === 409 ? Option.getOrNull(decodeConflict(write.value)) : null;
         if (saved) {
           wasReset = false;
-          update(({ edits }) => ({ base: saved, edits: edits.filter(({ id }) => !sent.has(id)) }));
+          update(
+            ({ edits }) => ({ base: saved, edits: edits.filter(({ id }) => !sent.has(id)) }),
+            (current) => current.filter(({ id }) => !sentMoves.has(id)),
+          );
           ({ revision } = saved);
-        } else if (conflict) {
+        } else {
+          // The feed answered, so the write did not land.
+          markMoves(sentMoves, null);
+          if (!conflict) return failure(write.status);
           take(conflict.current);
           ({ revision } = conflict.current);
-        } else return failure(write.status);
+        }
       }
       return isUnsent() ? "again" : "done";
     } catch {
@@ -224,20 +244,6 @@ export function createSpaceGroups(deps: {
 
   return {
     read: () => groups,
-    sorts: () => sorts,
-    /** A choice the list does not offer reads as its default. */
-    sort(list: keyof Sorts, by: Sorts[keyof Sorts]) {
-      add({ type: "sort", list, by });
-    },
-    /** Puts a Space where another of its group is: before it when it was above, else after it. */
-    place(space: readonly string[], onto: readonly string[]) {
-      const [from, to] = [entryOf(space), entryOf(onto)];
-      const list = groups.find((group) => from && group.spaces.includes(from))?.spaces ?? [];
-      if (from === undefined || to === undefined || from === to || !list.includes(to)) return;
-      const before =
-        list.indexOf(from) < list.indexOf(to) ? (list[list.indexOf(to) + 1] ?? null) : to;
-      add({ type: "place", space: from, before });
-    },
     /** Why some groups are only here so far, or null once the server has them all. */
     unsent: () => {
       if (!isUnsent()) return null;
@@ -250,7 +256,8 @@ export function createSpaceGroups(deps: {
     /** Takes in what another tab saved. */
     reload: () => {
       state = latest();
-      refresh();
+      moves = latestMoves();
+      groups = derive();
       notify();
     },
     sync: () =>
@@ -277,6 +284,29 @@ export function createSpaceGroups(deps: {
       const at = groups.findIndex(({ id }) => id === group);
       if (group === null || at === -1 || !groups[at + by]) return;
       add({ type: "move", group, before: groups[by === -1 ? at - 1 : at + 2]?.id ?? null });
+    },
+    /** Puts a Space where another of its group is: before it when it was above, else after it. */
+    place(space: readonly string[], onto: readonly string[]) {
+      const entryOf = (names: readonly string[]) =>
+        groups.flatMap((group) => group.spaces.filter((entry) => names.includes(entry)))[0];
+      const [from, to] = [entryOf(space), entryOf(onto)];
+      const group = groups.find((each) => from !== undefined && each.spaces.includes(from));
+      if (!group || from === undefined || to === undefined || from === to) return;
+      if (!group.spaces.includes(to)) return;
+      const side = group.spaces.indexOf(from) < group.spaces.indexOf(to) ? "after" : "before";
+      const move: SpaceMove = {
+        id: deps.newId(),
+        group: group.id,
+        space: from,
+        target: to,
+        side,
+        sentAt: null,
+      };
+      update(
+        (current) => current,
+        (current) => [...current, move],
+      );
+      deps.onEdit?.();
     },
     /** `spaces` is every name one Space goes by; the first is kept. */
     assign(spaces: readonly [string, ...string[]], group: string | null) {

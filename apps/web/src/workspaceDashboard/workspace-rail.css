@@ -294,8 +294,11 @@
   gap: 6px;
   pointer-events: none;
 }
-[data-home-rail-action] > button {
+[data-home-rail-action] > :is(button, [data-home-rail-reveal]) {
   pointer-events: auto;
+}
+[data-home-rail-reveal] {
+  display: flex;
 }
 [data-home-rail-section] + [data-home-rail-section] > [data-home-rail-action] {
   inset-block-start: 10px;
@@ -303,7 +306,7 @@
 @media (hover: hover) {
   [data-home-rail-section]:not(:hover, :focus-within)
     > [data-home-rail-action]
-    > button:not([data-popup-open], [data-filtering]) {
+    > :is(button, [data-home-rail-reveal]:not([data-filtering], :has([data-popup-open]))) {
     opacity: 0;
   }
 }

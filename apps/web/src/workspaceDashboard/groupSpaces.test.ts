@@ -114,4 +114,6 @@ it("filters Spaces by name, their group's name, and whether they need me or are 
   expect(shown(filterSpaces(lists, { text: "", status: "needs" }))).toEqual([["Stars", "COMET"]]);
   expect(shown(filterSpaces(lists, { text: "", status: "working" }))).toEqual([[null, "ATLAS"]]);
   expect(shown(filterSpaces(lists, { text: "star", status: "working" }))).toEqual([]);
+  expect(shown(filterSpaces(lists, { text: "emp", status: "all" }))).toEqual([["Empty"]]);
+  expect(shown(filterSpaces(lists, { text: "emp", status: "needs" }))).toEqual([]);
 });

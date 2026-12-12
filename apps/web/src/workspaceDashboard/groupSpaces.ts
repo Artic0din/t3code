@@ -1,6 +1,7 @@
 import type { Space } from "./model";
 import { byName, hasText, isFiltering, type ListFilter } from "./sidebarLists";
-import type { SpaceGroup, Sorts } from "./spaceGroups";
+import type { Sorts } from "./sidebarLists";
+import type { SpaceGroup } from "./spaceGroups";
 
 /** Every name a Space goes by on any machine, the one to file it under first. */
 export function spaceNames({ project, copies }: Pick<Space, "project" | "copies">) {
@@ -62,15 +63,22 @@ export function groupSpaces(
 /** A Space shows when its name or its group's matches, and its status does. */
 export function filterSpaces(lists: ReturnType<typeof groupSpaces>, filter: ListFilter) {
   if (!isFiltering(filter)) return lists;
-  return lists
-    .map(({ group, spaces }) => ({
-      group,
-      spaces: spaces.filter(
-        (space) =>
-          hasText(filter, space.project.title, group?.name ?? "") &&
-          (filter.status === "all" ||
-            (filter.status === "needs" ? space.waiting.length > 0 : space.workingCount > 0)),
-      ),
-    }))
-    .filter(({ spaces }) => spaces.length > 0);
+  return (
+    lists
+      .map(({ group, spaces }) => ({
+        group,
+        spaces: spaces.filter(
+          (space) =>
+            hasText(filter, space.project.title, group?.name ?? "") &&
+            (filter.status === "all" ||
+              (filter.status === "needs" ? space.waiting.length > 0 : space.workingCount > 0)),
+        ),
+      }))
+      // A group found by its name stays, even empty, unless a status narrows the list.
+      .filter(
+        ({ group, spaces }) =>
+          spaces.length > 0 ||
+          (group !== null && filter.status === "all" && hasText(filter, group.name)),
+      )
+  );
 }

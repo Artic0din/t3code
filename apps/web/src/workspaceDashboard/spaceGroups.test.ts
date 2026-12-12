@@ -106,29 +106,101 @@ it("creates, renames, reorders, deletes and assigns, and keeps them after a rest
   expect(names(server.groups)).toEqual(["Allotment"]);
 });
 
-it("keeps the order of Spaces in a group, and each list's sort, here and on every machine", async () => {
-  const { machine } = world();
+it("keeps the order of Spaces in a group, here and on every machine", async () => {
+  const { server, machine } = world();
   const here = machine();
   const garden = here.create("Garden");
   for (const space of ["repo/a", "repo/b", "repo/c"]) here.assign([space], garden);
-  expect(here.sorts()).toEqual({ recents: "activity", spaces: "manual", groups: "manual" });
   // Dropped onto a Space above, it goes before it; onto one below, after it.
   here.place(["example/c", "repo/c"], ["repo/a"]);
   here.place(["repo/a"], ["repo/b"]);
-  here.sort("recents", "name");
-  here.sort("groups", "activity");
-  here.sort("groups", "name");
-  const sorts = { recents: "name", spaces: "manual", groups: "name" };
   expect(here.shown()).toEqual([["Garden", "repo/c", "repo/b", "repo/a"]]);
-  expect(here.sorts()).toEqual(sorts);
 
   await here.sync();
+  expect(server.groups.map(({ id }) => id)).toEqual([garden]);
   const laptop = machine();
   await laptop.sync();
-  for (const other of [laptop, machine(here.saved)]) {
-    expect(other.shown()).toEqual(here.shown());
-    expect(other.sorts()).toEqual(sorts);
-  }
+  for (const other of [laptop, machine(here.saved)]) expect(other.shown()).toEqual(here.shown());
+});
+
+it("keeps moves out of the edits an older build reads", async () => {
+  const { server, machine } = world();
+  const here = machine();
+  const garden = here.create("Garden");
+  here.assign(["repo/a"], garden);
+  here.assign(["repo/b"], garden);
+  server.faults.push("offline");
+  await here.sync();
+  here.place(["repo/b"], ["repo/a"]);
+  const { edits } = JSON.parse(here.saved.get("t3code:workspace-space-groups:v1")!);
+  const older = ["create", "rename", "remove", "move", "assign"];
+  expect(edits.map(({ change }: { change: { type: string } }) => change.type)).toEqual(
+    expect.arrayContaining(["create"]),
+  );
+  for (const { change } of edits) expect(older).toContain(change.type);
+  expect(machine(here.saved).shown()).toEqual([["Garden", "repo/b", "repo/a"]]);
+});
+
+it("keeps the feed's order when a move's reply was lost and another machine moved on", async () => {
+  const { server, machine } = world();
+  const [desk, laptop] = [machine(), machine()];
+  const garden = desk.create("Garden");
+  for (const space of ["repo/a", "repo/b", "repo/c", "repo/d"]) desk.assign([space], garden);
+  await desk.sync();
+  await laptop.sync();
+  desk.place(["repo/a"], ["repo/b"]);
+  server.faults.push("none", "lost");
+  expect(await desk.sync()).toBe("again");
+  await laptop.sync();
+  laptop.place(["repo/a"], ["repo/d"]);
+  expect(await laptop.sync()).toBe("done");
+  expect(await desk.sync()).toBe("done");
+  const order = [["Garden", "repo/b", "repo/c", "repo/d", "repo/a"]];
+  expect(desk.shown()).toEqual(order);
+  expect(laptop.shown()).toEqual(order);
+});
+
+it("sends a move again when its reply was lost before it landed", async () => {
+  const { server, machine } = world();
+  const here = machine();
+  const garden = here.create("Garden");
+  for (const space of ["repo/a", "repo/b"]) here.assign([space], garden);
+  await here.sync();
+  here.place(["repo/a"], ["repo/b"]);
+  server.faults.push("none", "offline");
+  expect(await here.sync()).toBe("again");
+  expect(await machine(here.saved).sync()).toBe("done");
+  expect(server.groups[0]?.spaces).toEqual(["repo/b", "repo/a"]);
+});
+
+it("moves a Space next to the Space it was dropped on when others change around it", async () => {
+  const { machine } = world();
+  const [desk, laptop] = [machine(), machine()];
+  const garden = desk.create("Garden");
+  for (const space of ["repo/a", "repo/b", "repo/c", "repo/d"]) desk.assign([space], garden);
+  await desk.sync();
+  await laptop.sync();
+  desk.place(["repo/a"], ["repo/b"]);
+  // Another machine takes away the Space after the target, and moves one to the top.
+  laptop.assign(["repo/c"], null);
+  laptop.place(["repo/d"], ["repo/a"]);
+  await laptop.sync();
+  await desk.sync();
+  expect(desk.shown()).toEqual([["Garden", "repo/d", "repo/b", "repo/a"]]);
+});
+
+it("drops a move whose Space or target left the group", async () => {
+  const { machine } = world();
+  const [desk, laptop] = [machine(), machine()];
+  const garden = desk.create("Garden");
+  for (const space of ["repo/a", "repo/b", "repo/c"]) desk.assign([space], garden);
+  await desk.sync();
+  await laptop.sync();
+  desk.place(["repo/a"], ["repo/c"]);
+  laptop.assign(["repo/c"], null);
+  await laptop.sync();
+  expect(await desk.sync()).toBe("done");
+  expect(desk.shown()).toEqual([["Garden", "repo/a", "repo/b"]]);
 });
 
 it("moves a Space once, when its reply was lost and when another machine moved it too", async () => {

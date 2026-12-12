@@ -3,6 +3,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { randomUUID } from "../lib/utils";
 import { feedOrigin } from "./feedOrigin";
 import { createFriday } from "./friday";
+import { createListPrefs } from "./sidebarLists";
 import { createSpaceGroups } from "./spaceGroups";
 
 const SYNC_EVERY_MS = 60_000;
@@ -21,7 +22,8 @@ export const useFriday = () => useSyncExternalStore(friday.subscribe, friday.rea
 export const useUnsentGroupEdits = () =>
   useSyncExternalStore(spaceGroups.subscribe, spaceGroups.unsent);
 export const useSpaceGroups = () => useSyncExternalStore(spaceGroups.subscribe, spaceGroups.read);
-export const useListSorts = () => useSyncExternalStore(spaceGroups.subscribe, spaceGroups.sorts);
+export const listPrefs = createListPrefs(localStorage);
+export const useListPrefs = () => useSyncExternalStore(listPrefs.subscribe, listPrefs.read);
 
 /** Keeps the assistant's chat and the Space groups matched with the owner's other machines. */
 export function useWorkspaceSync() {

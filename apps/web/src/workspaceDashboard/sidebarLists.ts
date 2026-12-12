@@ -1,10 +1,60 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
-import type { Sorts } from "./spaceGroups";
+export const SORTS = {
+  recents: ["activity", "name"],
+  spaces: ["manual", "name", "activity"],
+  groups: ["manual", "name", "activity"],
+} as const;
+const listFilter = Schema.Struct({
+  text: Schema.String,
+  status: Schema.Literals(["all", "needs", "working"]),
+});
+const prefs = Schema.Struct({
+  sorts: Schema.Struct({
+    recents: Schema.Literals(SORTS.recents),
+    spaces: Schema.Literals(SORTS.spaces),
+    groups: Schema.Literals(SORTS.groups),
+  }),
+  filters: Schema.Struct({ recents: listFilter, spaces: listFilter }),
+});
+export type ListFilter = typeof listFilter.Type;
+export type Sorts = (typeof prefs.Type)["sorts"];
+const NO_FILTER: ListFilter = { text: "", status: "all" };
+const DEFAULTS: typeof prefs.Type = {
+  sorts: { recents: "activity", spaces: "manual", groups: "manual" },
+  filters: { recents: NO_FILTER, spaces: NO_FILTER },
+};
+const PREFS_KEY = "t3code:workspace-sidebar-lists:v1";
+const decodePrefs = Schema.decodeUnknownOption(Schema.fromJsonString(prefs));
 
-export type ListFilter = { readonly text: string; readonly status: "all" | "needs" | "working" };
-export const NO_FILTER: ListFilter = { text: "", status: "all" };
+/** Each list's sort and filter, kept on this machine only. */
+export function createListPrefs(storage: Pick<Storage, "getItem" | "setItem">) {
+  const listeners = new Set<() => void>();
+  let value = Option.getOrElse(decodePrefs(storage.getItem(PREFS_KEY)), () => DEFAULTS);
+  function set(next: typeof value) {
+    value = next;
+    try {
+      storage.setItem(PREFS_KEY, JSON.stringify(value));
+    } catch {
+      // Storage is full or blocked: the choice still holds until the app closes.
+    }
+    for (const listener of listeners) listener();
+  }
+  return {
+    read: () => value,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    sort: (list: keyof Sorts, by: Sorts[keyof Sorts]) =>
+      set({ ...value, sorts: { ...value.sorts, [list]: by } }),
+    filter: (list: keyof typeof value.filters, filter: ListFilter) =>
+      set({ ...value, filters: { ...value.filters, [list]: filter } }),
+  };
+}
 
 export const isFiltering = ({ text, status }: ListFilter) => !!text.trim() || status !== "all";
 export const hasText = (filter: ListFilter, ...names: readonly string[]) =>
@@ -12,19 +62,38 @@ export const hasText = (filter: ListFilter, ...names: readonly string[]) =>
 export const byName = (left: string, right: string) =>
   left.localeCompare(right, undefined, { sensitivity: "base", numeric: true });
 
-/** Recents keep their order of last activity unless sorted by name. */
-export function arrangeRecents<Thread extends EnvironmentThreadShell>(
-  threads: readonly Thread[],
+type RecentRow = {
+  readonly key: string;
+  readonly title: string;
+  readonly thread: EnvironmentThreadShell | null;
+};
+
+/**
+ * Drafts, then chats in their order of last activity, unless sorted by name. `waiting` are the
+ * chats Needs me lists instead, which only its status filter brings back.
+ */
+export function arrangeRecents<Row extends RecentRow>(
+  lists: {
+    readonly drafts: readonly Row[];
+    readonly threads: readonly Row[];
+    readonly waiting: readonly Row[];
+  },
   by: Sorts["recents"],
   filter: ListFilter,
 ) {
-  const shown = threads.filter(
-    (thread) =>
-      hasText(filter, thread.title) &&
+  const listed = new Set(lists.threads.map(({ key }) => key));
+  const rows = [
+    ...lists.drafts,
+    ...(filter.status === "needs" ? lists.waiting.filter(({ key }) => !listed.has(key)) : []),
+    ...lists.threads,
+  ].filter(
+    ({ title, thread }) =>
+      hasText(filter, title) &&
       (filter.status === "all" ||
-        (filter.status === "needs"
-          ? thread.hasPendingApprovals || thread.hasPendingUserInput
-          : isThreadWorking(thread))),
+        (thread !== null &&
+          (filter.status === "needs"
+            ? thread.hasPendingApprovals || thread.hasPendingUserInput
+            : isThreadWorking(thread)))),
   );
-  return by === "name" ? shown.toSorted((a, b) => byName(a.title, b.title)) : shown;
+  return by === "name" ? rows.toSorted((a, b) => byName(a.title, b.title)) : rows;
 }
