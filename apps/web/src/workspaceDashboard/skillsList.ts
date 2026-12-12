@@ -1,3 +1,5 @@
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type {
@@ -224,14 +226,15 @@ export function arrangeSkills(
 }
 
 /**
- * What a machine's `tools.list` answers depend on, as one string. Fetched folder snapshots are
- * left out, since the page's own scans bring them; a rescan or new catalog shows up here.
+ * What a machine's `tools.list` answers depend on, as one digest that each stored answer keeps.
+ * Fetched folder snapshots are left out, since the page's own scans bring them; a rescan or new
+ * catalog shows up here.
  */
 export function skillInputs(
   settings: Pick<ServerSettings, "mcpServers" | "disabledSkills" | "projectSettingsOverrides">,
   providers: ReadonlyArray<ServerProvider>,
 ) {
-  return JSON.stringify([
+  const inputs = JSON.stringify([
     settings.mcpServers,
     settings.disabledSkills,
     Object.values(settings.projectSettingsOverrides).map((override) => [
@@ -246,4 +249,5 @@ export function skillInputs(
       provider.catalogDigest,
     ]),
   ]);
+  return bytesToHex(sha256(utf8ToBytes(inputs)));
 }
