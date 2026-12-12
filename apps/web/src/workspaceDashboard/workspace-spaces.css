@@ -203,3 +203,18 @@
 [data-file-table="compact"] th {
   color: var(--foreground);
 }
+[data-spaces] [data-space-title] {
+  margin-bottom: 24px;
+}
+[data-spaces] [data-space-title] h1 {
+  margin-bottom: 0;
+}
+[data-space-rows] [data-skill-description] {
+  overflow: visible;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+[data-skill-rows] strong > small {
+  margin-inline-start: auto;
+  font-weight: 400;
+}

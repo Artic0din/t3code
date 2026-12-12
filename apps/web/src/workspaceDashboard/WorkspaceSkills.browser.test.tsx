@@ -31,13 +31,20 @@ import {
 import { act, render } from "../../test/render";
 import { project } from "./fixtures.test-support";
 
+// Lets a test send the app a config with changed settings, as the server does after a save.
+const pushedConfig = vi.hoisted(() => ({
+  last: null as { readonly config: Record<string, unknown> } | null,
+  push: null as ((event: unknown) => void) | null,
+}));
+
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
-  const [actual, { fakeDriver }, Layer, Effect, Stream] = await Promise.all([
+  const [actual, { fakeDriver }, Layer, Effect, Stream, Queue] = await Promise.all([
     importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
     import("../../test/fakeEnvironment"),
     import("effect/Layer"),
     import("effect/Effect"),
     import("effect/Stream"),
+    import("effect/Queue"),
   ]);
   // Like the real server, this one sends a folder's skills only when a client asks for them.
   const onDemand = <C extends { readonly environment: { readonly capabilities: object } }>(
@@ -62,10 +69,21 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
           initialConfig: Effect.map(lease.session.initialConfig, onDemand),
           subscribeServerConfig: (
             ...args: Parameters<typeof lease.session.subscribeServerConfig>
-          ) =>
-            Stream.map(lease.session.subscribeServerConfig(...args), (event) =>
-              event.type === "snapshot" ? { ...event, config: onDemand(event.config) } : event,
-            ),
+          ) => {
+            const server = Stream.map(lease.session.subscribeServerConfig(...args), (event) => {
+              if (event.type !== "snapshot") return event;
+              const snapshot = { ...event, config: onDemand(event.config) };
+              pushedConfig.last = snapshot;
+              return snapshot;
+            });
+            const pushed = Stream.unwrap(
+              Effect.map(Queue.unbounded<unknown>(), (queue) => {
+                pushedConfig.push = (event) => Queue.offerUnsafe(queue, event);
+                return Stream.fromQueue(queue) as typeof server;
+              }),
+            );
+            return Stream.merge(server, pushed);
+          },
         },
       })),
   };
@@ -105,7 +123,13 @@ async function serve(projects: ReadonlyArray<ReturnType<typeof project>>) {
   });
 }
 
+// No test may read a config left by the one before. `push` stays: it feeds the one connection.
+function setup() {
+  pushedConfig.last = null;
+}
+
 async function openSkills(options: Parameters<typeof installFakeEnvironment>[1] = {}) {
+  setup();
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -125,7 +149,7 @@ async function openSkills(options: Parameters<typeof installFakeEnvironment>[1] 
 
 const skillNames = () =>
   [...page.getByRole("main").element().querySelectorAll("li strong")].map(
-    (name) => name.textContent,
+    (name) => name.firstChild?.textContent,
   );
 // First: the connection has not sent this machine's Spaces yet.
 it("waits for a machine's Spaces before saying it has no skills", async () => {
@@ -186,8 +210,9 @@ it("lists personal Claude skills on a machine with no Space", async () => {
   expect(skillNames()).toEqual(["personal-notes"]);
 });
 
-it("asks a machine about two Spaces at a time, and lists each as it answers", async () => {
-  let answered = 0;
+it("asks a machine about two Spaces at a time, on first load and on refresh", async () => {
+  let open = 0;
+  const empty: AgentToolsList = { mcpServers: [], skills: [] };
   const asked: Array<{
     readonly projectId: string | undefined;
     /** Spaces asked and not yet answered when this one was asked. */
@@ -198,12 +223,12 @@ it("asks a machine about two Spaces at a time, and lists each as it answers", as
     Effect.promise(
       () =>
         new Promise<AgentToolsList>((resolve) => {
-          if (projectId === undefined) return resolve({ mcpServers: [], skills: [] });
+          if (projectId === undefined) return resolve(empty);
           asked.push({
             projectId,
-            open: asked.length - answered,
+            open: open++,
             answer: (list) => {
-              answered += 1;
+              open -= 1;
               resolve(list);
             },
           });
@@ -228,7 +253,28 @@ it("asks a machine about two Spaces at a time, and lists each as it answers", as
     }),
   );
   await expect.element(app.main.getByText("Listed before the others answer")).toBeVisible();
+  // A partial list must not look complete.
+  await expect.element(app.main.getByText("Loading skills")).toBeVisible();
   await vi.waitFor(() => expect(asked).toHaveLength(3));
-  expect(asked.map((question) => question.open)).toEqual([0, 1, 1]);
+  await act(() => {
+    asked[1]!.answer(empty);
+    asked[2]!.answer(empty);
+  });
+  await expect.element(app.main.getByText("Loading skills")).not.toBeInTheDocument();
+
+  // A settings change refreshes every Space's list, still two at a time.
+  await vi.waitFor(() => expect(pushedConfig.last).not.toBeNull());
+  const { config } = pushedConfig.last!;
+  await act(() =>
+    pushedConfig.push!({
+      ...pushedConfig.last,
+      config: { ...config, settings: { ...(config.settings as object), disabledSkills: ["x"] } },
+    }),
+  );
+  await vi.waitFor(() => expect(asked).toHaveLength(5));
+  await act(() => asked[3]!.answer(empty));
+  await vi.waitFor(() => expect(asked).toHaveLength(6));
+  expect(asked.map((question) => question.open)).toEqual([0, 1, 1, 0, 1, 1]);
   expect(new Set(asked.map((question) => question.projectId)).size).toBe(3);
+  expect(new Set(asked.slice(3).map((question) => question.projectId)).size).toBe(3);
 });

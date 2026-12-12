@@ -12,24 +12,32 @@ import {
   MenuSearchInput,
   MenuTrigger,
 } from "../components/ui/menu";
-import { isFiltering, SORTS, type ListFilter, type Sorts } from "./sidebarLists";
+import { isFiltering, SORTS, type Sorts } from "./sidebarLists";
 import { listPrefs, useListPrefs } from "./workspaceSync";
 
-const SORT_LABELS = { manual: "Manual", name: "Name", activity: "Last activity" } as const;
-const STATUS_LABELS = { all: "All", needs: "Needs me", working: "Working" } as const;
+const SORT_LABELS = { manual: "Manual", name: "Name", activity: "Last activity", agent: "Agent" };
+export const STATUSES = [
+  ["all", "All"],
+  ["needs", "Needs me"],
+  ["working", "Working"],
+] as const;
 
-/** A section's sorts and filter, behind one button in its header. */
-export function ListMenu({
+/** A list's sorts and filter, behind one button in its header. */
+export function ListMenu<Status extends string>({
   list,
   sorts,
+  filter,
+  onFilter,
+  statuses,
 }: {
-  readonly list: "Spaces" | "Recents";
+  readonly list: "Spaces" | "Recents" | "Skills";
   readonly sorts: readonly { readonly list: keyof Sorts; readonly label: string }[];
+  readonly filter: { readonly text: string; readonly status: Status };
+  readonly onFilter: (filter: { readonly text: string; readonly status: Status }) => void;
+  /** Each status the Show choice offers, with its label; left out with fewer than three. */
+  readonly statuses: readonly (readonly [Status, string])[];
 }) {
   const prefs = useListPrefs();
-  const key = list === "Spaces" ? "spaces" : "recents";
-  const filter = prefs.filters[key];
-  const onFilter = (next: ListFilter) => listPrefs.filter(key, next);
   const filtering = isFiltering(filter);
   return (
     // The section shows this only on hover, unless a filter is on or the menu is open.
@@ -64,19 +72,21 @@ export function ListMenu({
               </MenuRadioGroup>
             </MenuGroup>
           ))}
-          <MenuGroup>
-            <MenuGroupLabel>Show</MenuGroupLabel>
-            <MenuRadioGroup
-              value={filter.status}
-              onValueChange={(status: ListFilter["status"]) => onFilter({ ...filter, status })}
-            >
-              {(["all", "needs", "working"] as const).map((status) => (
-                <MenuRadioItem key={status} value={status}>
-                  {STATUS_LABELS[status]}
-                </MenuRadioItem>
-              ))}
-            </MenuRadioGroup>
-          </MenuGroup>
+          {statuses.length > 2 ? (
+            <MenuGroup>
+              <MenuGroupLabel>Show</MenuGroupLabel>
+              <MenuRadioGroup
+                value={filter.status}
+                onValueChange={(status: Status) => onFilter({ ...filter, status })}
+              >
+                {statuses.map(([status, label]) => (
+                  <MenuRadioItem key={status} value={status}>
+                    {label}
+                  </MenuRadioItem>
+                ))}
+              </MenuRadioGroup>
+            </MenuGroup>
+          ) : null}
         </MenuPopup>
       </Menu>
     </span>
