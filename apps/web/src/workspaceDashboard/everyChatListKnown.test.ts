@@ -33,7 +33,7 @@ const list = {
 };
 
 /** Two machines, of which the second is offline. */
-function known(has: readonly EnvironmentId[], isReady = true) {
+function known(has: readonly EnvironmentId[], isReady = true, online = false) {
   const catalog: EnvironmentCatalogState = {
     isReady,
     entries: new Map(
@@ -47,7 +47,7 @@ function known(has: readonly EnvironmentId[], isReady = true) {
     has.includes(id)
       ? {
           ...EMPTY_SHELL_STATE,
-          status: id === local ? "live" : "cached",
+          status: id === local || online ? "live" : "cached",
           snapshot: Option.some(list),
         }
       : EMPTY_SHELL_STATE;
@@ -67,9 +67,10 @@ function known(has: readonly EnvironmentId[], isReady = true) {
   return value;
 }
 
-it("knows every list once each machine's chats are loaded, or saved from before", () => {
+it("only reports complete results when each machine has a live list", () => {
   expect(known([local, remote], false)).toBe(false);
   expect(known([])).toBe(false);
   expect(known([local])).toBe(false);
-  expect(known([local, remote])).toBe(true);
+  expect(known([local, remote])).toBe(false);
+  expect(known([local, remote], true, true)).toBe(true);
 });

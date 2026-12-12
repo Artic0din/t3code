@@ -157,18 +157,6 @@ function projectKey({ environmentId, projectId }: DecisionScope): string {
   return JSON.stringify([environmentId, projectId]);
 }
 
-function linkIdentity(value: string): string | null {
-  try {
-    const url = new URL(value);
-    if (url.protocol !== "https:" || url.username || url.password) return null;
-    url.pathname = url.pathname.replace(/\/$/, "");
-    url.searchParams.sort();
-    return url.href;
-  } catch {
-    return null;
-  }
-}
-
 function candidateIdentities(candidate: DecisionCandidate): string[] {
   const { scope, threadAnchor } = candidate;
   const identities = [decisionKey(candidate)];
@@ -182,12 +170,6 @@ function candidateIdentities(candidate: DecisionCandidate): string[] {
         threadAnchor,
       ]),
     );
-  }
-  for (const link of candidate.links ?? []) {
-    const canonical = linkIdentity(link);
-    if (canonical) {
-      identities.push(JSON.stringify([scope.environmentId, scope.projectId, "link", canonical]));
-    }
   }
   return identities;
 }

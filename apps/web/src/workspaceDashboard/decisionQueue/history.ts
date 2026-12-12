@@ -116,6 +116,23 @@ export function mergeDecisionHistory(
   ];
 }
 
+/** A poll can see an accepted restore while its receipt and an earlier refusal are still queued. */
+export function withPendingAnswers(
+  answers: readonly DecisionAnswer[],
+  pending: readonly DecisionAnswer[],
+) {
+  const shown = new Set(answers.map((item) => item.eventId));
+  const confirmed = new Set<string>();
+  const newer = pending.toReversed().filter((item) => {
+    if (shown.has(item.eventId)) {
+      if (item.type !== "sent") confirmed.add(item.cardId);
+      return false;
+    }
+    return item.type === "sent" || !confirmed.has(item.cardId);
+  });
+  return [...answers, ...newer.reverse()];
+}
+
 /** Keeps an answer until the feed has it. */
 export function queueDecisionFeedback(storage: Storage, item: DecisionFeedback): void {
   storage.setItem(feedbackPrefix + item.eventId, JSON.stringify(item));

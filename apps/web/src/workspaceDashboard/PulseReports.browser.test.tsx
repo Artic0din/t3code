@@ -45,9 +45,10 @@ it("U12: rejects malformed private feed data and leaves an absent channel offlin
   expect(
     readPulseReport({
       version: 1,
+      services: [{ name: "Service", healthy: true }],
       sites: [{ domain: "example", visitors: 1, pageviews: 1, today: 1, days: [1] }],
     }),
-  ).toBeNull();
+  ).toEqual({ version: 1, services: [{ name: "Service", healthy: true }] });
   expect(
     readPulseReport({
       version: 1,

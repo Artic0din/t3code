@@ -82,7 +82,12 @@ const inventoryAtom = Atom.family((key: string) =>
             status: result._tag === "Failure" ? "unavailable" : "loading",
           }));
       const [id] = JSON.parse(snapshot) as SnapshotKey;
-      if (value.status === "ready") lastReads.set(id, value);
+      if (value.status === "ready") {
+        // Keep the last two 40-chat inventories while switching between Spaces.
+        lastReads.delete(id);
+        lastReads.set(id, value);
+        if (lastReads.size > 80) lastReads.delete(lastReads.keys().next().value!);
+      }
       const { files, partial } = lastReads.get(id) ?? none;
       return { id, snapshot, status: value.status, files, partial };
     });

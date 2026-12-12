@@ -62,6 +62,7 @@ function world() {
   function machine(saved = new Map<string, string>()) {
     let id = 0;
     let lost = 0;
+    const invalid: string[] = [];
     const groups = createSpaceGroups({
       storage: {
         getItem: (key) => saved.get(key) ?? null,
@@ -70,11 +71,13 @@ function world() {
       origin: async () => server.address,
       request,
       newId: () => `${saved.size}-${(id += 1)}-${machines}`,
+      onInvalidName: (name) => invalid.push(name),
       onMoveLost: () => void (lost += 1),
     });
     machines += 1;
     return Object.assign(groups, {
       saved,
+      invalid,
       /** The names and Spaces on screen. */
       shown: () => groups.read().map(({ name, spaces }) => [name, ...spaces]),
       idOf: (name: string) => groups.read().find((group) => group.name === name)!.id,
@@ -469,4 +472,87 @@ it("starts empty from damaged storage or an answer that is not groups", async ()
   // An app with no feed answers with its own page.
   expect(await here.sync()).toBe("off");
   expect(here.read()).toEqual([]);
+});
+
+it("preserves a later rename and assignment when another device missed its save receipt", async () => {
+  const { server, machine } = world();
+  const a = machine(),
+    b = machine();
+  const first = a.create("One"),
+    second = a.create("Two");
+  await a.sync();
+  a.rename(first, "Before");
+  a.assign(["repo"], first);
+  server.faults.push("none", "lost");
+  expect(await a.sync()).toBe("again");
+  await b.sync();
+  b.rename(first, "After");
+  b.assign(["repo"], second);
+  await b.sync();
+  const restarted = machine(a.saved);
+  restarted.create("Unrelated");
+  expect(await restarted.sync()).toBe("done");
+  expect(restarted.shown()).toEqual([["After"], ["Two", "repo"], ["Unrelated"]]);
+  expect(server.groups).toEqual(restarted.read());
+});
+it("does not queue a name the server would refuse", async () => {
+  const { server, machine } = world();
+  const a = machine();
+  expect(a.create("x".repeat(257))).toBeNull();
+  const valid = a.create("x".repeat(256));
+  a.rename(valid, "bad\u0007");
+  await a.sync();
+  expect(names(server.groups)).toEqual(["x".repeat(256)]);
+});
+
+it("keeps local edits made after an earlier write lost its reply", async () => {
+  const { server, machine } = world();
+  const a = machine();
+  const first = a.create("One"),
+    second = a.create("Two");
+  await a.sync();
+  a.rename(first, "Before");
+  a.assign(["repo"], first);
+  server.faults.push("none", "lost");
+  expect(await a.sync()).toBe("again");
+  a.rename(first, "After");
+  a.assign(["repo"], second);
+  const restarted = machine(a.saved);
+  expect(await restarted.sync()).toBe("done");
+  expect(restarted.shown()).toEqual([["After"], ["Two", "repo"]]);
+  expect(server.groups).toEqual(restarted.read());
+});
+
+it("identifies a bad name from an older version and syncs the other edits", async () => {
+  const { machine, server } = world();
+  const first = machine();
+  first.create("Broken");
+  first.create("Kept");
+  const key = "t3code:workspace-space-groups:v1";
+  const invalid = "Broken".repeat(50);
+  first.saved.set(key, first.saved.get(key)!.replace("Broken", invalid));
+  const restored = machine(first.saved);
+  await restored.sync();
+  await restored.sync();
+  expect(restored.invalid).toEqual([invalid]);
+  expect(names(server.groups)).toEqual(["Kept"]);
+});
+
+it("doesn't delete a group renamed elsewhere or replay an older group order", async () => {
+  const { machine, server } = world();
+  const a = machine(),
+    b = machine();
+  const one = a.create("One");
+  const two = a.create("Two");
+  const three = a.create("Three");
+  await a.sync();
+  await b.sync();
+  a.remove(one);
+  a.move(three, -1);
+  b.rename(one, "First");
+  b.move(two, -1);
+  await b.sync();
+  await a.sync();
+  expect(names(server.groups)).toEqual(["Two", "First", "Three"]);
+  expect(a.read()).toEqual(server.groups);
 });

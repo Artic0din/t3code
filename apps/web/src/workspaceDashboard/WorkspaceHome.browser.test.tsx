@@ -34,8 +34,8 @@ it("omits an unknown account name, links to running chats and targets a real pro
   expect(heading.querySelector("span")).toBeNull();
   const link = screen.getByRole("link", { name: /Build preview/ });
   expect(link.element().getAttribute("href")).toContain(encodeURIComponent(running.id));
-  await screen.getByRole("textbox", { name: "Ask Friday anything…" }).fill("Check the build");
-  await screen.getByRole("button", { name: "Open Friday draft" }).click();
+  await screen.getByRole("textbox", { name: /^New chat/ }).fill("Check the build");
+  await screen.getByRole("button", { name: "Open draft" }).click();
   expect(state.openDraft).toHaveBeenCalledWith(
     { environmentId: own.environmentId, projectId: own.id },
     { prompt: "Check the build" },

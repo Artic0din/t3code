@@ -128,12 +128,12 @@ it("lists every request but only subscribes to the three it can answer in a 50-t
   await expect.element(screen.getByRole("button", { name: "Zed" })).toBeVisible();
   expect(state.openDraft).not.toHaveBeenCalled();
   state.openDraft.mockResolvedValueOnce(null);
-  const composer = screen.getByRole("textbox", { name: "Ask Friday anything…" });
+  const composer = screen.getByRole("textbox", { name: /^New chat/ });
   await composer.fill("Review the notes");
-  await screen.getByRole("button", { name: "Open Friday draft" }).click();
+  await screen.getByRole("button", { name: "Open draft" }).click();
   await expect.element(screen.getByRole("alert")).toHaveTextContent("Couldn’t start a new thread");
   await expect.element(composer).toHaveValue("Review the notes");
-  await screen.getByRole("button", { name: "Open Friday draft" }).click();
+  await screen.getByRole("button", { name: "Open draft" }).click();
   expect(state.openDraft).toHaveBeenCalledWith(
     { environmentId: own.environmentId, projectId: own.id },
     { prompt: "Review the notes" },

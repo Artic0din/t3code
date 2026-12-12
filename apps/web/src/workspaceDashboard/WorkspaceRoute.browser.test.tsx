@@ -95,7 +95,7 @@ it("mounts Home on the real index route without starting a draft", async () => {
     // AppRoot brings its own router.
     router: false,
   });
-  await expect.element(screen.getByRole("textbox", { name: "Ask Friday anything…" })).toBeVisible();
+  await expect.element(screen.getByRole("textbox", { name: /^New chat/ })).toBeVisible();
   expect(router.state.location.pathname).toBe("/");
   await expect.element(screen.getByTestId("composer-editor")).not.toBeInTheDocument();
 });
@@ -108,7 +108,7 @@ it("hands pasted, dropped and picked files from Home to one draft, once", async 
     // AppRoot brings its own router.
     router: false,
   });
-  const input = screen.getByRole("textbox", { name: "Ask Friday anything…" });
+  const input = screen.getByRole("textbox", { name: /^New chat/ });
   await expect.element(input).toBeVisible();
   const png = Uint8Array.from(
     atob(
@@ -142,7 +142,7 @@ it("hands pasted, dropped and picked files from Home to one draft, once", async 
     new File(["picked"], "picked.txt", { type: "text/plain" }),
   );
   await expect.element(screen.getByRole("button", { name: "Remove picked.txt" })).toBeVisible();
-  await userEvent.click(screen.getByRole("button", { name: "Open Friday draft" }));
+  await userEvent.click(screen.getByRole("button", { name: "Open draft" }));
   await expect.element(screen.getByRole("img", { name: "friday-shot.png" })).toBeVisible();
   expect(router.state.location.pathname).toMatch(/^\/draft\//);
   await vi.waitFor(() => {
@@ -504,9 +504,7 @@ it.each(["recording", "transcribing"] as const)(
     await expect.element(pill).toBeVisible();
 
     await userEvent.click(screen.getByRole("link", { name: "Home", exact: true }));
-    await expect
-      .element(screen.getByRole("textbox", { name: "Ask Friday anything…" }))
-      .toBeVisible();
+    await expect.element(screen.getByRole("textbox", { name: /^New chat/ })).toBeVisible();
     await expect.element(pill).toBeVisible();
 
     await userEvent.click(screen.getByRole("link", { name: thread.title, exact: true }));

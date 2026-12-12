@@ -312,6 +312,12 @@ it("requests a repository feed once across machines and reports partial outages"
     await expect.element(screen.getByRole("button", { name: "Release handoff.md" })).toBeVisible();
     await expect.element(screen.getByText("Some files are unavailable.")).toBeVisible();
     await expect.element(screen.getByText("Installer review")).toBeVisible();
+    const call = fetch.mock.calls.find(([url]) =>
+      String(url).includes("repository=example%2Frepo"),
+    );
+    expect(JSON.parse(new URL(String(call?.[0])).searchParams.get("copies")!)).toEqual([
+      { environmentId: otherEnvironment.environmentId, projectId: otherEnvironment.projectId },
+    ]);
     expect(
       fetch.mock.calls.filter(([url]) => String(url).includes("repository=example%2Frepo")),
     ).toHaveLength(1);

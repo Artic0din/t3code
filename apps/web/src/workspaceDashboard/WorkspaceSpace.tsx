@@ -84,7 +84,7 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
   );
   const machineLabel = (id: EnvironmentId) =>
     environments.find(({ environmentId }) => environmentId === id)?.label;
-  const decisions = useWorkspaceDecisions(space ? [space] : []);
+  const { decisions } = useWorkspaceDecisions(space ? [space] : []);
   const inventory = useSpaceInventory(space, tab === "files");
   const automations = useSpaceAutomations(copies ?? []);
   const feedFiles = resources.status === "ready" ? resources.data.files : [];

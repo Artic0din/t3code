@@ -7,6 +7,7 @@ import { withSendLock } from "../sendLock";
 import {
   decisionFeedback,
   loadDecisionFeed,
+  reserveReply,
   postDecisionFeedback,
   restoredFeedback,
   type DecisionFeed,
@@ -22,6 +23,7 @@ import {
   restoreHiddenDecisions,
   subscribeToDecisionHistory,
   waitingAnswers,
+  withPendingAnswers,
   type UnsentFeedback,
 } from "./history";
 import {
@@ -222,13 +224,14 @@ export function useDecisionQueue({
       setOutOfDate(entries === null);
       // A failed poll keeps the open cards, and any reply being typed in them.
       if (entries === null) return;
-      const shown = new Set(entries.answers.map((item) => item.eventId));
-      const newer = [...waiting, ...loadWaiting(storage)];
+      const pending = new Map(
+        [...waiting, ...loadWaiting(storage)].map((item) => [item.eventId, item]),
+      );
       setFeed({
         path: feedPath,
         ...entries,
         known,
-        answers: [...entries.answers, ...newer.filter((item) => !shown.has(item.eventId))],
+        answers: withPendingAnswers(entries.answers, [...pending.values()]),
       });
       setNow(Date.now());
     });
@@ -367,11 +370,21 @@ export function useDecisionQueue({
         const { key, scope, title } = current;
         const revision = decisionRevision(current);
         const pending = claimSend(key, { text, scope, revision }, seen);
-        const { clientRequestId } = pending;
         await whileSending(inFlight.current, key, async () => {
+          const clientRequestId = feedPath
+            ? await reserveReply(
+                feedPath,
+                await feedOrigin(),
+                decisionKey(current.candidate),
+                current.candidate.updatedAt,
+                pending,
+              )
+            : pending.clientRequestId;
+          const reserved = { ...pending, clientRequestId };
+          if (clientRequestId !== pending.clientRequestId) writePendingSend(key, reserved);
           const handoff = { scope, cardId: key, clientRequestId, text };
           const result = await sendHandoff(handoff).catch((failure: unknown) => {
-            if (isRefused(failure)) writePendingSend(key, { ...pending, refused: true });
+            if (isRefused(failure)) writePendingSend(key, { ...reserved, refused: true });
             throw failure;
           });
           if (!result.messageId?.trim() || result.messageId.length > 256) {
