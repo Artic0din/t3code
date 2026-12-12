@@ -5,7 +5,6 @@ import { ArrowUpRightIcon, BatteryMediumIcon, WalletIcon } from "lucide-react";
 import { useId, useState } from "react";
 
 import { useNowMinute } from "../hooks/useNowMinute";
-import { useFormattingLocale } from "../i18n/I18nProvider";
 import { buildThreadRouteParams } from "../threadRoutes";
 import type { PulseReport } from "./pulseFeed";
 import { PulseDisclosure } from "./PulseDisclosure";
@@ -99,97 +98,11 @@ export function LedgerReport({ slots }: { slots: ReadonlyArray<PulseSlot> }) {
   );
 }
 
-export function AnalyticsReport({ sites }: { sites: NonNullable<PulseReport["sites"]> }) {
-  const locale = useFormattingLocale();
-  const totals = sites.reduce(
-    (sum, site) => ({
-      visitors: sum.visitors + site.visitors,
-      pageviews: sum.pageviews + site.pageviews,
-      today: sum.today + site.today,
-    }),
-    { visitors: 0, pageviews: 0, today: 0 },
-  );
-  const isActive = (site: (typeof sites)[number]) =>
-    site.visitors > 0 || site.pageviews > 0 || site.today > 0 || site.days.some((day) => day > 0);
-  const active = sites.filter(isActive);
-  const quiet = sites.filter((site) => !isActive(site));
-  return (
-    <>
-      <div className={styles["pulse-figures"]}>
-        <div>
-          <small>Visitors (7d)</small>
-          <strong>{totals.visitors.toLocaleString(locale)}</strong>
-        </div>
-        <div>
-          <small>Pageviews (7d)</small>
-          <strong>{totals.pageviews.toLocaleString(locale)}</strong>
-        </div>
-        <div>
-          <small>Today (24h)</small>
-          <strong className={styles["pulse-good"]}>{totals.today.toLocaleString(locale)}</strong>
-        </div>
-        <div>
-          <small>Active sites</small>
-          <strong>
-            {active.length}/{sites.length}
-          </strong>
-        </div>
-      </div>
-      {active.map((site) => {
-        const peak = Math.max(1, ...site.days);
-        const heights = site.days.map((n) => 21 - (18 * n) / peak);
-        const points = heights.map((height, day) => `${day * 11.5 + 1},${height}`).join(" ");
-        return (
-          <div key={site.domain} className={styles["pulse-row"]}>
-            <b aria-hidden className={styles["pulse-monogram"]}>
-              {site.domain.slice(0, 1).toUpperCase()}
-            </b>
-            <div className={styles["pulse-row-title"]}>
-              <strong>{site.domain}</strong>
-            </div>
-            <svg
-              className={styles["pulse-spark"]}
-              viewBox="0 0 72 24"
-              role="img"
-              aria-label={site.days.join(", ")}
-            >
-              <polygon points={`1,24 ${points} 70,24`} fill="currentColor" opacity=".10" />
-              <polyline points={points} fill="none" stroke="currentColor" strokeWidth="1.5" />
-              <circle cx="70" cy={heights.at(-1)} r="2" fill="currentColor" />
-            </svg>
-            <span className={[styles["pulse-visits"], styles["pulse-mono"]].join(" ")}>
-              <strong>{site.visitors.toLocaleString(locale)} visitors</strong>
-              <small className={styles["pulse-mono"]}>
-                {site.pageviews.toLocaleString(locale)} views
-                {site.today > 0 ? ` · +${site.today.toLocaleString(locale)} today` : null}
-              </small>
-            </span>
-          </div>
-        );
-      })}
-      {quiet.length > 0 && (
-        <PulseDisclosure
-          title="Zero visits in 7 days"
-          detail={`${quiet.length} ${quiet.length === 1 ? "site" : "sites"}`}
-        >
-          {quiet.map((site) => (
-            <div key={site.domain} className={styles["pulse-row"]}>
-              {site.domain}
-            </div>
-          ))}
-        </PulseDisclosure>
-      )}
-    </>
-  );
-}
-
 export function WalletReport({
   wallets,
   subscriptions,
-  walletsStatus = "Not connected",
   subscriptionsStatus = "Not connected",
 }: Pick<PulseReport, "wallets" | "subscriptions"> & {
-  walletsStatus?: string;
   subscriptionsStatus?: string;
 }) {
   return (
@@ -223,12 +136,6 @@ export function WalletReport({
           )}
         </div>
       ))}
-      {wallets === undefined && (
-        <div className={styles["pulse-row"]}>
-          <span>Credit balances</span>
-          <small>{walletsStatus}</small>
-        </div>
-      )}
       {wallets?.length === 0 && <p className={styles["pulse-empty"]}>No credit balances</p>}
       {subscriptions === undefined ? (
         <div className={styles["pulse-row"]}>
@@ -236,7 +143,11 @@ export function WalletReport({
           <small>{subscriptionsStatus}</small>
         </div>
       ) : (
-        <PulseDisclosure title="Subscriptions & billing pages" detail={subscriptions.length}>
+        <PulseDisclosure
+          title="Subscriptions & billing pages"
+          detail={subscriptions.length}
+          defaultOpen
+        >
           <div className={styles["pulse-subscriptions"]}>
             {subscriptions.map((sub) => (
               <div className={styles["pulse-row"]} key={sub.name}>

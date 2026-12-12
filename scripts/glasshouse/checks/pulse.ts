@@ -8,7 +8,8 @@ import { PULL_REQUEST } from "../seed.ts";
 import * as find from "../selectors.ts";
 import { InfrastructureError } from "../stack.ts";
 
-const TABS = ["All", "Machines", "Devices", "Usage", "Wallets", "Analytics", "Shipping"];
+// The owner removed Analytics, so Pulse has six of the seven tabs the post shows.
+const TABS = ["All", "Machines", "Devices", "Usage", "Wallets", "Shipping"];
 
 const fixture = (t: Tools) => pulseFeed(t.world.threads.plain);
 const serve = (t: Tools, feed: object = fixture(t)) => t.feeds.set("pulse", () => feed);
@@ -19,7 +20,6 @@ function named(t: Tools, name: string) {
   return {
     ...feed,
     ledger: feed.ledger.map((slot) => ({ ...slot, title: name })),
-    sites: feed.sites.map((site) => ({ ...site, domain: name })),
     wallets: feed.wallets.map((wallet) => ({ ...wallet, name })),
     services: feed.services.map((service) => ({ ...service, name })),
     gateway: feed.gateway.map((row) => ({ ...row, route: name })),
@@ -69,7 +69,6 @@ feedCheck("pulse/seven-tabs-with-alerts", async (t) => {
   for (const [tab, count] of [
     ["Devices", "2"],
     ["Wallets", "1"],
-    ["Analytics", "3"],
   ] as const) {
     await t.see(find.pulseTab(t.page, tab).getByText(count, { exact: true }), `${count} on ${tab}`);
   }
@@ -95,7 +94,6 @@ const SOURCES = [
   { tab: "Devices", feed: true, asks: ["device.list"] },
   { tab: "Usage", feed: true, asks: ["server.getUsageSummary"] },
   { tab: "Wallets", feed: true, asks: [] },
-  { tab: "Analytics", feed: true, asks: [] },
   { tab: "Shipping", feed: false, asks: ["pullRequests.list"] },
   { tab: "Machines", feed: false, asks: [] },
 ] as const;
@@ -384,49 +382,27 @@ feedCheck("pulse/short-fingerprints", async (t) => {
   assert(!text.includes(long.slice(0, 9)), "more than 8 characters of a key reach the page");
 });
 
-feedCheck("pulse/site-rows", async (t) => {
+/** The owner dropped site analytics: a feed that still sends sites shows none of them. */
+async function showsNoSites(t: Tools, ...gone: ReadonlyArray<string | RegExp>) {
   serve(t);
-  await openPulse(t, "Analytics");
-  for (const domain of ["alpha.example", "beta.example"]) {
-    const site = part(t, domain, "visitors");
-    await t.see(site, domain);
-    await t.see(
-      site.locator("svg").filter({ has: t.page.locator("polyline, path") }),
-      "its sparkline",
-    );
-    const mark = site.locator("img").or(site.getByText(domain[0]!.toUpperCase(), { exact: true }));
-    await t.see(mark, "its icon or monogram");
-  }
-});
+  await openPulse(t, "All");
+  await t.see(main(t).getByText("Example API"), "the feed");
+  await t.gone(find.pulseTab(t.page, "Analytics"), "the Analytics tab");
+  for (const text of gone) await t.gone(main(t).getByText(text), String(text));
+}
 
-feedCheck("pulse/analytics-totals", async (t) => {
-  serve(t);
-  await openPulse(t, "Analytics");
-  for (const [label, total] of [
-    [/visitors/i, "151"],
-    [/pageviews/i, "384"],
-    [/today/i, "20"],
-  ] as const) {
-    await t.see(part(t, label, new RegExp(`(^|\\D)${total}$`)), `${total} ${label}`);
-  }
-});
+feedCheck("pulse/site-rows", (t) => showsNoSites(t, "alpha.example", "beta.example"));
 
-feedCheck("pulse/quiet-sites", async (t) => {
-  serve(t);
-  await openPulse(t, "Analytics");
-  const quiet = main(t).getByText("quiet.example", { exact: true });
-  await t.see(main(t).getByText("alpha.example"), "a busy site");
-  assert(!(await quiet.isVisible()), "a quiet site takes a row");
-  await unfold(t, /zero|quiet/i);
-  await t.see(quiet, "the quiet site");
-});
+feedCheck("pulse/analytics-totals", (t) => showsNoSites(t, /visitors/i, /pageviews/i));
+
+feedCheck("pulse/quiet-sites", (t) => showsNoSites(t, "quiet.example", /zero visits/i));
 
 appCheck("pulse/no-favicon-leak", async (t) => {
   const asked: string[] = [];
   t.page.on("request", (request) => asked.push(request.url()));
   serve(t);
-  await openPulse(t, "Analytics");
-  await t.see(main(t).getByText("alpha.example"), "a site");
+  await openPulse(t, "All");
+  await t.see(main(t).getByText("Example API"), "the feed, which still sends sites");
   await t.pause(1_000);
   const hosts = [t.stack.origin, FIXTURE_FEED_ORIGIN].map((origin) => new URL(origin).host);
   const leaks = asked.filter(
@@ -458,9 +434,12 @@ feedCheck("pulse/subscriptions-fold", async (t) => {
   await openPulse(t, "Wallets");
   const subscription = main(t).getByText("Example Suite");
   await t.see(main(t).getByText("Example API"), "the wallets");
-  assert(!(await subscription.isVisible()), "subscriptions are not folded");
-  await unfold(t, /subscriptions/i);
-  await t.see(subscription, "the subscription");
+  await t.see(subscription, "the subscription, open from the start");
+  const toggle = main(t)
+    .locator("button[aria-expanded]")
+    .filter({ hasText: /subscriptions/i });
+  await t.click(toggle, "the subscriptions row");
+  await t.gone(subscription, "the folded subscription");
 });
 
 feedCheck("pulse/crashed-services", async (t) => {
@@ -480,17 +459,16 @@ appCheck("pulse/one-fold-style", async (t) => {
   serve(t);
   await openPulse(t, "All");
   const rows = [
-    ["1a2b3c4d", /\b40\s?(\/|of)\s?500\b/],
-    ["9f8e7d6c", /\b7\s?(\/|of)\s?100\b/],
-    ["fast-route", "swift-one"],
-    ["deep-route", "deep-one"],
-    [/subscriptions/i, "Example Suite"],
-    [/zero|quiet/i, "quiet.example"],
-    [/^\s*recent/i, "Old onboarding run"],
+    ["1a2b3c4d", /\b40\s?(\/|of)\s?500\b/, false],
+    ["9f8e7d6c", /\b7\s?(\/|of)\s?100\b/, false],
+    ["fast-route", "swift-one", false],
+    ["deep-route", "deep-one", false],
+    [/subscriptions/i, "Example Suite", true],
+    [/^\s*recent/i, "Old onboarding run", false],
   ] as const;
   await t.see(main(t).getByText(/subscriptions/i), "Pulse");
-  await t.see(main(t).getByText("alpha.example"), "the feed");
-  for (const [name, inside] of rows) {
+  await t.see(main(t).getByText("Example API"), "the feed");
+  for (const [name, inside, open] of rows) {
     const toggle = main(t)
       .locator("summary, button[aria-expanded]")
       .filter({ hasText: name })
@@ -501,11 +479,11 @@ appCheck("pulse/one-fold-style", async (t) => {
     );
     assert(chevron, `the collapsed row ${name} has no chevron of its own`);
     const content = main(t).getByText(inside);
-    await t.gone(content, `what the collapsed row ${name} holds`);
-    await t.click(toggle, `the collapsed row ${name}`);
-    await t.see(content, `what the opened row ${name} holds`);
-    await t.click(toggle, `the opened row ${name}`);
-    await t.gone(content, `what the closed row ${name} holds`);
+    for (const [step, shown] of (open ? [true, false, true] : [false, true, false]).entries()) {
+      if (step > 0) await t.click(toggle, `the row ${name}`);
+      const what = `what the ${shown ? "opened" : "closed"} row ${name} holds`;
+      await (shown ? t.see(content, what) : t.gone(content, what));
+    }
   }
 });
 

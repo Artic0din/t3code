@@ -2,23 +2,11 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../test/render";
-import {
-  AnalyticsReport,
-  GatewayReport,
-  LedgerReport,
-  PhoneReport,
-  WalletReport,
-} from "./PulseReports";
+import { GatewayReport, LedgerReport, PhoneReport, WalletReport } from "./PulseReports";
 import { readPulseReport } from "./pulseFeed";
 import * as clock from "../hooks/useNowMinute";
 
 vi.mock("../hooks/useNowMinute", { spy: true });
-
-it("U13: renders each site's seven-day sparkline", async () => {
-  await using screen = await render(<AnalyticsReport sites={sites} />, { router: false }); // No navigation.
-  await expect.element(screen.getByRole("img", { name: "1, 1, 0, 2, 1, 2, 3" })).toBeVisible();
-  await expect.element(screen.getByRole("img", { name: "0, 0, 1, 0, 0, 1, 2" })).toBeVisible();
-});
 
 it("U20: opens a shared disclosure with the keyboard and exposes its expanded state", async () => {
   await using screen = await render(
@@ -186,36 +174,6 @@ it("shows gateway routes even when a feed omits their model counts", async () =>
   await expect.element(models.getByText("No models reported")).toBeVisible();
 });
 
-const sites = [
-  { domain: "demo.test", visitors: 10, pageviews: 20, today: 3, days: [1, 1, 0, 2, 1, 2, 3] },
-  { domain: "other.test", visitors: 4, pageviews: 9, today: 2, days: [0, 0, 1, 0, 0, 1, 2] },
-  { domain: "quiet.test", visitors: 0, pageviews: 0, today: 0, days: [0, 0, 0, 0, 0, 0, 0] },
-];
-
-it("U14: totals all traffic and counts active sites", async () => {
-  await using screen = await render(<AnalyticsReport sites={sites} />, { router: false }); // No navigation.
-  await expect.element(screen.getByText("14", { exact: true })).toBeVisible();
-  await expect.element(screen.getByText("29", { exact: true })).toBeVisible();
-  await expect.element(screen.getByText("5", { exact: true })).toBeVisible();
-  await expect.element(screen.getByText("2/3", { exact: true })).toBeVisible();
-});
-
-it("U15: keeps zero-traffic sites folded until opened", async () => {
-  await using screen = await render(<AnalyticsReport sites={sites} />, { router: false }); // No navigation.
-  const fold = screen.getByRole("button", { name: /Zero visits in 7 days/ });
-  await expect.element(fold).toHaveAttribute("aria-expanded", "false");
-  await expect.element(screen.getByText("quiet.test")).not.toBeInTheDocument();
-  await fold.click();
-  await expect.element(screen.getByText("quiet.test")).toBeVisible();
-});
-
-it("U16: renders monograms and inline charts without requesting favicons", async () => {
-  await using screen = await render(<AnalyticsReport sites={sites} />, { router: false }); // No navigation.
-  await expect.element(screen.getByText("demo.test")).toBeVisible();
-  expect(screen.container.querySelectorAll("img, link, image")).toHaveLength(0);
-  expect(screen.container.querySelectorAll("svg polygon")).toHaveLength(2);
-});
-
 it("U17: flags low credit and links to the billing page", async () => {
   await using screen = await render(
     <WalletReport
@@ -236,7 +194,7 @@ it("U17: flags low credit and links to the billing page", async () => {
     .toHaveAttribute("href", "https://example.test/billing");
 });
 
-it("U18: folds subscriptions behind a counted row", async () => {
+it("U18: shows subscriptions open behind a counted fold, with no empty credit row", async () => {
   await using screen = await render(
     <WalletReport
       subscriptions={[
@@ -250,12 +208,14 @@ it("U18: folds subscriptions behind a counted row", async () => {
     { router: false },
   ); // No navigation.
   const fold = screen.getByRole("button", { name: /Subscriptions.*1/ });
-  await expect.element(fold).toHaveAttribute("aria-expanded", "false");
-  await fold.click();
+  await expect.element(fold).toHaveAttribute("aria-expanded", "true");
   await expect.element(screen.getByText("Fixture plan")).toBeVisible();
+  await expect.element(screen.getByText("Credit balances")).not.toBeInTheDocument();
   const plan = screen.getByRole("link", { name: "Plan" });
   await expect.element(plan).toHaveAttribute("href", "https://example.test/plan");
   await expect.element(plan).toHaveAttribute("target", "_blank");
+  await fold.click();
+  await expect.element(screen.getByText("Fixture plan")).not.toBeInTheDocument();
 });
 
 it("U8: shows requests against a daily cap", async () => {

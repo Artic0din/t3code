@@ -52,13 +52,7 @@ import {
   isModelCostUnknown,
   type ModelTotals,
 } from "@t3tools/shared/usageMerge";
-import {
-  AnalyticsReport,
-  GatewayReport,
-  LedgerReport,
-  PhoneReport,
-  WalletReport,
-} from "./PulseReports";
+import { GatewayReport, LedgerReport, PhoneReport, WalletReport } from "./PulseReports";
 import { usePulseReport, type PulseReport, type PulseSection } from "./pulseFeed";
 import { PulseDisclosure } from "./PulseDisclosure";
 import { pulseUsageGroups } from "./pulseUsage";
@@ -72,12 +66,11 @@ const tabs = [
   ["devices", "Devices"],
   ["usage", "Usage"],
   ["wallets", "Wallets"],
-  ["analytics", "Analytics"],
   ["shipping", "Shipping"],
 ] as const;
 type PulseTab = (typeof tabs)[number][0];
 /** The tabs whose count shows, and isn't only announced. */
-const countedTabs: ReadonlySet<PulseTab> = new Set(["devices", "wallets", "analytics"]);
+const countedTabs: ReadonlySet<PulseTab> = new Set(["devices", "wallets"]);
 
 const deviceCount = Atom.family((key: string) =>
   Atom.make((get) => {
@@ -516,7 +509,7 @@ export function PulsePage() {
   if (report !== null && receipt.report !== report) setReceipt({ report, at: now });
   const [viewedAt] = useState(now);
   const feedTime = report?.updatedAt ?? receipt.report?.updatedAt ?? receipt.at;
-  const [tab, setTab] = useState<PulseTab>("devices");
+  const [tab, setTab] = useState<PulseTab>("all");
   const [range, setRange] = useState(() => ({ days: 7, window: usageWindow(7) }));
   const [machineId, setMachineId] = useState<EnvironmentId | null>(null);
   const selected = machineId ? new Set([machineId]) : null;
@@ -581,7 +574,6 @@ export function PulsePage() {
   const ledger = section("ledger");
   const wallets = section("wallets");
   const subscriptions = section("subscriptions");
-  const sites = section("sites");
   const services = section("services");
   const gateway = section("gateway");
   const queued = ledger?.filter((slot) => slot.state !== "recent").length;
@@ -598,7 +590,6 @@ export function PulsePage() {
         .length ?? 0) +
       usage.selectedEnvironments.filter((env) => usageProblems(env).length > 0).length,
     wallets: wallets?.filter((wallet) => wallet.low).length ?? 0,
-    analytics: 0,
     shipping:
       shipping.entries.filter((pull) => pull.checksState === "failing").length +
       Number(shipping.incomplete),
@@ -608,7 +599,6 @@ export function PulsePage() {
     devices: ledgerCount ?? simulators ?? (phone ? 1 : undefined),
     usage: gateway?.length ?? modelCount,
     wallets: subscriptions?.length,
-    analytics: sites?.length,
     shipping: shipping.available ? shipping.entries.length : undefined,
   };
   const allAlerts =
@@ -621,7 +611,6 @@ export function PulsePage() {
     devices: feedStatus,
     usage: usage.isPending ? "Loading…" : "Not connected",
     wallets: feedStatus,
-    analytics: feedStatus,
     shipping: shipping.status,
   };
   const freshness = (timestamp: string | null, label: string) => (
@@ -796,18 +785,8 @@ export function PulsePage() {
               <WalletReport
                 wallets={wallets}
                 subscriptions={subscriptions}
-                walletsStatus={feedStatus}
                 subscriptionsStatus={feedStatus}
               />
-            </Panel>
-          )}
-          {shows("analytics") && (
-            <Panel title="Website analytics">
-              {sites ? (
-                <AnalyticsReport sites={sites} />
-              ) : (
-                <FeedStatus status={feedStatus} title="Website traffic" />
-              )}
             </Panel>
           )}
           {shows("shipping") && (

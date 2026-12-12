@@ -280,7 +280,7 @@ it("U2: renews the machines' time only when one of them answers Refresh", async 
   await expect.poll(() => answer.mock.calls.length).toBeGreaterThan(0);
 });
 
-it("U1: shows seven counts and flags crashed services on All", async () => {
+it("U1: opens on All with six counted tabs and flags crashed services", async () => {
   setup();
   scenario.report = {
     version: 1,
@@ -299,7 +299,18 @@ it("U1: shows seven counts and flags crashed services on All", async () => {
   scenario.loadingReport = false;
   await using screen = await render(<PulsePage />);
   const buttons = screen.getByRole("navigation", { name: "Pulse sections" }).getByRole("button");
-  expect(buttons.elements()).toHaveLength(7);
+  expect(buttons.elements().map((button) => button.textContent?.replace(/\d/g, ""))).toEqual([
+    "All",
+    "Machines",
+    "Devices",
+    "Usage",
+    "Wallets",
+    "Shipping",
+  ]);
+  await expect
+    .element(screen.getByRole("button", { name: "All", exact: true }))
+    .toHaveAttribute("aria-pressed", "true");
+  await expect.element(screen.getByText("Crashed")).toBeVisible();
   await expect
     .element(screen.getByRole("button", { name: "All", exact: true }))
     .toHaveAttribute("aria-description", "6, 2 alerts");
@@ -307,13 +318,8 @@ it("U1: shows seven counts and flags crashed services on All", async () => {
     .element(screen.getByRole("button", { name: "Wallets", exact: true }))
     .toHaveAttribute("aria-description", "2");
   await expect
-    .element(screen.getByRole("button", { name: "Analytics", exact: true }))
-    .toHaveAttribute("aria-description", "not connected");
-  await expect
     .element(screen.getByRole("button", { name: "Devices" }).getByText("2"))
     .toBeVisible();
-  await screen.getByRole("button", { name: "All" }).click();
-  await expect.element(screen.getByText("Crashed")).toBeVisible();
 });
 
 it("U2: shows source-specific times and labels undated feeds as read", async () => {
@@ -465,8 +471,9 @@ it("U22: shows live open pull requests and drops stale chat links after a comple
     };
   });
   await using screen = await render(<PulsePage />);
+  await screen.getByRole("button", { name: /^Devices/ }).click();
+  expect(scenario.list.mock.lastCall?.[0]).toEqual([]);
   await screen.getByRole("button", { name: /^Shipping/ }).click();
-  expect(scenario.list.mock.calls[0]?.[0]).toEqual([]);
   await expect.element(screen.getByRole("link", { name: /Beta landing page/ })).toBeVisible();
   expect.soft(screen.getByRole("link", { name: /example\/demo #25/ }).query()).toBeNull();
   await expect.element(screen.getByText("Duplicate linked change")).not.toBeInTheDocument();
@@ -688,11 +695,13 @@ it("U21: displays connected and offline machines", async () => {
 
 it("U1: leaves an explicitly disconnected section without a zero count", async () => {
   setup();
-  scenario.report = { version: 1, sites: [], notConnected: ["sites"] };
+  scenario.report = { version: 1, subscriptions: [], notConnected: ["subscriptions"] };
   await using screen = await render(<PulsePage />);
-  await screen.getByRole("button", { name: "Analytics", exact: true }).click();
+  const wallets = screen.getByRole("button", { name: "Wallets", exact: true });
+  await expect.element(wallets).toHaveAttribute("aria-description", "not connected");
+  await wallets.click();
   await expect.element(screen.getByText("Not connected", { exact: true })).toBeVisible();
-  await expect.element(screen.getByText("Visitors (7d)")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("No subscriptions")).not.toBeInTheDocument();
 });
 
 it("U7: does not display zero spend when usage has no source", async () => {

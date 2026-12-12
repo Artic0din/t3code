@@ -4,6 +4,9 @@ These ten claims never count as passing, so the highest score is 96/106. Each of
 with "the bundle to install has no feed". The fixture half of each check stays in `ratchet.json`, so
 the screens cannot break unnoticed.
 
+The owner removed the Analytics tab in #106. The fixture halves of U13, U14 and U15 now check that a
+feed which still sends sites shows none of them on Pulse.
+
 The classes are `underspecified`, `missing-check` and `model-ceiling`.
 
 | ID  | Claim                 | Class         | Failing check                | Why                                                      |
