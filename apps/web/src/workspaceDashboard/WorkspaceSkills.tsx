@@ -49,7 +49,9 @@ const listTools = createEnvironmentRpcCommand(connectionAtomRuntime, {
 const skillQueue = createSkillQueue<AgentToolsList>({
   cap: 2,
   staleMs: 5 * 60_000,
-  timeoutMs: 20_000,
+  // Outlasts the server's 25 s Claude workspace probe so a slow start still lands.
+  // shortcut: a T3CODE_CLAUDE_PROBE_TIMEOUT_MS override above 40 s outlasts this; raise it if one is set.
+  timeoutMs: 40_000,
   machineOf: (key) => (JSON.parse(key) as SkillSource).environmentId,
   now: () => Date.now(),
   async ask(key) {
