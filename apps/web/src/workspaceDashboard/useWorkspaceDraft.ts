@@ -69,14 +69,18 @@ export function useWorkspaceDraft(projectRef?: ScopedProjectRef) {
       );
       if (!thread || thread.archivedAt != null || thread.deletedAt != null) return null;
       const existing = readComposerDraftPrompt(ref);
-      if (prompt)
-        useComposerDraftStore
-          .getState()
-          .setPrompt(ref, existing ? [existing, prompt].join("\n\n") : prompt);
-      await router.navigate({
-        to: "/$environmentId/$threadId",
-        params: buildThreadRouteParams(ref),
-      });
+      const next = existing ? [existing, prompt].join("\n\n") : prompt;
+      if (prompt) useComposerDraftStore.getState().setPrompt(ref, next);
+      try {
+        await router.navigate({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams(ref),
+        });
+      } catch (error) {
+        if (prompt && readComposerDraftPrompt(ref) === next)
+          useComposerDraftStore.getState().setPrompt(ref, existing ?? "");
+        throw error;
+      }
       if (files.length) void attachOnceShown(ref, files);
       return ref;
     },

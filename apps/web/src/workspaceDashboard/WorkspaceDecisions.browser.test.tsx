@@ -314,6 +314,25 @@ it("never dispatches when the server cannot reserve the reply", async () => {
   await expect.element(card.getByRole("alert")).toBeVisible();
   expect(test.state.reply).not.toHaveBeenCalled();
 });
+it("keeps a lost acknowledgement visible when its thread settles", async () => {
+  using test = home({}, true, true);
+  writePendingSend(test.cardId, {
+    clientRequestId: "uncertain",
+    text: "Use the tall cover.",
+    scope: { environmentId: local, projectId: "local", threadId: test.thread.id },
+  });
+  try {
+    await using screen = await render(test.page);
+    const unsent = screen.getByRole("article", { name: "Cover design" });
+    await expect.element(unsent.getByText("Use the tall cover.")).toBeVisible();
+    await expect.element(unsent.getByRole("link", { name: "Open chat" })).toBeVisible();
+    await expect.element(screen.getByText("Which cover?")).not.toBeInTheDocument();
+    expect(test.state.reply).not.toHaveBeenCalled();
+  } finally {
+    writePendingSend(test.cardId, null);
+  }
+});
+
 it("removes feed questions for settled threads", async () => {
   using test = home({}, true, true);
   await using screen = await render(test.page);

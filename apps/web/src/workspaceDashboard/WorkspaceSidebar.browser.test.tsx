@@ -637,6 +637,16 @@ it("says when group edits are only on this machine, and only then", async () => 
   expect(app.feeds.groups.groups.map(({ name }) => name)).toEqual(["Clients", "Garden"]);
 });
 
+it("cancels an empty group name on blur", async () => {
+  await using app = await openApp({});
+  await app.sidebar.getByRole("button", { name: "New group" }).click();
+  const input = app.section("Spaces").getByRole("textbox", { name: "Group name" });
+  await expect.element(input).toHaveFocus();
+  await userEvent.keyboard("{Tab}");
+  await expect.element(input).not.toBeInTheDocument();
+  expect(app.feeds.groups.groups).toEqual([]);
+});
+
 it("names a new group from a Space's menu, from the keyboard", async () => {
   await using app = await openApp({});
   const atlasRow = app.section("Spaces").getByRole("link", { name: "Atlas" });
@@ -804,11 +814,12 @@ it("renames a chat in place", async () => {
   await page.getByRole("menuitem", { name: "Rename thread" }).click();
   const title = app.sidebar.getByRole("textbox", { name: "Thread title" });
   await expect.element(title).toHaveFocus();
-  await title.fill("Better name");
+  const name = "Better name".repeat(26);
+  await title.fill(name);
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() =>
     expect(dispatchedCommands()).toContainEqual(
-      expect.objectContaining({ type: "thread.metadata.update", title: "Better name" }),
+      expect.objectContaining({ type: "thread.metadata.update", title: name }),
     ),
   );
 });

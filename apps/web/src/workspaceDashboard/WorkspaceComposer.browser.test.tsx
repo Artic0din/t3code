@@ -153,6 +153,10 @@ it("uses the configured Friday chat and keeps its existing unsent text", async (
       { router: false },
     );
     await screen.getByRole("textbox", { name: "Ask Friday anything…" }).fill("Question");
+    vi.spyOn(router, "navigate").mockRejectedValueOnce(new Error("Offline"));
+    await screen.getByRole("button", { name: "Open Friday draft" }).click();
+    await expect.element(screen.getByRole("alert")).toBeVisible();
+    expect(readComposerDraftPrompt(ref)).toBe("Existing");
     await screen.getByRole("button", { name: "Open Friday draft" }).click();
     await expect.element(screen.getByText("Assistant chat")).toBeVisible();
     expect(router.history.location.pathname).toBe("/remote/Friday");

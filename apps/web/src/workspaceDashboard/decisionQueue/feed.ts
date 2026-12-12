@@ -1,3 +1,5 @@
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -146,10 +148,7 @@ export async function reserveReply(
   const url = origin && sameOriginUrl(path, origin);
   if (!url) throw new Error("Couldn’t reach the decision server. Try again.");
   url.pathname = url.pathname.replace(/\/$/, "") + "/reserve";
-  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(send.text));
-  const digest = Array.from(new Uint8Array(bytes), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
+  const digest = bytesToHex(sha256(utf8ToBytes(send.text)));
   const response = await fetch(url, {
     method: "POST",
     credentials: "same-origin",

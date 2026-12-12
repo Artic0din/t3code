@@ -63,6 +63,7 @@ export function SidebarSpaces({
       ))}
       {naming && "create" in naming ? (
         <InlineName
+          groupName
           label="Group name"
           onDone={(name) => {
             setNaming(null);
@@ -165,6 +166,7 @@ function SpaceList({
     <div data-home-space-group="">
       {isNaming ? (
         <InlineName
+          groupName
           label="Group name"
           initial={group.name}
           onDone={(name) => {

@@ -7,6 +7,7 @@ import {
   parseDecisionFeed,
   postDecisionFeedback,
   restoredFeedback,
+  reserveReply,
 } from "./feed";
 import {
   decisionFixture,
@@ -33,6 +34,27 @@ const origin = "https://workspace.example.test";
 const signal = new AbortController().signal;
 
 describe("decision feed", () => {
+  it("reserves a UTF-8 reply even when this browser lacks Web Crypto", async () => {
+    const request = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(Response.json({ version: 1, requestId: "shared" }));
+    vi.stubGlobal("crypto", {});
+    vi.stubGlobal("fetch", request);
+    try {
+      expect(
+        await reserveReply("/decisions", origin, "card", 1, {
+          text: "café",
+          clientRequestId: "local",
+        }),
+      ).toBe("shared");
+      expect(JSON.parse(String(request.mock.calls[0]![1]!.body))).toMatchObject({
+        digest: "850f7dc43910ff890f8879c0ed26fe697c93a067ad93a7d50f466a7028a9bf4e",
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("sanitizes approved fields and skips malformed or unsupported candidates", () => {
     expect(parseDecisionFeed({ ...fixture, version: 2 })).toBeNull();
     expect(

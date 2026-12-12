@@ -189,7 +189,23 @@ export function createSpaceGroups(deps: {
           rebased = applyChange(rebased, change);
           return true;
         };
-        if (change.type !== "rename" && change.type !== "assign") return keep();
+        if (change.type === "create") return keep();
+        if (change.type === "remove") {
+          const remote = rebased.find((group) => group.id === change.group);
+          if (!remote) return false;
+          const original = before.find((group) => group.id === change.group);
+          if (original?.name === remote.name && sameOrder(original.spaces, remote.spaces))
+            return keep();
+          conflict = true;
+          return false;
+        }
+        if (change.type === "move") {
+          const ids = (groups: readonly SpaceGroup[]) => groups.map((group) => group.id);
+          const order = ids(rebased);
+          if (sameOrder(ids(before), order)) return keep();
+          if (!sameOrder(ids(previous), order)) conflict = true;
+          return false;
+        }
         const field = (list: readonly SpaceGroup[]) =>
           change.type === "rename"
             ? list.find((group) => group.id === change.group)?.name

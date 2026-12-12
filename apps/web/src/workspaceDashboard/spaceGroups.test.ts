@@ -537,3 +537,22 @@ it("identifies a bad name from an older version and syncs the other edits", asyn
   expect(restored.invalid).toEqual([invalid]);
   expect(names(server.groups)).toEqual(["Kept"]);
 });
+
+it("doesn't delete a group renamed elsewhere or replay an older group order", async () => {
+  const { machine, server } = world();
+  const a = machine(),
+    b = machine();
+  const one = a.create("One");
+  const two = a.create("Two");
+  const three = a.create("Three");
+  await a.sync();
+  await b.sync();
+  a.remove(one);
+  a.move(three, -1);
+  b.rename(one, "First");
+  b.move(two, -1);
+  await b.sync();
+  await a.sync();
+  expect(names(server.groups)).toEqual(["Two", "First", "Three"]);
+  expect(a.read()).toEqual(server.groups);
+});
