@@ -1,0 +1,234 @@
+import { createMemoryHistory } from "@tanstack/react-router";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  ProviderInstanceId,
+  WS_METHODS,
+  type AgentToolsList,
+  type AgentToolsListInput,
+  type OrchestrationV2ShellStreamItem,
+} from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import type * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
+import { expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
+
+import { AppRoot } from "~/AppRoot";
+import "~/index.css";
+import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { getRouter } from "~/router";
+
+import {
+  answerRpc,
+  CLAUDE_PROVIDER,
+  CODEX_PROVIDER,
+  ENVIRONMENT_ID,
+  installFakeEnvironment,
+  type FakeDriver,
+} from "../../test/fakeEnvironment";
+import { act, render } from "../../test/render";
+import { project } from "./fixtures.test-support";
+
+vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
+  const [actual, { fakeDriver }, Layer, Effect, Stream] = await Promise.all([
+    importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
+    import("../../test/fakeEnvironment"),
+    import("effect/Layer"),
+    import("effect/Effect"),
+    import("effect/Stream"),
+  ]);
+  // Like the real server, this one sends a folder's skills only when a client asks for them.
+  const onDemand = <C extends { readonly environment: { readonly capabilities: object } }>(
+    config: C,
+  ): C => ({
+    ...config,
+    environment: {
+      ...config.environment,
+      capabilities: {
+        ...config.environment.capabilities,
+        providerWorkspaceSnapshotsOnDemand: true,
+      },
+    },
+  });
+  const driver: FakeDriver = {
+    ...fakeDriver,
+    connect: (entry) =>
+      Effect.map(fakeDriver.connect(entry), (lease) => ({
+        ...lease,
+        session: {
+          ...lease.session,
+          initialConfig: Effect.map(lease.session.initialConfig, onDemand),
+          subscribeServerConfig: (
+            ...args: Parameters<typeof lease.session.subscribeServerConfig>
+          ) =>
+            Stream.map(lease.session.subscribeServerConfig(...args), (event) =>
+              event.type === "snapshot" ? { ...event, config: onDemand(event.config) } : event,
+            ),
+        },
+      })),
+  };
+  return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, driver) };
+});
+
+// One connection serves every test in this file. It sends no Spaces until a test serves them.
+const shellStream = {
+  queue: null as Queue.Queue<OrchestrationV2ShellStreamItem> | null,
+  sequence: 1,
+  served: false,
+};
+answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribeShell, () =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      shellStream.queue = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
+      return Stream.fromQueue(shellStream.queue);
+    }),
+  ),
+);
+async function serve(projects: ReadonlyArray<ReturnType<typeof project>>) {
+  await vi.waitFor(() => expect(shellStream.queue).not.toBeNull());
+  shellStream.sequence += 1;
+  shellStream.served = true;
+  const snapshot: OrchestrationV2ShellStreamItem = {
+    kind: "snapshot",
+    snapshot: {
+      schemaVersion: 1,
+      snapshotSequence: shellStream.sequence,
+      projects: [...projects],
+      threads: [],
+      archivedThreads: [],
+    },
+  };
+  await act(() => {
+    Queue.offerAllUnsafe(shellStream.queue!, [snapshot, { kind: "synchronized" }]);
+  });
+}
+
+async function openSkills(options: Parameters<typeof installFakeEnvironment>[1] = {}) {
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const environment = installFakeEnvironment([], options);
+  const router = getRouter(createMemoryHistory({ initialEntries: ["/skills"] }));
+  await router.load();
+  const screen = await render(<AppRoot router={router} />, { router: false });
+  return {
+    main: page.getByRole("main"),
+    async [Symbol.asyncDispose]() {
+      await screen[Symbol.asyncDispose]();
+      environment[Symbol.dispose]();
+    },
+  };
+}
+
+const skillNames = () =>
+  [...page.getByRole("main").element().querySelectorAll("li strong")].map(
+    (name) => name.textContent,
+  );
+// First: the connection has not sent this machine's Spaces yet.
+it("waits for a machine's Spaces before saying it has no skills", async () => {
+  const askedBeforeSpaces: boolean[] = [];
+  using _lists = answerRpc(WS_METHODS.toolsList, () => {
+    askedBeforeSpaces.push(!shellStream.served);
+    return Effect.succeed({ mcpServers: [], skills: [] });
+  });
+  await using app = await openSkills();
+  await expect.element(app.main.getByText("Loading skills")).toBeVisible();
+  await serve([]);
+  await expect.element(app.main.getByText("No skills found")).toBeVisible();
+  expect(askedBeforeSpaces).not.toContain(true);
+});
+
+it("lists personal Claude skills on a machine with no Space", async () => {
+  const scratch = "/workspace/scratch";
+  using _lists = answerRpc(WS_METHODS.toolsList, () =>
+    Effect.succeed({ mcpServers: [], skills: [] }),
+  );
+  // Claude reads skills only for a folder; its machine snapshot lists none.
+  using _scan = answerRpc(
+    WS_METHODS.serverRefreshProviders,
+    ({ instanceId, cwd }: { instanceId?: string; cwd?: string }) =>
+      Effect.succeed({
+        providers:
+          instanceId === CLAUDE_PROVIDER.instanceId && cwd === scratch
+            ? [
+                {
+                  ...CLAUDE_PROVIDER,
+                  skills: [],
+                  workspaceSnapshots: [
+                    {
+                      cwd,
+                      checkedAt: "2026-01-01T00:00:00.000Z",
+                      slashCommands: [],
+                      skills: [
+                        {
+                          name: "personal-notes",
+                          path: "/workspace/.claude/skills/personal-notes/SKILL.md",
+                          description: "Keep notes in your own folder",
+                          enabled: true,
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ]
+            : [],
+      }),
+  );
+  await using app = await openSkills({
+    providers: [CODEX_PROVIDER, { ...CLAUDE_PROVIDER, skills: [] }],
+    scratchWorkspaceRoot: scratch,
+  });
+  await serve([]);
+  await expect.element(app.main.getByText("Keep notes in your own folder")).toBeVisible();
+  expect(skillNames()).toEqual(["personal-notes"]);
+});
+
+it("asks a machine about two Spaces at a time, and lists each as it answers", async () => {
+  let answered = 0;
+  const asked: Array<{
+    readonly projectId: string | undefined;
+    /** Spaces asked and not yet answered when this one was asked. */
+    readonly open: number;
+    readonly answer: (list: AgentToolsList) => void;
+  }> = [];
+  using _lists = answerRpc(WS_METHODS.toolsList, ({ projectId }: AgentToolsListInput) =>
+    Effect.promise(
+      () =>
+        new Promise<AgentToolsList>((resolve) => {
+          if (projectId === undefined) return resolve({ mcpServers: [], skills: [] });
+          asked.push({
+            projectId,
+            open: asked.length - answered,
+            answer: (list) => {
+              answered += 1;
+              resolve(list);
+            },
+          });
+        }),
+    ),
+  );
+  await using app = await openSkills();
+  await serve(["cygnus", "deneb", "electra"].map((id) => project(id, ENVIRONMENT_ID)));
+  await vi.waitFor(() => expect(asked).toHaveLength(2));
+  await act(() =>
+    asked[0]!.answer({
+      mcpServers: [],
+      skills: [
+        {
+          name: "first-answer",
+          description: "Listed before the others answer",
+          providers: [ProviderInstanceId.make(CODEX_PROVIDER.instanceId)],
+          settingsEnabled: true,
+          enabled: true,
+        },
+      ],
+    }),
+  );
+  await expect.element(app.main.getByText("Listed before the others answer")).toBeVisible();
+  await vi.waitFor(() => expect(asked).toHaveLength(3));
+  expect(asked.map((question) => question.open)).toEqual([0, 1, 1]);
+  expect(new Set(asked.map((question) => question.projectId)).size).toBe(3);
+});
