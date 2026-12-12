@@ -93,8 +93,10 @@ export function createSpaceGroups(deps: {
   /** A Space move did not reach the feed, so the feed's order is back on screen. */
   readonly onMoveLost?: () => void;
   readonly onConflict?: () => void;
+  readonly onInvalidName?: (name: string) => void;
 }) {
   const listeners = new Set<() => void>();
+  const invalidNames = new Map<string, string>();
   let isSaved = true;
   let state = load();
   /** The order a Space move is writing, shown until the feed answers. Never saved or sent again. */
@@ -111,7 +113,11 @@ export function createSpaceGroups(deps: {
     const saved = Option.getOrElse(decodeLocal(deps.storage.getItem(STORAGE_KEY)), () => EMPTY);
     return {
       ...saved,
-      edits: saved.edits.filter(({ change }) => !("name" in change) || validGroupName(change.name)),
+      edits: saved.edits.filter(({ id, change }) => {
+        if (!("name" in change) || validGroupName(change.name)) return true;
+        invalidNames.set(id, change.name);
+        return false;
+      }),
     };
   }
   /** The feed's last answer with the queued edits on top: all a write may carry. */
@@ -206,6 +212,11 @@ export function createSpaceGroups(deps: {
   }
 
   async function run(): Promise<Outcome> {
+    if (invalidNames.size) {
+      update((current) => current);
+      for (const name of invalidNames.values()) deps.onInvalidName?.(name);
+      invalidNames.clear();
+    }
     try {
       const read = await send();
       if (read.status === 404 || (read.status === 200 && read.value === null)) {

@@ -661,6 +661,7 @@ describe("the shared decision card", () => {
 
   it("believes the newest answer over a refused one, and over an older poll", async () => {
     const accepted: unknown[] = [];
+    const receipt = Promise.withResolvers<void>();
     let offline = false;
     const fetch = vi.spyOn(window, "fetch").mockImplementation(async (input, init) => {
       const { pathname } = new URL(String(input), window.location.href);
@@ -672,31 +673,36 @@ describe("the shared decision card", () => {
       const { version: _, ...event } = JSON.parse(String(init.body));
       if (event.type !== "restored") return new Response(null, { status: 400 });
       accepted.push(event);
+      await receipt.promise;
       return Response.json({ version: 1, result: "created" });
     });
     const feed = { feedPath: "/decisions", feedbackPath: "/feedback" };
     const storage = decisionStorageFixture();
-    const handle = async (screen: Screen) => {
-      await article(screen).getByRole("button", { name: "Mark handled" }).click();
-      await article(screen).getByRole("button", { name: "Confirm handled" }).click();
-      await expect.element(article(screen)).not.toBeInTheDocument();
+    const handle = async (target: ReturnType<typeof article>) => {
+      await target.getByRole("button", { name: "Mark handled" }).click();
+      await target.getByRole("button", { name: "Confirm handled" }).click();
+      await expect.element(target).not.toBeInTheDocument();
     };
     try {
       await using first = await render(<Queue {...feed} storage={storage} />);
-      await handle(first);
+      await handle(article(first));
       await expect.element(first.getByText("1 answer can’t be saved.")).toBeVisible();
       await first.getByRole("button", { name: "Show hidden" }).click();
       await vi.waitFor(() => expect(accepted).toHaveLength(1));
       await first.unmount();
-      await using second = await render(<Queue {...feed} storage={storage} />);
-      await using third = await render(<Queue {...feed} storage={storage} />);
-      await expect.element(article(second)).toBeVisible();
-      await expect.element(article(third)).toBeVisible();
-
+      await using reopened = await render(<TwoWindows {...feed} storage={storage} />);
+      const cardIn = (name: string) =>
+        reopened.getByRole("region", { name }).getByRole("article", { name: card.title });
+      // Both windows read the accepted restore before the first request gets its receipt.
+      await expect.element(cardIn("One")).toBeVisible();
+      await expect.element(cardIn("Two")).toBeVisible();
+      receipt.resolve();
+      await vi.waitFor(() => expect(storage.length).toBe(0));
       offline = true;
-      await handle(second);
-      await expect.element(article(third)).not.toBeInTheDocument();
+      await handle(cardIn("One"));
+      await expect.element(cardIn("Two")).not.toBeInTheDocument();
     } finally {
+      receipt.resolve();
       fetch.mockRestore();
     }
   });

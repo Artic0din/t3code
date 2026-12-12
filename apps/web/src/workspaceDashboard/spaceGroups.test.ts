@@ -62,6 +62,7 @@ function world() {
   function machine(saved = new Map<string, string>()) {
     let id = 0;
     let lost = 0;
+    const invalid: string[] = [];
     const groups = createSpaceGroups({
       storage: {
         getItem: (key) => saved.get(key) ?? null,
@@ -70,11 +71,13 @@ function world() {
       origin: async () => server.address,
       request,
       newId: () => `${saved.size}-${(id += 1)}-${machines}`,
+      onInvalidName: (name) => invalid.push(name),
       onMoveLost: () => void (lost += 1),
     });
     machines += 1;
     return Object.assign(groups, {
       saved,
+      invalid,
       /** The names and Spaces on screen. */
       shown: () => groups.read().map(({ name, spaces }) => [name, ...spaces]),
       idOf: (name: string) => groups.read().find((group) => group.name === name)!.id,
@@ -518,4 +521,19 @@ it("keeps local edits made after an earlier write lost its reply", async () => {
   expect(await restarted.sync()).toBe("done");
   expect(restarted.shown()).toEqual([["After"], ["Two", "repo"]]);
   expect(server.groups).toEqual(restarted.read());
+});
+
+it("identifies a bad name from an older version and syncs the other edits", async () => {
+  const { machine, server } = world();
+  const first = machine();
+  first.create("Broken");
+  first.create("Kept");
+  const key = "t3code:workspace-space-groups:v1";
+  const invalid = "Broken".repeat(50);
+  first.saved.set(key, first.saved.get(key)!.replace("Broken", invalid));
+  const restored = machine(first.saved);
+  await restored.sync();
+  await restored.sync();
+  expect(restored.invalid).toEqual([invalid]);
+  expect(names(server.groups)).toEqual(["Kept"]);
 });

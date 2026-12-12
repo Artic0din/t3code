@@ -1,5 +1,6 @@
-import { validGroupName } from "./spaceGroups";
 import { useRef } from "react";
+
+import { validGroupName } from "./spaceGroups";
 
 /** Names something in place. `onDone` gets null when the owner backs out. */
 export function InlineName({
