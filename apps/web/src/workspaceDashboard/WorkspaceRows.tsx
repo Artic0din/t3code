@@ -1,7 +1,7 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Workspace dashboard copy is English-only. */
 import type { Space } from "./model";
 import type { ReactNode } from "react";
-import { useSpaceMenu } from "./useSpaceMenu";
+import { useSpaceMenu, type SpaceMoves } from "./useSpaceMenu";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { LayoutGridIcon } from "lucide-react";
@@ -19,13 +19,15 @@ export function CompactSpaceLink({
   space,
   showActivity = false,
   onNewGroup,
+  moves,
 }: {
   readonly space: Space;
   readonly showActivity?: boolean;
   readonly onNewGroup?: () => void;
+  readonly moves?: SpaceMoves | undefined;
 }) {
   const machine = useEnvironment(space.latestMachine);
-  const { menuProps } = useSpaceMenu(space, onNewGroup);
+  const { menuProps } = useSpaceMenu(space, onNewGroup, moves);
   const details = (
     <>
       <SpaceMark project={space.project} />

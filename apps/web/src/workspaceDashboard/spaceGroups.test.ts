@@ -37,6 +37,12 @@ function world() {
     expect(new Headers(init.headers).get("content-type")).toBe("application/json");
     const sent = JSON.parse(String(init.body)) as Stored & { version: number };
     expect(sent.version).toBe(1);
+    // The feed refuses any field it does not know.
+    expect(Object.keys(sent).toSorted()).toEqual(["groups", "revision", "version"]);
+    for (const group of sent.groups) {
+      expect(Object.keys(group).toSorted()).toEqual(["id", "name", "spaces"]);
+      expect(new Set(group.spaces).size).toBe(group.spaces.length);
+    }
     const same = JSON.stringify(sent.groups) === JSON.stringify(server.groups);
     if (sent.revision !== server.revision && !same)
       return reply(409, { error: "conflict", current: stored() });
@@ -100,6 +106,48 @@ it("creates, renames, reorders, deletes and assigns, and keeps them after a rest
   expect(names(server.groups)).toEqual(["Allotment"]);
 });
 
+it("keeps the order of Spaces in a group, and each list's sort, here and on every machine", async () => {
+  const { machine } = world();
+  const here = machine();
+  const garden = here.create("Garden");
+  for (const space of ["repo/a", "repo/b", "repo/c"]) here.assign([space], garden);
+  expect(here.sorts()).toEqual({ recents: "activity", spaces: "manual", groups: "manual" });
+  // Dropped onto a Space above, it goes before it; onto one below, after it.
+  here.place(["example/c", "repo/c"], ["repo/a"]);
+  here.place(["repo/a"], ["repo/b"]);
+  here.sort("recents", "name");
+  here.sort("groups", "activity");
+  here.sort("groups", "name");
+  const sorts = { recents: "name", spaces: "manual", groups: "name" };
+  expect(here.shown()).toEqual([["Garden", "repo/c", "repo/b", "repo/a"]]);
+  expect(here.sorts()).toEqual(sorts);
+
+  await here.sync();
+  const laptop = machine();
+  await laptop.sync();
+  for (const other of [laptop, machine(here.saved)]) {
+    expect(other.shown()).toEqual(here.shown());
+    expect(other.sorts()).toEqual(sorts);
+  }
+});
+
+it("moves a Space once, when its reply was lost and when another machine moved it too", async () => {
+  const { server, machine } = world();
+  const [desk, laptop] = [machine(), machine()];
+  const garden = desk.create("Garden");
+  for (const space of ["repo/a", "repo/b", "repo/c"]) desk.assign([space], garden);
+  await desk.sync();
+  await laptop.sync();
+  desk.place(["repo/a"], ["repo/c"]);
+  laptop.place(["repo/a"], ["repo/c"]);
+  server.faults.push("none", "lost");
+  expect(await desk.sync()).toBe("again");
+  expect(await desk.sync()).toBe("done");
+  expect(await laptop.sync()).toBe("done");
+  expect(desk.shown()).toEqual([["Garden", "repo/b", "repo/c", "repo/a"]]);
+  expect(laptop.shown()).toEqual(desk.shown());
+});
+
 it("keeps and sends groups this machine has no room to save", async () => {
   const { server, machine } = world();
   const saved = new Map<string, string>();
@@ -124,6 +172,21 @@ it("ignores a blank name and a move past the ends", () => {
   here.move(garden, -1);
   here.move(garden, 1);
   expect(here.shown()).toEqual([["Garden"]]);
+});
+
+it("moves a Space only next to another Space of its own group", () => {
+  const here = world().machine();
+  const garden = here.create("Garden");
+  here.assign(["repo/a"], garden);
+  here.assign(["repo/b"], garden);
+  here.assign(["repo/c"], here.create("Boats"));
+  here.place(["repo/a"], ["repo/c"]);
+  here.place(["repo/a"], ["repo/a"]);
+  here.place(["repo/x"], ["repo/a"]);
+  expect(here.shown()).toEqual([
+    ["Garden", "repo/a", "repo/b"],
+    ["Boats", "repo/c"],
+  ]);
 });
 
 it("shows the same groups on every machine", async () => {

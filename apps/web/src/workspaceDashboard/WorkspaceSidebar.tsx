@@ -50,10 +50,12 @@ import { useThreadSelectionStore } from "../threadSelectionStore";
 import { CompactTime } from "./CompactTime";
 import { decisionAnchor } from "./decisionQueue";
 import { everyChatListKnownAtom } from "./everyChatListKnown";
-import { groupSpaces } from "./groupSpaces";
+import { filterSpaces, groupSpaces } from "./groupSpaces";
+import { ListMenu } from "./ListMenu";
 import { spaceShows, type Space } from "./model";
 import { requestAnchor } from "./RequestQueue";
 import { SidebarRecents } from "./SidebarRecents";
+import { arrangeRecents, isFiltering, NO_FILTER, type ListFilter } from "./sidebarLists";
 import { GroupSync, SidebarSpaces, type Naming } from "./SidebarSpaces";
 import { ThreadMenuProvider, useThreadMenu } from "./ThreadMenu";
 import { useNeedsMe, type NeedsMeRequest } from "./useNeedsMe";
@@ -63,7 +65,7 @@ import { useThreadSelection } from "./useThreadSelection";
 import { useThreadShortcuts, type SidebarRow } from "./useThreadShortcuts";
 import { useWorkspace } from "./useWorkspace";
 import { fridayComposerId, useWorkspaceDraft } from "./useWorkspaceDraft";
-import { useFriday, useSpaceGroups, useWorkspaceSync } from "./workspaceSync";
+import { useFriday, useListSorts, useSpaceGroups, useWorkspaceSync } from "./workspaceSync";
 
 /** The dashboard's own sidebar, in place of T3's thread list. */
 export function WorkspaceSidebar({ routeReveal }: { readonly routeReveal: SidebarRouteReveal }) {
@@ -193,11 +195,16 @@ function RailSections({ routeReveal }: { readonly routeReveal: SidebarRouteRevea
   const { requests } = needsMe.listed;
   const open = useOpenThread(useQuietThreadShells());
   const recents = useRecents(workspace.spaces, requests, open.rowKey);
-  const { draftIds } = useSidebarDrafts(null, open.draftId, useDraftTerminalLabels());
-  const groups = groupSpaces(workspace.spaces, useSpaceGroups());
+  const sorts = useListSorts();
+  const [spacesFilter, setSpacesFilter] = useState<ListFilter>(NO_FILTER);
+  const [recentsFilter, setRecentsFilter] = useState<ListFilter>(NO_FILTER);
+  const recentThreads = arrangeRecents(recents.threads, sorts.recents, recentsFilter);
+  const drafts = useSidebarDrafts(null, open.draftId, useDraftTerminalLabels());
+  const draftIds = isFiltering(recentsFilter) ? [] : drafts.draftIds;
+  const groups = filterSpaces(groupSpaces(workspace.spaces, useSpaceGroups(), sorts), spacesFilter);
   const [naming, setNaming] = useState<Naming | null>(null);
 
-  const recentRefs = recents.threads.map(({ environmentId, id }) =>
+  const recentRefs = recentThreads.map(({ environmentId, id }) =>
     scopeThreadRef(environmentId, id),
   );
   const recentRows: SidebarRow[] = [
@@ -234,6 +241,15 @@ function RailSections({ routeReveal }: { readonly routeReveal: SidebarRouteRevea
           action={
             <>
               <GroupSync />
+              <ListMenu
+                list="Spaces"
+                sorts={[
+                  { list: "spaces", label: "Spaces" },
+                  { list: "groups", label: "Groups" },
+                ]}
+                filter={spacesFilter}
+                onFilter={setSpacesFilter}
+              />
               <button
                 type="button"
                 data-home-rail-icon=""
@@ -245,11 +261,27 @@ function RailSections({ routeReveal }: { readonly routeReveal: SidebarRouteRevea
             </>
           }
         >
-          <SidebarSpaces groups={groups} naming={naming} setNaming={setNaming} />
+          <SidebarSpaces
+            groups={groups}
+            canOrderSpaces={sorts.spaces === "manual" && !isFiltering(spacesFilter)}
+            canOrderGroups={sorts.groups === "manual" && !isFiltering(spacesFilter)}
+            naming={naming}
+            setNaming={setNaming}
+          />
         </RailSection>
-        <RailSection title="Recents">
+        <RailSection
+          title="Recents"
+          action={
+            <ListMenu
+              list="Recents"
+              sorts={[{ list: "recents", label: "Sort" }]}
+              filter={recentsFilter}
+              onFilter={setRecentsFilter}
+            />
+          }
+        >
           <SidebarRecents
-            threads={recents.threads}
+            threads={recentThreads}
             draftIds={draftIds}
             openKey={open.rowKey}
             jumpLabels={jumpLabels}

@@ -381,6 +381,56 @@ it("groups Spaces under the owner's names, here and on their other machines", as
   await expect.element(spaces.getByRole("link", { name: "Atlas" })).toBeVisible();
 });
 
+it("sorts, filters and reorders Spaces from the section's menu and the keyboard", async () => {
+  const atlasKey = `${ENVIRONMENT_ID}:atlas`;
+  const borealisKey = `${ENVIRONMENT_ID}:borealis`;
+  await using app = await openApp({
+    groups: {
+      version: 1,
+      revision: 1,
+      groups: [{ id: "c", name: "Clients", spaces: [borealisKey, atlasKey] }],
+    },
+  });
+  const clients = app.section("Spaces").getByRole("list", { name: "Clients" });
+  const order = () =>
+    clients
+      .getByRole("link", { name: /^(Atlas|Borealis)$/ })
+      .elements()
+      .map((link) => (link.textContent?.endsWith("Atlas") ? "Atlas" : "Borealis"));
+  await vi.waitFor(() => expect(order()).toEqual(["Borealis", "Atlas"]));
+
+  (clients.getByRole("link", { name: "Atlas" }).element() as HTMLElement).focus();
+  await userEvent.keyboard("{Shift>}{F10}{/Shift}");
+  await expect.element(page.getByRole("menuitem", { name: "Move down" })).toBeDisabled();
+  await page.getByRole("menuitem", { name: "Move up" }).click();
+  await vi.waitFor(() => expect(order()).toEqual(["Atlas", "Borealis"]));
+  await vi.waitFor(() =>
+    expect(app.feeds.groups.groups[0]?.spaces).toEqual([atlasKey, borealisKey]),
+  );
+
+  const menu = app.sidebar.getByRole("button", { name: "Sort and filter Spaces" });
+  await menu.click();
+  await page.getByRole("menuitemradio", { name: "Last activity" }).first().click();
+  await vi.waitFor(() =>
+    expect(app.feeds.groups.groups.at(-1)?.spaces).toEqual(["spaces=activity"]),
+  );
+  await expect
+    .element(app.section("Spaces").getByRole("list", { name: /Sidebar/ }))
+    .not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+  (clients.getByRole("link", { name: "Atlas" }).element() as HTMLElement).focus();
+  await userEvent.keyboard("{Shift>}{F10}{/Shift}");
+  await expect.element(page.getByRole("menuitem", { name: "New thread" })).toBeVisible();
+  await expect.element(page.getByRole("menuitem", { name: "Move up" })).not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+
+  await menu.click();
+  await page.getByRole("textbox", { name: "Filter Spaces" }).fill("bor");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(clients.getByRole("link", { name: "Atlas" })).not.toBeInTheDocument();
+  await expect.element(clients.getByRole("link", { name: "Borealis" })).toBeVisible();
+});
+
 it("says when group edits are only on this machine, and only then", async () => {
   await using app = await openApp({});
   const waiting = app.sidebar.getByText("Waiting to sync");
