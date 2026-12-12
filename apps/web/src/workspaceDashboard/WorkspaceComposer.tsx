@@ -19,7 +19,6 @@ import { ArrowUpIcon, PlusIcon } from "lucide-react";
 
 import { useRef, useState } from "react";
 
-import { observeResize } from "../lib/observeResize";
 import { useProject } from "../state/entities";
 import { useFriday } from "./workspaceSync";
 import { fridayComposerId, useWorkspaceDraft } from "./useWorkspaceDraft";
@@ -37,15 +36,6 @@ function AttachmentThumbnail({ file }: { readonly file: File }) {
       }}
     />
   );
-}
-
-// The composer floats over the page, so the page reserves its current height below the content.
-function publishComposerHeight(form: HTMLFormElement | null) {
-  const page = form?.parentElement;
-  if (!form || !page) return;
-  return observeResize(form, () => {
-    page.style.setProperty("--home-composer-height", `${form.offsetHeight}px`);
-  });
 }
 
 export function FridayComposer({ projectRef }: { readonly projectRef?: ScopedProjectRef }) {
@@ -98,7 +88,6 @@ export function FridayComposer({ projectRef }: { readonly projectRef?: ScopedPro
 
   return (
     <form
-      ref={publishComposerHeight}
       data-home-composer=""
       onSubmit={(event) => {
         event.preventDefault();

@@ -296,8 +296,8 @@ it("keeps Home, chat, and bubble tails on the same canvas in every appearance", 
   };
 
   for (const [mode, canvas] of [
-    ["light", "rgb(253, 251, 249)"],
-    ["dark", "rgb(20, 19, 22)"],
+    ["light", "rgb(248, 249, 252)"],
+    ["dark", "rgb(24, 25, 29)"],
   ] as const) {
     setAppearanceMode(mode);
     for (const theme of ["system", ...BUILT_IN_THEME_IDS, own.id, loud.id]) {

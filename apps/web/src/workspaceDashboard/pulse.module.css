@@ -1,11 +1,11 @@
 .pulse-canvas {
-  --pulse-bg: light-dark(#fdfbf9, #141316);
-  --pulse-surface: light-dark(#fff, #202022);
-  --pulse-rule: light-dark(#e4e2dd, #343436);
-  --pulse-soft: light-dark(#eceae8, #262628);
+  --pulse-bg: light-dark(#f8f9fc, #18191d);
+  --pulse-surface: light-dark(#fff, #24262b);
+  --pulse-rule: light-dark(#dce1e9, #393c44);
+  --pulse-soft: light-dark(#e6e9ef, #303238);
   --pulse-hairline: color-mix(in srgb, var(--pulse-rule) 70%, transparent);
-  --pulse-ink: light-dark(#1b1a18, #f4f3f6);
-  --pulse-muted: light-dark(#66645e, #aaa9ae);
+  --pulse-ink: light-dark(#191c23, #f4f5f8);
+  --pulse-muted: light-dark(#586173, #afb6c3);
   --pulse-good: light-dark(#1d7a3d, #5ecb84);
   color: var(--pulse-ink);
   background: var(--pulse-bg);
@@ -24,7 +24,7 @@ header + .pulse-canvas > .pulse-content {
   margin-inline: auto;
 }
 .pulse-content h1 {
-  font-size: 38px;
+  font-size: 28px;
   line-height: 1.16;
 }
 .pulse-intro,
@@ -99,7 +99,8 @@ header + .pulse-canvas > .pulse-content {
 }
 .pulse-nav button[aria-pressed="true"] {
   background: var(--pulse-surface);
-  color: var(--pulse-ink);
+  color: var(--workspace-blue);
+  font-weight: 600;
   box-shadow: 0 1px 3px #0001;
 }
 .pulse-panel {
