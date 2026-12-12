@@ -28,6 +28,8 @@ function setup(
   // Each question asked, with " fresh" when it asks past the machine's cache.
   const asked: string[] = [];
   const replies = new Map<string, (result: AsyncResult.AsyncResult<string, unknown>) => void>();
+  // What each source's latest question was told about its deadline.
+  const deadlines = new Map<string, AbortSignal>();
   const queue = createSkillQueue<string>({
     cap: 2,
     timeoutMs: 20_000,
@@ -37,10 +39,11 @@ function setup(
       if (source === undefined) throw new Error(`Not a source: ${key}`);
       return machine!;
     },
-    ask: (key, fresh) =>
+    ask: (key, fresh, deadline) =>
       new Promise((resolve) => {
         asked.push(fresh ? `${key} fresh` : key);
         replies.set(key, resolve);
+        deadlines.set(key, deadline);
       }),
     cache: {
       storage: () => storage,
@@ -63,7 +66,7 @@ function setup(
     Option.getOrUndefined(
       AsyncResult.value(queue.read().answers.get(key) ?? AsyncResult.initial()),
     );
-  return { queue, asked, answer, shown, storage };
+  return { queue, asked, answer, shown, storage, deadlines };
 }
 
 // What a page leaves in storage after it answers every source under the signal "s1".
@@ -148,6 +151,33 @@ it("asks a cached source again when its machine's signal differs from the one it
   restarted.queue.signal("a", "s2");
   restarted.queue.signal("b", "s1");
   expect(restarted.asked).toEqual(["a/2", "a/3"]);
+});
+
+it("fails a machine's waiting sources when its signal does not come in time, and asks them once it does", async () => {
+  vi.useFakeTimers();
+  const { queue, asked, answer, shown } = setup(await cached(["a/1"]));
+  queue.plan(["a/1", "a/2"]);
+  queue.refresh();
+  await vi.advanceTimersByTimeAsync(19_999);
+  expect([...queue.read().busy]).toEqual(["a/1", "a/2"]);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(asked).toEqual([]);
+  expect(queue.read().busy.size).toBe(0);
+  for (const key of ["a/1", "a/2"]) expect(queue.read().answers.get(key)?._tag).toBe("Failure");
+  expect(shown("a/1")).toBe("a/1 cached");
+  // Refresh waits for the signal again, as long.
+  queue.refresh();
+  expect([...queue.read().busy]).toEqual(["a/1", "a/2"]);
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(asked).toEqual([]);
+  expect(queue.read().busy.size).toBe(0);
+  // They kept their turn, and the tap that queued them.
+  queue.signal("a", "s1");
+  expect(asked).toEqual(["a/2 fresh", "a/1 fresh"]);
+  await answer("a/1");
+  await answer("a/2");
+  expect(shown("a/2")).toBe("a/2");
+  expect(queue.read().answers.get("a/1")?._tag).toBe("Success");
 });
 
 it("asks again after an answer that was asked before the latest signal change", async () => {
@@ -245,8 +275,75 @@ it("asks a failed source again on reopening, never in a loop, and no other", asy
   expect(asked).toEqual(["a/1", "a/2", "a/3"]);
   queue.plan([]);
   queue.plan(["a/1", "a/2", "a/3"]);
-  // a/3 was asked when a/1 answered and ran out of time with nothing to keep.
+  // a/3 was asked when a/1 answered and ran out of time with nothing to keep. It is still out,
+  // so it is asked again once its answer is in.
+  expect(asked).toEqual(["a/1", "a/2", "a/3", "a/1"]);
+  await answer("a/3");
   expect(asked).toEqual(["a/1", "a/2", "a/3", "a/1", "a/3"]);
+});
+
+it("fails a question at its deadline and tells it to stop, keeping its slot until it answers", async () => {
+  vi.useFakeTimers();
+  const { queue, asked, answer, deadlines } = setup();
+  queue.plan(["a/1", "a/2", "a/3"]);
+  queue.signal("a", "s1");
+  expect(asked).toEqual(["a/1", "a/2"]);
+  await vi.advanceTimersByTimeAsync(19_999);
+  expect(deadlines.get("a/1")?.aborted).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  for (const key of ["a/1", "a/2"]) {
+    expect(queue.read().answers.get(key)?._tag).toBe("Failure");
+    expect(deadlines.get(key)?.aborted).toBe(true);
+  }
+  // Both are still out on the machine, so a/3 waits its turn. It has waited as long, so it
+  // shows as failed too.
+  expect(asked).toEqual(["a/1", "a/2"]);
+  expect(queue.read().busy.size).toBe(0);
+  expect(queue.read().answers.get("a/3")?._tag).toBe("Failure");
+  // Refresh asks the two again, each only after its own late answer is in.
+  queue.refresh();
+  expect(asked).toEqual(["a/1", "a/2"]);
+  expect([...queue.read().busy]).toEqual(["a/1", "a/2", "a/3"]);
+  await answer("a/1", AsyncResult.success("a/1 late"));
+  expect(asked).toEqual(["a/1", "a/2", "a/3 fresh"]);
+  // A late answer is not kept.
+  expect(queue.read().answers.get("a/1")?._tag).toBe("Failure");
+  await answer("a/2");
+  expect(asked).toEqual(["a/1", "a/2", "a/3 fresh", "a/1 fresh"]);
+  await answer("a/3");
+  expect(asked).toEqual(["a/1", "a/2", "a/3 fresh", "a/1 fresh", "a/2 fresh"]);
+});
+
+it("stops loading a refresh waiting behind two late questions at its deadline, and asks it once one answers", async () => {
+  vi.useFakeTimers();
+  const { queue, asked, answer, shown } = setup(await cached(["a/1", "a/2", "a/3"]));
+  queue.plan(["a/1", "a/2", "a/3"]);
+  queue.signal("a", "s1");
+  queue.refresh();
+  expect(asked).toEqual(["a/1 fresh", "a/2 fresh"]);
+  await vi.advanceTimersByTimeAsync(19_999);
+  expect([...queue.read().busy]).toEqual(["a/1", "a/2", "a/3"]);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(queue.read().busy.size).toBe(0);
+  expect(queue.read().answers.get("a/3")?._tag).toBe("Failure");
+  expect(shown("a/3")).toBe("a/3 cached");
+  // The two late questions keep their slots however long they take, and nothing loads meanwhile.
+  await vi.advanceTimersByTimeAsync(20 * 60_000);
+  expect(asked).toEqual(["a/1 fresh", "a/2 fresh"]);
+  expect(queue.read().busy.size).toBe(0);
+  // Another tap gives each a new deadline.
+  queue.refresh();
+  expect([...queue.read().busy]).toEqual(["a/1", "a/2", "a/3"]);
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(queue.read().busy.size).toBe(0);
+  // A late answer frees a slot: a/3 waited longest, so it is asked first, and recovers.
+  await answer("a/1");
+  expect(asked).toEqual(["a/1 fresh", "a/2 fresh", "a/3 fresh"]);
+  expect([...queue.read().busy]).toEqual(["a/3"]);
+  await answer("a/3");
+  expect(queue.read().answers.get("a/3")?._tag).toBe("Success");
+  expect(shown("a/3")).toBe("a/3");
+  expect(asked).toEqual(["a/1 fresh", "a/2 fresh", "a/3 fresh", "a/1 fresh"]);
 });
 
 it("keeps a cached answer's signal when asking it under a new one fails, so it is asked again", async () => {
@@ -349,6 +446,40 @@ it("keeps the newest stored answers within the budget", async () => {
   queue.signal("a", "s1");
   await answer("a/4", AsyncResult.success("a/4 cached"));
   expect([...storage.items.keys()]).toEqual(["skills:v2:a/3", "skills:v2:a/4"]);
+});
+
+it("stores no answer larger than the budget, keeping the smaller ones", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(0);
+  const storage = await cached(["a/1", "a/2"]);
+  const size = (key: string) =>
+    `skills:v2:${key}`.length + storage.items.get(`skills:v2:${key}`)!.length;
+  const budget = size("a/1") + size("a/2");
+  vi.setSystemTime(1);
+  const { queue, answer, shown } = setup(storage, { budget });
+  queue.plan(["a/3"]);
+  queue.signal("a", "s1");
+  await answer("a/3", AsyncResult.success("x".repeat(budget)));
+  expect(shown("a/3")).toBe("x".repeat(budget));
+  expect([...storage.items.keys()]).toEqual(["skills:v2:a/1", "skills:v2:a/2"]);
+});
+
+it("keeps a newer answer another tab stored when an older reply lands", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(0);
+  const storage = memoryStorage();
+  const older = setup(storage);
+  older.queue.plan(["a/1"]);
+  older.queue.signal("a", "s1");
+  vi.setSystemTime(1);
+  const newer = setup(storage);
+  newer.queue.plan(["a/1"]);
+  newer.queue.signal("a", "s1");
+  await newer.answer("a/1", AsyncResult.success("asked later"));
+  await older.answer("a/1", AsyncResult.success("asked first"));
+  expect(older.asked).toEqual(["a/1"]);
+  expect(newer.asked).toEqual(["a/1"]);
+  expect(setup(storage).shown("a/1")).toBe("asked later");
 });
 
 it("removes a source's older stored answer when its new one cannot be stored", async () => {

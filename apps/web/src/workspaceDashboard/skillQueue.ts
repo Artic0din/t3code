@@ -1,3 +1,4 @@
+import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
@@ -34,13 +35,21 @@ const decodeEntry = Schema.decodeUnknownOption(
  */
 export function createSkillQueue<A>(options: {
   readonly cap: number;
-  /** A question unanswered this long fails, freeing its machine's slot. */
+  /**
+   * A question unanswered this long shows as failed, and its `deadline` signal aborts; its slot
+   * stays taken until it answers. One waiting its turn this long, from when it was queued or
+   * Refresh was tapped, shows as failed too and keeps its turn.
+   */
   readonly timeoutMs: number;
   /** A good answer this old is asked again when the page next shows it; its row stays meanwhile. */
   readonly maxAgeMs: number;
   readonly machineOf: (key: string) => string;
-  /** `fresh` asks past the machine's own cache, for Refresh. */
-  readonly ask: (key: string, fresh: boolean) => Promise<AsyncResult.AsyncResult<A, unknown>>;
+  /** `fresh` asks past the machine's own cache, for Refresh. An ask in steps stops at `deadline`. */
+  readonly ask: (
+    key: string,
+    fresh: boolean,
+    deadline: AbortSignal,
+  ) => Promise<AsyncResult.AsyncResult<A, unknown>>;
   readonly cache: {
     /** Read on each use, since reading `localStorage` itself can throw. */
     readonly storage: () => Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length">;
@@ -54,9 +63,16 @@ export function createSkillQueue<A>(options: {
 }) {
   const { name, budget } = options.cache;
   const prefix = `${name}:v${options.cache.version}:`;
-  type Queued = { readonly key: string; fresh: boolean };
-  // A complete plan that drops a question's source while it is out discards its reply.
-  type Out = { readonly fresh: boolean; dropped: boolean };
+  // A late one shows as failed until its turn comes.
+  type Queued = {
+    readonly key: string;
+    fresh: boolean;
+    late: boolean;
+    wait?: ReturnType<typeof setTimeout>;
+  };
+  // A complete plan that drops a question's source while it is out discards its reply, as does
+  // its deadline.
+  type Out = { readonly fresh: boolean; dropped: boolean; readonly deadline: AbortController };
   type Machine = { readonly inFlight: Map<string, Out>; queue: Queued[] };
   const machines = new Map<string, Machine>();
   const answers = new Map<string, Answer<A>>();
@@ -79,13 +95,14 @@ export function createSkillQueue<A>(options: {
     stored.delete(key);
     attempt((storage) => storage.removeItem(prefix + key));
   };
-  // Shown answers stay until the app closes; only their stored copies go.
+  // Shown answers stay until the app closes; only their stored copies go, newest kept first.
   const trim = () => {
     const age = (key: string) => answers.get(key)?.checked?.checkedAt ?? 0;
     let used = 0;
     for (const key of [...stored.keys()].toSorted((a, b) => age(b) - age(a))) {
-      used += stored.get(key)!;
-      if (used > budget) forget(key);
+      const size = stored.get(key)!;
+      if (used + size > budget) forget(key);
+      else used += size;
     }
   };
   // Stored keys are untrusted: one that names no machine is dropped.
@@ -124,6 +141,9 @@ export function createSkillQueue<A>(options: {
   trim();
   // Each key has its own entry, so two open tabs never write over each other's answers.
   const save = (key: string, value: A, checked: Checked) => {
+    const held = decodeEntry(attempt((storage) => storage.getItem(prefix + key)));
+    // Another tab may have stored an answer asked after this one.
+    if (Option.exists(held, (entry) => entry.checkedAt > checked.checkedAt)) return;
     const raw = JSON.stringify({ ...checked, value });
     const saved = attempt((storage) => {
       storage.setItem(prefix + key, raw);
@@ -144,12 +164,8 @@ export function createSkillQueue<A>(options: {
     machines.set(id, found);
     return found;
   };
-  const enqueue = (key: string, fresh = false) => {
-    const { queue } = machine(key);
-    const queued = queue.find((item) => item.key === key);
-    if (queued === undefined) queue.push({ key, fresh });
-    else queued.fresh ||= fresh;
-  };
+  // Out and not past its deadline, so its answer is still to come.
+  const asking = (key: string) => machine(key).inFlight.get(key)?.deadline.signal.aborted === false;
   const outdated = (key: string) => {
     const signal = signals.get(options.machineOf(key));
     return signal !== undefined && answers.get(key)?.checked?.signal !== signal;
@@ -164,17 +180,41 @@ export function createSkillQueue<A>(options: {
       Date.now() - answer.checked.checkedAt >= options.maxAgeMs
     );
   };
-  const store = (key: string, result: AsyncResult.AsyncResult<A, unknown>, checked: Checked) => {
-    if (result._tag === "Failure") {
-      const previous = answers.get(key);
-      answers.set(key, {
-        result: AsyncResult.failureWithPrevious(result.cause, {
-          previous: Option.fromNullishOr(previous?.result),
-        }),
-        checked: previous?.checked,
-      });
-      return;
+  const fail = (key: string, cause: Cause.Cause<unknown>) => {
+    const previous = answers.get(key);
+    answers.set(key, {
+      result: AsyncResult.failureWithPrevious(cause, {
+        previous: Option.fromNullishOr(previous?.result),
+      }),
+      checked: previous?.checked,
+    });
+  };
+  const late = () => Cause.fail(new Error("No answer in time."));
+  // A Refresh tap starts a queued source's wait again.
+  const wait = (found: Machine, item: Queued) => {
+    clearTimeout(item.wait);
+    item.late = false;
+    item.wait = setTimeout(() => {
+      if (!found.queue.includes(item)) return;
+      item.late = true;
+      fail(item.key, late());
+      publish();
+    }, options.timeoutMs);
+  };
+  const enqueue = (key: string, fresh = false) => {
+    const found = machine(key);
+    const queued = found.queue.find((item) => item.key === key);
+    if (queued === undefined) {
+      const item: Queued = { key, fresh, late: false };
+      found.queue.push(item);
+      wait(found, item);
+    } else {
+      queued.fresh ||= fresh;
+      if (fresh) wait(found, queued);
     }
+  };
+  const store = (key: string, result: AsyncResult.AsyncResult<A, unknown>, checked: Checked) => {
+    if (result._tag === "Failure") return fail(key, result.cause);
     answers.set(key, { result, checked });
     if (result._tag === "Success") save(key, result.value, checked);
   };
@@ -182,10 +222,9 @@ export function createSkillQueue<A>(options: {
     view = {
       answers: new Map([...answers].map(([key, { result }]) => [key, result])),
       busy: new Set(
-        [...planned].filter((key) => {
-          const { inFlight, queue } = machine(key);
-          return inFlight.has(key) || queue.some((item) => item.key === key);
-        }),
+        [...planned].filter(
+          (key) => asking(key) || machine(key).queue.some((item) => item.key === key && !item.late),
+        ),
       ),
     };
     for (const listener of listeners) listener();
@@ -200,27 +239,26 @@ export function createSkillQueue<A>(options: {
         const next = queue.find(({ key }) => !inFlight.has(key));
         if (next === undefined) break;
         queue.splice(queue.indexOf(next), 1);
-        const { key: asking, fresh } = next;
-        const out: Out = { fresh, dropped: false };
-        inFlight.set(asking, out);
+        const { key, fresh } = next;
+        const out: Out = { fresh, dropped: false, deadline: new AbortController() };
+        inFlight.set(key, out);
         const checked: Checked = { signal, checkedAt: Date.now() };
-        let settled = false;
+        // The machine may still be working on it, so it keeps its slot until it answers.
+        const expire = setTimeout(() => {
+          out.deadline.abort();
+          fail(key, late());
+          publish();
+        }, options.timeoutMs);
         const settle = (result: AsyncResult.AsyncResult<A, unknown>) => {
-          if (settled) return;
-          settled = true;
-          clearTimeout(deadline);
-          inFlight.delete(asking);
-          if (!out.dropped) store(asking, result, checked);
-          if (planned.has(asking) && (out.dropped || signals.get(id) !== signal)) enqueue(asking);
+          clearTimeout(expire);
+          inFlight.delete(key);
+          if (!out.dropped && !out.deadline.signal.aborted) store(key, result, checked);
+          if (planned.has(key) && (out.dropped || signals.get(id) !== signal)) enqueue(key);
           pump();
           publish();
         };
-        const deadline = setTimeout(
-          () => settle(AsyncResult.fail(new Error("No answer in time."))),
-          options.timeoutMs,
-        );
         options
-          .ask(asking, fresh)
+          .ask(key, fresh, out.deadline.signal)
           .then(settle, (error: unknown) => settle(AsyncResult.fail(error)));
       }
     }
@@ -246,7 +284,7 @@ export function createSkillQueue<A>(options: {
       const next = new Set(keys);
       for (const key of next) {
         // One still out brings its answer, so asking it again would ask twice.
-        if (planned.has(key) || machine(key).inFlight.has(key)) continue;
+        if (planned.has(key) || asking(key)) continue;
         if (due(key)) enqueue(key);
       }
       for (const [id, found] of machines) {
@@ -275,14 +313,14 @@ export function createSkillQueue<A>(options: {
       if (previous === value) return;
       for (const key of planned) {
         if (options.machineOf(key) !== machineId || machine(key).inFlight.has(key)) continue;
-        if (outdated(key)) enqueue(key);
+        if (due(key)) enqueue(key);
       }
       update();
     },
     /** Asks every planned source again past the machines' caches, through the same cap. */
     refresh() {
       for (const key of planned) {
-        if (machine(key).inFlight.get(key)?.fresh !== true) enqueue(key, true);
+        if (!asking(key) || machine(key).inFlight.get(key)?.fresh !== true) enqueue(key, true);
       }
       update();
     },
