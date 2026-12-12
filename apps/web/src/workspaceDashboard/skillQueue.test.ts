@@ -150,6 +150,31 @@ it("asks a cached source again when its machine's signal differs from the one it
   expect(restarted.asked).toEqual(["a/2", "a/3"]);
 });
 
+it("fails a machine's waiting sources when its signal does not come in time, and asks them once it does", async () => {
+  vi.useFakeTimers();
+  const { queue, asked, answer, shown } = setup(await cached(["a/1"]));
+  queue.plan(["a/1", "a/2"]);
+  queue.refresh();
+  await vi.advanceTimersByTimeAsync(19_999);
+  expect([...queue.read().busy]).toEqual(["a/1", "a/2"]);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(asked).toEqual([]);
+  expect(queue.read().busy.size).toBe(0);
+  for (const key of ["a/1", "a/2"]) expect(queue.read().answers.get(key)?._tag).toBe("Failure");
+  expect(shown("a/1")).toBe("a/1 cached");
+  // Refresh waits for the signal again, as long.
+  queue.refresh();
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(asked).toEqual([]);
+  expect(queue.read().busy.size).toBe(0);
+  queue.signal("a", "s1");
+  expect(asked).toEqual(["a/1", "a/2"]);
+  await answer("a/1");
+  await answer("a/2");
+  expect(shown("a/2")).toBe("a/2");
+  expect(queue.read().answers.get("a/1")?._tag).toBe("Success");
+});
+
 it("asks again after an answer that was asked before the latest signal change", async () => {
   const { queue, asked, answer } = setup();
   queue.plan(["a/1"]);
@@ -349,6 +374,40 @@ it("keeps the newest stored answers within the budget", async () => {
   queue.signal("a", "s1");
   await answer("a/4", AsyncResult.success("a/4 cached"));
   expect([...storage.items.keys()]).toEqual(["skills:v2:a/3", "skills:v2:a/4"]);
+});
+
+it("stores no answer larger than the budget, keeping the smaller ones", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(0);
+  const storage = await cached(["a/1", "a/2"]);
+  const size = (key: string) =>
+    `skills:v2:${key}`.length + storage.items.get(`skills:v2:${key}`)!.length;
+  const budget = size("a/1") + size("a/2");
+  vi.setSystemTime(1);
+  const { queue, answer, shown } = setup(storage, { budget });
+  queue.plan(["a/3"]);
+  queue.signal("a", "s1");
+  await answer("a/3", AsyncResult.success("x".repeat(budget)));
+  expect(shown("a/3")).toBe("x".repeat(budget));
+  expect([...storage.items.keys()]).toEqual(["skills:v2:a/1", "skills:v2:a/2"]);
+});
+
+it("keeps a newer answer another tab stored when an older reply lands", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(0);
+  const storage = memoryStorage();
+  const older = setup(storage);
+  older.queue.plan(["a/1"]);
+  older.queue.signal("a", "s1");
+  vi.setSystemTime(1);
+  const newer = setup(storage);
+  newer.queue.plan(["a/1"]);
+  newer.queue.signal("a", "s1");
+  await newer.answer("a/1", AsyncResult.success("asked later"));
+  await older.answer("a/1", AsyncResult.success("asked first"));
+  expect(older.asked).toEqual(["a/1"]);
+  expect(newer.asked).toEqual(["a/1"]);
+  expect(setup(storage).shown("a/1")).toBe("asked later");
 });
 
 it("removes a source's older stored answer when its new one cannot be stored", async () => {
