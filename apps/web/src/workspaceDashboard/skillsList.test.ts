@@ -1,10 +1,10 @@
 import { EnvironmentId, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { expect, it } from "vite-plus/test";
+import { afterEach, expect, it, vi } from "vite-plus/test";
 import { local, project, remote } from "./fixtures.test-support";
 import {
   arrangeSkills,
-  scanAnswer,
+  folderAnswer,
   skillFilterFor,
   skillInputs,
   skillPlan,
@@ -89,11 +89,24 @@ it("waits for a live machine's agents before the plan counts as complete", () =>
 });
 
 it("reports a machine that cannot be reached as a failure, not as having no skills", () => {
-  expect(skillsView([], new Map(), { pending: false, offline: 1 })).toEqual({
+  expect(skillsView([], new Map(), { settled: true, offline: 1 })).toEqual({
     skills: [],
     loading: false,
     failed: true,
   });
+});
+
+it("stops loading a live machine whose config never comes once its sources fail, still waiting for the roster", () => {
+  const roster = { settled: true, live: new Map([[local, true]]) };
+  const plan = skillPlan(roster, [], new Map(), new Map());
+  // The plan stays incomplete while the config is missing, but its one source failed waiting.
+  expect(plan.pending).toBe(true);
+  const late = { environmentId: local, result: AsyncResult.fail(new Error("No answer in time.")) };
+  expect(skillsView([late], new Map(), { settled: roster.settled, offline: plan.offline })).toEqual(
+    { skills: [], loading: false, failed: true },
+  );
+  // Before the roster settles, a machine with no sources yet may still bring Spaces.
+  expect(skillsView([], new Map(), { settled: false, offline: 0 }).loading).toBe(true);
 });
 
 const skill = (name: string, description: string, providers: readonly string[]) => ({
@@ -107,18 +120,13 @@ const listed = (environmentId: EnvironmentId, skills: ReturnType<typeof skill>[]
   environmentId,
   result: AsyncResult.success({ mcpServers: [], skills }),
 });
-const settled = { pending: false, offline: 0 };
+const settled = { settled: true, offline: 0 };
 
 it("leaves out skills copied into hidden folders, by name or by path", () => {
-  const scan = {
-    kind: "scan" as const,
-    environmentId: local,
-    instanceId: ProviderInstanceId.make("claude"),
-    cwd: "/srv",
-  };
+  const claude = ProviderInstanceId.make("claude");
   const fromFolders = (...paths: string[]) =>
     ({
-      instanceId: scan.instanceId,
+      instanceId: claude,
       workspaceSnapshots: [
         {
           cwd: "/srv",
@@ -130,18 +138,24 @@ it("leaves out skills copied into hidden folders, by name or by path", () => {
         },
       ],
     }) as unknown as ServerProvider;
-  const scanned = scanAnswer(
-    scan,
-    fromFolders(
-      "/home/me/.claude/skills/docx/SKILL.md",
-      "/home/me/.claude/skills/synced/b1/.staging/16542/report/SKILL.md",
-      "/home/me/.claude/skills/synced/b1/.staging/16542/copy/skills/memo/SKILL.md",
-      "/home/me/.claude/skills/.replaced-1-x/brief/SKILL.md",
-      "/home/me/claude-work/skills/synced/acct/.staging/123/plan/SKILL.md",
-      // A Space's own skills, inside a hidden workspaces folder, stay.
-      "/home/me/.workspaces/skills/project/.claude/skills/notes/SKILL.md",
-    ),
-    [],
+  const scanned = folderAnswer(
+    "/srv",
+    [
+      {
+        instanceId: claude,
+        held: undefined,
+        reply: fromFolders(
+          "/home/me/.claude/skills/docx/SKILL.md",
+          "/home/me/.claude/skills/synced/b1/.staging/16542/report/SKILL.md",
+          "/home/me/.claude/skills/synced/b1/.staging/16542/copy/skills/memo/SKILL.md",
+          "/home/me/.claude/skills/.replaced-1-x/brief/SKILL.md",
+          "/home/me/claude-work/skills/synced/acct/.staging/123/plan/SKILL.md",
+          // A Space's own skills, inside a hidden workspaces folder, stay.
+          "/home/me/.workspaces/skills/project/.claude/skills/notes/SKILL.md",
+        ),
+      },
+    ],
+    { fresh: false, disabledSkills: [] },
   );
   const view = skillsView(
     [
@@ -224,14 +238,138 @@ it("shows every skill when the chosen agent offers none, or only one agent is le
   expect(skillFilterFor(chosen, [codex])).toEqual({ text: "doc", status: "all" });
 });
 
-it("reports a folder scan that found no snapshot as failed, instead of loading forever", () => {
-  const scan = {
-    kind: "scan" as const,
-    environmentId: local,
-    instanceId: ProviderInstanceId.make("claude"),
-    cwd: "/srv",
-  };
-  expect(scanAnswer(scan, undefined, [])._tag).toBe("Failure");
+const day = (n: number) => `2026-01-${String(n).padStart(2, "0")}T00:00:00.000Z`;
+const folderSkill = (name: string, enabled = true) => ({
+  name,
+  path: `/srv/.claude/skills/${name}/SKILL.md`,
+  enabled,
+});
+// An agent as the server sends it: last checked on `checked`, with `/srv` scanned on `scanned`.
+const agentOn = (
+  id: string,
+  {
+    checked,
+    scanned,
+    pending = false,
+    skills = [],
+  }: {
+    checked: number;
+    scanned?: number;
+    pending?: boolean;
+    skills?: ReturnType<typeof folderSkill>[];
+  },
+) =>
+  ({
+    ...provider(id, "codex"),
+    checkedAt: day(checked),
+    skills: [],
+    workspaceSnapshots:
+      scanned === undefined
+        ? []
+        : [
+            {
+              cwd: "/srv",
+              checkedAt: day(scanned),
+              slashCommands: [],
+              ...(pending ? { slashCommandsPending: true } : {}),
+              skills,
+            },
+          ],
+  }) as unknown as ServerProvider;
+const skillsOf = (result: ReturnType<typeof folderAnswer>) =>
+  result._tag === "Success"
+    ? result.value.skills.map(({ name, providers, enabled }) => [name, providers, enabled])
+    : result._tag;
+const codexId = ProviderInstanceId.make("codex");
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+it("lists a folder from each agent's reply with the Space's skill settings, or its machine skills", () => {
+  const kiro = ProviderInstanceId.make("kiro");
+  const answer = folderAnswer(
+    "/srv",
+    [
+      {
+        instanceId: codexId,
+        held: agentOn("codex", { checked: 1 }),
+        reply: agentOn("codex", {
+          checked: 3,
+          scanned: 2,
+          skills: [folderSkill("docx"), folderSkill("audit", false), folderSkill("memo")],
+        }),
+      },
+      // An agent that scans no folder brings its machine skills, as `tools.list` does.
+      {
+        instanceId: kiro,
+        held: { ...agentOn("kiro", { checked: 1 }), skills: [folderSkill("brief")] },
+        reply: agentOn("kiro", { checked: 1 }),
+      },
+    ],
+    { fresh: true, disabledSkills: ["DOCX"] },
+  );
+  expect(skillsOf(answer)).toEqual([
+    ["docx", [codexId], false],
+    ["memo", [codexId], true],
+    ["brief", [kiro], true],
+  ]);
+});
+
+it("fails a folder with no scan of its own, but not one whose commands are still pending", () => {
+  const answer = (reply: ServerProvider | undefined, fresh = true) =>
+    skillsOf(
+      folderAnswer(
+        "/srv",
+        [{ instanceId: codexId, held: agentOn("codex", { checked: 1 }), reply }],
+        {
+          fresh,
+          disabledSkills: [],
+        },
+      ),
+    );
+  // A folder the agent could not scan gets the machine's list in its place, stamped with its check.
+  const standIn = agentOn("codex", { checked: 3, scanned: 3, pending: true });
+  expect(answer(standIn)).toBe("Failure");
+  expect(answer(standIn, false)).toBe("Failure");
+  expect(answer(undefined)).toBe("Failure");
+  const pending = agentOn("codex", {
+    checked: 3,
+    scanned: 2,
+    pending: true,
+    skills: [folderSkill("docx")],
+  });
+  expect(answer(pending)).toEqual([["docx", [codexId], true]]);
+});
+
+it("fails a rescan no newer than the server stamps the page held, whatever the browser's clock", () => {
+  vi.useFakeTimers();
+  // The browser's clock is years ahead of the machine's.
+  vi.setSystemTime(new Date("2030-01-01T00:00:00.000Z"));
+  const answer = (held: ServerProvider, scanned: number, fresh = true) =>
+    skillsOf(
+      folderAnswer(
+        "/srv",
+        [
+          {
+            instanceId: codexId,
+            held,
+            reply: agentOn("codex", { checked: 9, scanned, skills: [folderSkill("docx")] }),
+          },
+        ],
+        { fresh, disabledSkills: [] },
+      ),
+    );
+  const scannedBefore = agentOn("codex", { checked: 5, scanned: 6 });
+  expect(answer(scannedBefore, 6)).toBe("Failure");
+  expect(answer(scannedBefore, 5)).toBe("Failure");
+  expect(answer(scannedBefore, 7)).toEqual([["docx", [codexId], true]]);
+  // With no scan of the folder held, the agent's own last check is the floor.
+  const checkedBefore = agentOn("codex", { checked: 5 });
+  expect(answer(checkedBefore, 4)).toBe("Failure");
+  expect(answer(checkedBefore, 6)).toEqual([["docx", [codexId], true]]);
+  // A plain load takes the server's current scan, however old.
+  expect(answer(scannedBefore, 4, false)).toEqual([["docx", [codexId], true]]);
 });
 
 it("changes a machine's refresh signal on a folder rescan, not on a fetched snapshot", () => {

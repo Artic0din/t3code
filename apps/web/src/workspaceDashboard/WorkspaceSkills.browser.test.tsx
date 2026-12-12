@@ -170,11 +170,14 @@ it("lists personal Claude skills on a machine with no Space", async () => {
   using _lists = answerRpc(WS_METHODS.toolsList, () =>
     Effect.succeed({ mcpServers: [], skills: [] }),
   );
-  // Claude reads skills only for a folder; its machine snapshot lists none.
+  const rescans: string[] = [];
+  // Claude reads skills only for a folder; its machine snapshot lists none. Every scan answers
+  // with the same one, as a rescan that fails does.
   using _scan = answerRpc(
     WS_METHODS.serverRefreshProviders,
-    ({ instanceId, cwd }: { instanceId?: string; cwd?: string }) =>
-      Effect.succeed({
+    ({ instanceId, cwd, fresh }: { instanceId?: string; cwd?: string; fresh?: boolean }) => {
+      if (fresh === true) rescans.push(`${instanceId} ${cwd}`);
+      return Effect.succeed({
         providers:
           instanceId === CLAUDE_PROVIDER.instanceId && cwd === scratch
             ? [
@@ -199,7 +202,8 @@ it("lists personal Claude skills on a machine with no Space", async () => {
                 },
               ]
             : [],
-      }),
+      });
+    },
   );
   await using app = await openSkills({
     providers: [CODEX_PROVIDER, { ...CLAUDE_PROVIDER, skills: [] }],
@@ -208,6 +212,11 @@ it("lists personal Claude skills on a machine with no Space", async () => {
   await serve([]);
   await expect.element(app.main.getByText("Keep notes in your own folder")).toBeVisible();
   expect(skillNames()).toEqual(["personal-notes"]);
+  // Refresh answered with the scan from before the tap keeps the rows and says so.
+  await app.main.getByRole("button", { name: "Refresh skills" }).click();
+  await expect.element(app.main.getByText("Some skills couldn’t be loaded")).toBeVisible();
+  expect(skillNames()).toEqual(["personal-notes"]);
+  expect(rescans).toEqual([`${CLAUDE_PROVIDER.instanceId} ${scratch}`]);
 });
 
 it("asks a machine about two Spaces at a time, on first load, on a change and on Refresh", async () => {
@@ -244,8 +253,19 @@ it("asks a machine about two Spaces at a time, on first load, on a change and on
   using _scans = answerRpc(
     WS_METHODS.serverRefreshProviders,
     ({ instanceId, cwd, fresh }: { instanceId?: string; cwd?: string; fresh?: boolean }) =>
-      fresh === true
-        ? hold(`scan ${instanceId} ${cwd}`, () => ({ providers: [] }))
+      fresh === true && cwd !== undefined
+        ? hold(`scan ${instanceId} ${cwd}`, () => ({
+            providers: [
+              {
+                ...[CODEX_PROVIDER, CLAUDE_PROVIDER].find(
+                  (provider) => provider.instanceId === instanceId,
+                ),
+                workspaceSnapshots: [
+                  { cwd, checkedAt: "2999-01-01T00:00:00.000Z", slashCommands: [], skills: [] },
+                ],
+              },
+            ],
+          }))
         : Effect.succeed({ providers: [] }),
   );
   await using app = await openSkills({ providers: [CODEX_PROVIDER, CLAUDE_PROVIDER] });
@@ -298,28 +318,102 @@ it("asks a machine about two Spaces at a time, on first load, on a change and on
   });
   await expect.element(refresh).toHaveAttribute("aria-busy", "false");
 
-  // Refresh rescans each Space's folder past the machine's cache with one agent at a time, then
-  // lists it: still two questions at a time, whatever the number of agents.
+  // Refresh rescans each Space's folder past the machine's cache with one agent at a time and
+  // lists it from those scans: two Spaces at a time, whatever the number of agents.
   await refresh.click();
-  for (let index = 6; index < 15; index += 1) {
+  await vi.waitFor(() => expect(asked).toHaveLength(8));
+  expect(asked.slice(6).map((question) => question.open)).toEqual([0, 1]);
+  for (let index = 6; index < 12; index += 1) {
     await vi.waitFor(() => expect(asked.length).toBeGreaterThan(index));
     await expect.element(refresh).toHaveAttribute("aria-busy", "true");
     await act(() => asked[index]!.answer());
   }
   await expect.element(refresh).toHaveAttribute("aria-busy", "false");
   const refreshed = asked.slice(6);
-  expect(refreshed).toHaveLength(9);
+  expect(refreshed).toHaveLength(6);
   expect(Math.max(...refreshed.map((question) => question.open))).toBe(1);
   for (const id of ["cygnus", "deneb", "electra"]) {
     expect(refreshed.map((question) => question.name).filter((name) => name.includes(id))).toEqual([
       `scan ${CODEX_PROVIDER.instanceId} /workspace/${id}`,
       `scan ${CLAUDE_PROVIDER.instanceId} /workspace/${id}`,
-      `list ${id}`,
     ]);
   }
 });
 
-it("keeps a Space's skills and says so when Refresh's rescan answers with an older scan", async () => {
+it("rescans each agent once per Space on Refresh, and lists the Space from those scans", async () => {
+  const cwd = "/workspace/lyra";
+  // Like the server: a rescan drops the other agents' scans of the folder, and `tools.list`
+  // scans each agent that has none.
+  const kept = new Set<string>();
+  const scans: string[] = [];
+  let lists = 0;
+  let stamp = 0;
+  const agents = [CODEX_PROVIDER, CLAUDE_PROVIDER];
+  const folderSkills = {
+    [CODEX_PROVIDER.instanceId]: ["codex-notes"],
+    [CLAUDE_PROVIDER.instanceId]: ["claude-notes", "space-off"],
+  };
+  const scan = (instanceId: string) => {
+    scans.push(instanceId);
+    kept.add(instanceId);
+  };
+  using _lists = answerRpc(WS_METHODS.toolsList, ({ projectId }: AgentToolsListInput) => {
+    if (projectId !== "lyra") return Effect.succeed({ mcpServers: [], skills: [] });
+    lists += 1;
+    for (const { instanceId } of agents) if (!kept.has(instanceId)) scan(instanceId);
+    return Effect.succeed({ mcpServers: [], skills: [] });
+  });
+  using _scans = answerRpc(
+    WS_METHODS.serverRefreshProviders,
+    (input: { instanceId: string; cwd?: string; fresh?: boolean }) => {
+      const agent = agents.find(({ instanceId }) => instanceId === input.instanceId);
+      if (input.cwd !== cwd || agent === undefined) return Effect.succeed({ providers: [] });
+      if (input.fresh === true) {
+        for (const { instanceId } of agents)
+          if (instanceId !== agent.instanceId) kept.delete(instanceId);
+        scan(agent.instanceId);
+      } else if (!kept.has(agent.instanceId)) {
+        scan(agent.instanceId);
+      }
+      stamp += 1;
+      return Effect.succeed({
+        providers: [
+          {
+            ...agent,
+            workspaceSnapshots: [
+              {
+                cwd,
+                checkedAt: `2999-01-01T00:00:${String(stamp).padStart(2, "0")}.000Z`,
+                slashCommands: [],
+                skills: folderSkills[agent.instanceId]!.map((name) => ({
+                  name,
+                  path: `${cwd}/.claude/skills/${name}/SKILL.md`,
+                  enabled: true,
+                })),
+              },
+            ],
+          },
+        ],
+      });
+    },
+  );
+  await using app = await openSkills({
+    providers: agents,
+    settings: { projectSettingsOverrides: { lyra: { disabledSkills: { "space-off": true } } } },
+  });
+  await serve([project("lyra", ENVIRONMENT_ID)]);
+  await vi.waitFor(() => expect(lists).toBe(1));
+  const refresh = app.main.getByRole("button", { name: "Refresh skills" });
+  await expect.element(refresh).toHaveAttribute("aria-busy", "false");
+  scans.length = 0;
+  await refresh.click();
+  await vi.waitFor(() => expect(skillNames()).toEqual(["claude-notes", "codex-notes"]));
+  await expect.element(refresh).toHaveAttribute("aria-busy", "false");
+  expect(scans).toEqual([CODEX_PROVIDER.instanceId, CLAUDE_PROVIDER.instanceId]);
+  expect(lists).toBe(1);
+});
+
+it("keeps a Space's skills and says so when Refresh's rescan finds no new scan", async () => {
   const listed: string[] = [];
   let skill = "before-refresh";
   using _lists = answerRpc(WS_METHODS.toolsList, ({ projectId }: AgentToolsListInput) => {
@@ -340,9 +434,29 @@ it("keeps a Space's skills and says so when Refresh's rescan answers with an old
             ],
     });
   });
-  // A rescan that fails is answered with the folder's last scan, from before the tap.
-  let completes = false;
+  // A rescan that fails is answered with the folder's last scan, or with the machine's list in
+  // its place, stamped with the machine's check, when it has none.
+  let rescan: "stand-in" | "older" | "new" = "stand-in";
   const scanned: string[] = [];
+  const reply = (cwd: string) => {
+    if (rescan === "stand-in") {
+      return {
+        cwd,
+        checkedAt: CODEX_PROVIDER.checkedAt,
+        slashCommands: [],
+        slashCommandsPending: true,
+        skills: [],
+      };
+    }
+    return {
+      cwd,
+      // Server times on either side of the tap; a new scan may still be missing its commands.
+      checkedAt: rescan === "new" ? "2999-01-01T00:00:00.000Z" : "2026-01-01T00:00:00.000Z",
+      slashCommands: [],
+      slashCommandsPending: rescan === "new",
+      skills: [{ name: skill, path: `${cwd}/.codex/skills/${skill}/SKILL.md`, enabled: true }],
+    };
+  };
   using _scans = answerRpc(
     WS_METHODS.serverRefreshProviders,
     ({ cwd, fresh }: { cwd?: string; fresh?: boolean }) => {
@@ -350,22 +464,7 @@ it("keeps a Space's skills and says so when Refresh's rescan answers with an old
       return Effect.succeed({
         providers:
           fresh === true && cwd !== undefined
-            ? [
-                {
-                  ...CODEX_PROVIDER,
-                  workspaceSnapshots: [
-                    {
-                      cwd,
-                      // Fixed times on either side of the tap.
-                      checkedAt: completes
-                        ? "2999-01-01T00:00:00.000Z"
-                        : "2026-01-01T00:00:00.000Z",
-                      slashCommands: [],
-                      skills: [],
-                    },
-                  ],
-                },
-              ]
+            ? [{ ...CODEX_PROVIDER, workspaceSnapshots: [reply(cwd)] }]
             : [],
       });
     },
@@ -376,19 +475,21 @@ it("keeps a Space's skills and says so when Refresh's rescan answers with an old
   expect(listed).toEqual(["fornax"]);
   skill = "after-refresh";
   const refresh = app.main.getByRole("button", { name: "Refresh skills" });
-  await refresh.click();
-  await expect.element(app.main.getByText("Some skills couldn’t be loaded")).toBeVisible();
-  expect(skillNames()).toEqual(["before-refresh"]);
-  expect(scanned).toEqual(["/workspace/fornax"]);
-  expect(listed).toEqual(["fornax"]);
+  const failure = app.main.getByText("Some skills couldn’t be loaded");
+  for (const [index, kind] of (["stand-in", "older"] as const).entries()) {
+    rescan = kind;
+    await refresh.click();
+    await vi.waitFor(() => expect(scanned).toHaveLength(index + 1));
+    await expect.element(refresh).toHaveAttribute("aria-busy", "false");
+    await expect.element(failure).toBeVisible();
+    expect(skillNames()).toEqual(["before-refresh"]);
+  }
 
-  // A rescan that completes after the tap lists the Space again.
-  completes = true;
+  // A rescan that completes after the tap lists the Space from it.
+  rescan = "new";
   await refresh.click();
   await expect.element(app.main.getByText("after-refresh")).toBeVisible();
-  await expect
-    .element(app.main.getByText("Some skills couldn’t be loaded"))
-    .not.toBeInTheDocument();
-  expect(scanned).toEqual(["/workspace/fornax", "/workspace/fornax"]);
-  expect(listed).toEqual(["fornax", "fornax"]);
+  await expect.element(failure).not.toBeInTheDocument();
+  expect(scanned).toEqual(Array.from({ length: 3 }, () => "/workspace/fornax"));
+  expect(listed).toEqual(["fornax"]);
 });
