@@ -1,5 +1,5 @@
 import { AsyncResult } from "effect/reactivity";
-import { expect, it } from "vite-plus/test";
+import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import { createSkillQueue } from "./skillQueue";
 
@@ -11,6 +11,7 @@ function setup() {
   const queue = createSkillQueue<string>({
     cap: 2,
     staleMs: 1_000,
+    timeoutMs: 20_000,
     machineOf: (key) => key.split("/")[0]!,
     now: () => clock.now,
     ask: (key) =>
@@ -29,6 +30,10 @@ function setup() {
   };
   return { queue, asked, answer, clock };
 }
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 it("keeps two questions per machine in flight when the planned sources change", async () => {
   const { queue, asked, answer } = setup();
@@ -75,4 +80,50 @@ it("counts a refresh that keeps its old answer as loading until it answers", asy
   expect(queue.read().answers.get("a/3")).toMatchObject({ _tag: "Success", value: "a/3" });
   await answer("a/1");
   expect(asked.at(-1)).toBe("a/3");
+});
+
+it("frees the slot of a question unanswered after its deadline, and asks it again on reopening", async () => {
+  vi.useFakeTimers();
+  const { queue, asked, answer } = setup();
+  queue.plan(["a/1", "a/2", "a/3"]);
+  expect(asked).toEqual(["a/1", "a/2"]);
+  await answer("a/2");
+  expect(asked).toEqual(["a/1", "a/2", "a/3"]);
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(queue.read().answers.get("a/1")?._tag).toBe("Failure");
+  // A late answer to a question past its deadline changes nothing.
+  await answer("a/1");
+  expect(queue.read().answers.get("a/1")?._tag).toBe("Failure");
+  queue.plan([]);
+  queue.plan(["a/1", "a/2", "a/3"]);
+  // a/3 was asked at the same moment, so it ran out of time too.
+  expect(asked.slice(3)).toEqual(["a/1", "a/3"]);
+});
+
+it("keeps a settings change for the next opening when the page closes first", async () => {
+  const { queue, asked, answer } = setup();
+  queue.plan(["a/1", "a/2", "a/3"]);
+  await answer("a/1");
+  await answer("a/2");
+  await answer("a/3");
+  queue.signal("a", "settings v1");
+  queue.signal("a", "settings v2");
+  expect(asked).toEqual(["a/1", "a/2", "a/3", "a/1", "a/2"]);
+  // Closed before a/3 was asked again: its fresh-looking answer is still stale.
+  queue.plan([]);
+  await answer("a/1");
+  await answer("a/2");
+  queue.plan(["a/1", "a/2", "a/3"]);
+  expect(asked).toEqual(["a/1", "a/2", "a/3", "a/1", "a/2", "a/3"]);
+});
+
+it("drops answers for sources the page stopped showing once it closes", async () => {
+  const { queue, answer } = setup();
+  queue.plan(["a/1", "a/2"]);
+  await answer("a/1");
+  await answer("a/2");
+  queue.plan(["a/1"]);
+  expect(queue.read().answers.has("a/2")).toBe(true);
+  queue.plan([]);
+  expect([...queue.read().answers.keys()]).toEqual(["a/1"]);
 });

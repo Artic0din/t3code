@@ -15,6 +15,8 @@ export function createSkillQueue<A>(options: {
   readonly cap: number;
   /** An answer this old is asked again when the page shows its source again. */
   readonly staleMs: number;
+  /** A question unanswered this long fails, freeing its machine's slot. */
+  readonly timeoutMs: number;
   readonly machineOf: (key: string) => string;
   readonly ask: (key: string) => Promise<AsyncResult.AsyncResult<A, unknown>>;
   readonly now: () => number;
@@ -25,6 +27,8 @@ export function createSkillQueue<A>(options: {
     { readonly result: AsyncResult.AsyncResult<A, unknown>; readonly at: number }
   >();
   const signals = new Map<string, string>();
+  // Answered before their machine's settings or skills last changed, and not asked since.
+  const stale = new Set<string>();
   const listeners = new Set<() => void>();
   let planned = new Set<string>();
   let view: SkillQueueView<A> = { answers: new Map(), busy: new Set() };
@@ -59,12 +63,21 @@ export function createSkillQueue<A>(options: {
         if (asking === undefined) break;
         queue.splice(queue.indexOf(asking), 1);
         inFlight.add(asking);
+        stale.delete(asking);
+        let settled = false;
         const settle = (result: AsyncResult.AsyncResult<A, unknown>) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(deadline);
           answers.set(asking, { result, at: options.now() });
           inFlight.delete(asking);
           pump();
           publish();
         };
+        const deadline = setTimeout(
+          () => settle(AsyncResult.fail(new Error("No answer in time."))),
+          options.timeoutMs,
+        );
         options.ask(asking).then(settle, (error: unknown) => settle(AsyncResult.fail(error)));
       }
     }
@@ -91,14 +104,23 @@ export function createSkillQueue<A>(options: {
         if (machine(key).inFlight.has(key)) continue;
         if (
           answered === undefined ||
+          stale.has(key) ||
           answered.result._tag === "Failure" ||
           options.now() - answered.at >= options.staleMs
         ) {
           enqueue(key);
         }
       }
-      for (const found of machines.values())
+      for (const [id, found] of machines) {
         found.queue = found.queue.filter((key) => next.has(key));
+        if (found.queue.length === 0 && found.inFlight.size === 0) machines.delete(id);
+      }
+      // Only the sources shown now or just before keep their answers.
+      for (const key of [...answers.keys(), ...stale]) {
+        if (planned.has(key) || next.has(key)) continue;
+        answers.delete(key);
+        stale.delete(key);
+      }
       planned = next;
       update();
     },
@@ -107,7 +129,12 @@ export function createSkillQueue<A>(options: {
       const previous = signals.get(machineId);
       signals.set(machineId, value);
       if (previous === undefined || previous === value) return;
-      for (const key of planned) if (options.machineOf(key) === machineId) enqueue(key);
+      const known = [...answers.keys(), ...planned, ...(machines.get(machineId)?.inFlight ?? [])];
+      for (const key of new Set(known)) {
+        if (options.machineOf(key) !== machineId) continue;
+        stale.add(key);
+        if (planned.has(key)) enqueue(key);
+      }
       update();
     },
   };

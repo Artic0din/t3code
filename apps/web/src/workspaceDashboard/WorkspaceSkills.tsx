@@ -21,6 +21,7 @@ import {
   byAgent,
   scanAnswer,
   skillFilterFor,
+  skillInputs,
   skillPlan,
   skillsView,
   type SkillRoster,
@@ -48,6 +49,7 @@ const listTools = createEnvironmentRpcCommand(connectionAtomRuntime, {
 const skillQueue = createSkillQueue<AgentToolsList>({
   cap: 2,
   staleMs: 5 * 60_000,
+  timeoutMs: 20_000,
   machineOf: (key) => (JSON.parse(key) as SkillSource).environmentId,
   now: () => Date.now(),
   async ask(key) {
@@ -76,23 +78,13 @@ const skillQueue = createSkillQueue<AgentToolsList>({
   },
 });
 
-// What `tools.list` answers from, per machine. Folder scans are left out: the page's own scans
-// change them, and would ask every Space again.
+// What `tools.list` answers from, per machine.
 const skillInputsAtom = Atom.make((get) =>
   [...enabledEnvironmentIds(get(environmentCatalog.catalogValueAtom))].flatMap((id) => {
     const settings = get(serverEnvironment.settingsValueAtom(id));
     const providers = get(serverEnvironment.providersValueAtom(id));
     if (settings === null || providers === null) return [];
-    const inputs = JSON.stringify([
-      settings.mcpServers,
-      settings.disabledSkills,
-      Object.values(settings.projectSettingsOverrides).map((override) => [
-        override.mcpServers,
-        override.disabledSkills,
-      ]),
-      providers.map(({ instanceId, enabled, skills }) => [instanceId, enabled, skills]),
-    ]);
-    return [[id, inputs] as const];
+    return [[id, skillInputs(settings, providers)] as const];
   }),
 );
 

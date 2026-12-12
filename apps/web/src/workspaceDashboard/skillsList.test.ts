@@ -2,7 +2,14 @@ import { EnvironmentId, ProviderInstanceId, type ServerProvider } from "@t3tools
 import { AsyncResult } from "effect/reactivity";
 import { expect, it } from "vite-plus/test";
 import { local, project, remote } from "./fixtures.test-support";
-import { arrangeSkills, scanAnswer, skillFilterFor, skillPlan, skillsView } from "./skillsList";
+import {
+  arrangeSkills,
+  scanAnswer,
+  skillFilterFor,
+  skillInputs,
+  skillPlan,
+  skillsView,
+} from "./skillsList";
 
 const provider = (instanceId: string, driver: string, enabled = true) =>
   ({
@@ -105,7 +112,10 @@ it("leaves out skills copied into hidden folders, by name or by path", () => {
       "/home/me/.claude/skills/docx/SKILL.md",
       "/home/me/.claude/skills/synced/b1/.staging/16542/report/SKILL.md",
       "/home/me/.claude/skills/synced/b1/.staging/16542/copy/skills/memo/SKILL.md",
-      "/home/me/skills/atlas/.claude/skills/notes/SKILL.md",
+      "/home/me/.claude/skills/.replaced-1-x/brief/SKILL.md",
+      "/home/me/claude-work/skills/synced/acct/.staging/123/plan/SKILL.md",
+      // A Space's own skills, inside a hidden workspaces folder, stay.
+      "/home/me/.workspaces/skills/project/.claude/skills/notes/SKILL.md",
     ),
     [],
   );
@@ -124,11 +134,11 @@ it("leaves out skills copied into hidden folders, by name or by path", () => {
 });
 
 it("filters skills by name, description and agent, and sorts them by agent", () => {
-  const work = (id: string) =>
-    ({ ...provider(id, "claudeAgent"), displayName: "Claude Work" }) as ServerProvider;
+  const named = (id: string, displayName: string) =>
+    ({ ...provider(id, "claudeAgent"), displayName }) as ServerProvider;
   const providers = new Map([
-    [local, [provider("claude", "claudeAgent"), provider("codex", "codex"), work("all")]],
-    [remote, [work("work-2")]],
+    [local, [provider("claude", "claudeAgent"), provider("codex", "codex"), named("all", "Work")]],
+    [remote, [provider("codex", "codex"), named("all", "Personal")]],
   ]);
   const { skills } = skillsView(
     [
@@ -139,24 +149,31 @@ it("filters skills by name, description and agent, and sorts them by agent", () 
         skill("pptx", "Slide decks", ["claude", "codex"]),
         skill("memo", "Write a memo", ["all"]),
       ]),
-      listed(remote, [skill("memo", "Write a memo", ["work-2"])]),
+      listed(remote, [
+        skill("memo", "Write a memo", ["all"]),
+        skill("pptx", "Slide decks", ["codex"]),
+      ]),
     ],
     providers,
     settled,
   );
-  const agent = (id: string, label: string) => ({ key: `agent:${id}`, label });
+  const agent = (id: string, label: string) => ({
+    key: `agent:${JSON.stringify([id, label])}`,
+    label,
+  });
   expect(skills).toEqual([
     { name: "audit", description: "Check a repository", agents: [agent("codex", "Codex")] },
     { name: "docx", description: "Word documents", agents: [agent("claude", "Claude")] },
     {
       name: "memo",
       description: "Write a memo",
-      // Two instances with one name stay two agents.
-      agents: [agent("all", "Claude Work"), agent("work-2", "Claude Work")],
+      // One instance id under two names is two agents.
+      agents: [agent("all", "Personal"), agent("all", "Work")],
     },
     {
       name: "pptx",
       description: "Slide decks",
+      // "Codex" on both machines is one agent.
       agents: [agent("claude", "Claude"), agent("codex", "Codex")],
     },
     { name: "xlsx", description: "Spreadsheets", agents: [agent("codex", "Codex")] },
@@ -165,10 +182,10 @@ it("filters skills by name, description and agent, and sorts them by agent", () 
     arrangeSkills(skills, by, { text, status }).map(({ name }) => name);
   expect(names("name", "SLIDE", "all")).toEqual(["pptx"]);
   expect(names("name", "x", "all")).toEqual(["docx", "pptx", "xlsx"]);
-  expect(names("name", "", "agent:codex")).toEqual(["audit", "pptx", "xlsx"]);
+  expect(names("name", "", agent("codex", "Codex").key)).toEqual(["audit", "pptx", "xlsx"]);
   // An instance whose id is "all" filters like any other.
-  expect(names("name", "", "agent:all")).toEqual(["memo"]);
-  expect(names("agent", "", "all")).toEqual(["docx", "pptx", "memo", "audit", "xlsx"]);
+  expect(names("name", "", agent("all", "Work").key)).toEqual(["memo"]);
+  expect(names("agent", "", "all")).toEqual(["docx", "pptx", "audit", "xlsx", "memo"]);
 });
 
 it("shows every skill when the chosen agent offers none, or only one agent is left", () => {
@@ -191,4 +208,24 @@ it("reports a folder scan that found no snapshot as failed, instead of loading f
     cwd: "/srv",
   };
   expect(scanAnswer(scan, undefined, [])._tag).toBe("Failure");
+});
+
+it("changes a machine's refresh signal on a folder rescan, not on a fetched snapshot", () => {
+  const settings = { mcpServers: {}, disabledSkills: [], projectSettingsOverrides: {} };
+  const claude = { ...provider("claude", "claudeAgent"), skills: [] } as ServerProvider;
+  const before = skillInputs(settings, [claude]);
+  expect(
+    skillInputs(settings, [
+      { ...claude, workspaceRescannedAt: "2026-01-02T00:00:00.000Z" } as ServerProvider,
+    ]),
+  ).not.toBe(before);
+  expect(skillInputs(settings, [{ ...claude, catalogDigest: "d2" } as ServerProvider])).not.toBe(
+    before,
+  );
+  // The page's own scans bring snapshots and the catalog they were loaded with.
+  expect(
+    skillInputs(settings, [
+      { ...claude, workspaceSnapshots: [], loadedCatalogDigest: "d1" } as ServerProvider,
+    ]),
+  ).toBe(before);
 });

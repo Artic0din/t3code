@@ -7,6 +7,7 @@ import type {
   ProviderInstanceId,
   ServerProvider,
 } from "@t3tools/contracts";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { isSkillDisabled } from "@t3tools/shared/agentTools";
 import { AsyncResult } from "effect/reactivity";
 
@@ -120,21 +121,16 @@ export interface SkillAnswer {
 
 /** A skill-sync leftover, such as `skills/synced/<id>/.staging/<pid>/.replaced-<pid>-<rand>`. */
 const isHiddenName = (name: string) => /(?:^|:)\./.test(name);
-/**
- * Only below the skills root, the first `skills` folder inside an agent's home such as `.claude`:
- * the home itself starts with a dot, and a copy may hold `skills` folders of its own.
- */
+// The folders Claude's skill sync leaves its copies in.
 function inHiddenFolder(path: string) {
-  const parts = path.split(/[\\/]/);
-  const root = parts.findIndex(
-    (part, index) =>
-      part === "skills" && parts.slice(0, index).some((above) => above.startsWith(".")),
-  );
-  return parts.slice(root < 0 ? -2 : root + 1, -1).some((part) => part.startsWith("."));
+  return path.split(/[\\/]/).some((part) => part === ".staging" || part.startsWith(".replaced-"));
 }
 
 export interface SkillAgent {
-  /** `agent:` and the provider instance's id, so no agent can be the filter's "all". */
+  /**
+   * `agent:` with the instance id and name, so no agent can be the filter's "all". One agent on
+   * two machines is one choice; one id under two names is two.
+   */
   readonly key: string;
   readonly label: string;
 }
@@ -145,6 +141,11 @@ export interface SkillRow {
   /** The agents that can load it. */
   readonly agents: ReadonlyArray<SkillAgent>;
 }
+
+const skillAgent = (id: string, label: string): SkillAgent => ({
+  key: `agent:${JSON.stringify([id, label])}`,
+  label,
+});
 
 export const byAgent = (a: SkillAgent, b: SkillAgent) =>
   byName(a.label, b.label) || byName(a.key, b.key);
@@ -164,13 +165,12 @@ export function skillsView(
     // A machine whose agents are not known yet names them by id.
     const agentsOf = (ids: ReadonlyArray<ProviderInstanceId>): SkillAgent[] =>
       providers === undefined
-        ? ids.map((id) => ({ key: `agent:${id}`, label: id }))
+        ? ids.map((id) => skillAgent(id, id))
         : providers
             .filter((provider) => provider.enabled && ids.includes(provider.instanceId))
-            .map((provider) => ({
-              key: `agent:${provider.instanceId}`,
-              label: resolveProviderInstanceDisplayName(provider),
-            }));
+            .map((provider) =>
+              skillAgent(provider.instanceId, resolveProviderInstanceDisplayName(provider)),
+            );
     for (const skill of AsyncResult.getOrElse(result, () => null)?.skills ?? []) {
       const agents = agentsOf(skill.providers);
       if (!skill.enabled || agents.length === 0 || isHiddenName(skill.name)) continue;
@@ -221,4 +221,29 @@ export function arrangeSkills(
   return by === "agent"
     ? shown.toSorted((a, b) => byName(a.agents[0]?.label ?? "", b.agents[0]?.label ?? ""))
     : shown;
+}
+
+/**
+ * What a machine's `tools.list` answers depend on, as one string. Fetched folder snapshots are
+ * left out, since the page's own scans bring them; a rescan or new catalog shows up here.
+ */
+export function skillInputs(
+  settings: Pick<ServerSettings, "mcpServers" | "disabledSkills" | "projectSettingsOverrides">,
+  providers: ReadonlyArray<ServerProvider>,
+) {
+  return JSON.stringify([
+    settings.mcpServers,
+    settings.disabledSkills,
+    Object.values(settings.projectSettingsOverrides).map((override) => [
+      override.mcpServers,
+      override.disabledSkills,
+    ]),
+    providers.map((provider) => [
+      provider.instanceId,
+      provider.enabled,
+      provider.skills,
+      provider.workspaceRescannedAt,
+      provider.catalogDigest,
+    ]),
+  ]);
 }
