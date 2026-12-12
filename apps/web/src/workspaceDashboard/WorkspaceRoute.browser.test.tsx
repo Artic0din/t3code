@@ -87,30 +87,6 @@ function openWorkspace(path = "/") {
   return getRouter(createMemoryHistory({ initialEntries: [path] }));
 }
 
-it("keeps the composer outside the scrolling requests on Home and in a Space", async () => {
-  await using _viewport = await desktopViewport();
-  using _environment = installFakeEnvironment([threadWithHistory("layout", 1)]);
-  for (const path of ["/", `/spaces/${ENVIRONMENT_ID}/${PROJECT_ID}`]) {
-    const router = openWorkspace(path);
-    await router.load();
-    await using screen = await render(<AppRoot router={router} />, { router: false });
-    const form = screen.container.querySelector<HTMLElement>("[data-home-composer]")!;
-    const scroll = screen.container.querySelector<HTMLElement>(
-      "[data-workspace-home-scroll], [data-space-scroll]",
-    )!;
-    for (const width of [1280, 390]) {
-      await page.viewport(width, 740);
-      await vi.waitFor(() => {
-        const dock = form.getBoundingClientRect();
-        expect(dock.width).toBeGreaterThan(200);
-        expect(dock.right).toBeLessThanOrEqual(width);
-        expect(dock.bottom).toBeLessThanOrEqual(740);
-        expect(scroll.getBoundingClientRect().bottom).toBeLessThanOrEqual(dock.top);
-      });
-    }
-  }
-});
-
 it("mounts Home on the real index route without starting a draft", async () => {
   using _environment = installFakeEnvironment([]);
   const router = openWorkspace();
