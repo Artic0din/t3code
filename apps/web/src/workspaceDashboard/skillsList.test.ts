@@ -1,7 +1,8 @@
 import { EnvironmentId, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
 import { expect, it } from "vite-plus/test";
 import { local, project, remote } from "./fixtures.test-support";
-import { skillPlan, skillsView } from "./skillsList";
+import { arrangeSkills, scanAnswer, skillPlan, skillsView } from "./skillsList";
 
 const provider = (instanceId: string, driver: string, enabled = true) =>
   ({
@@ -62,4 +63,115 @@ it("reports a machine that cannot be reached as a failure, not as having no skil
     loading: false,
     failed: true,
   });
+});
+
+const skill = (name: string, description: string, providers: readonly string[]) => ({
+  name,
+  description,
+  providers: providers.map((id) => ProviderInstanceId.make(id)),
+  settingsEnabled: true,
+  enabled: true,
+});
+const listed = (environmentId: EnvironmentId, skills: ReturnType<typeof skill>[]) => ({
+  environmentId,
+  result: AsyncResult.success({ mcpServers: [], skills }),
+});
+const settled = { pending: false, offline: 0 };
+
+it("leaves out skills copied into hidden folders, by name or by path", () => {
+  const scan = {
+    kind: "scan" as const,
+    environmentId: local,
+    instanceId: ProviderInstanceId.make("claude"),
+    cwd: "/srv",
+  };
+  const fromFolders = (...paths: string[]) =>
+    ({
+      instanceId: scan.instanceId,
+      workspaceSnapshots: [
+        {
+          cwd: "/srv",
+          skills: paths.map((path) => ({
+            name: path.split("/").at(-2)!,
+            path,
+            enabled: true,
+          })),
+        },
+      ],
+    }) as unknown as ServerProvider;
+  const scanned = scanAnswer(
+    scan,
+    fromFolders(
+      "/home/me/.claude/skills/docx/SKILL.md",
+      "/home/me/.claude/skills/synced/b1/.staging/16542/report/SKILL.md",
+    ),
+    {
+      requestedAt: 1,
+      retryNotBefore: null,
+      failedAttempts: 0,
+      hadSnapshot: true,
+      snapshotPending: false,
+    },
+    [],
+  );
+  const view = skillsView(
+    [
+      { environmentId: local, result: scanned },
+      listed(remote, [
+        skill(".replaced-16542-0hfrx7x5otm5", "A copy", ["claude"]),
+        skill("anthropic-skills:.replaced-1-x", "A copy", ["claude"]),
+      ]),
+    ],
+    new Map(),
+    settled,
+  );
+  expect(view.skills.map(({ name }) => name)).toEqual(["docx"]);
+});
+
+it("filters skills by name, description and agent, and sorts them by agent", () => {
+  const providers = new Map([
+    [local, [provider("claude", "claudeAgent"), provider("codex", "codex")]],
+  ]);
+  const { skills } = skillsView(
+    [
+      listed(local, [
+        skill("xlsx", "Spreadsheets", ["codex"]),
+        skill("audit", "Check a repository", ["codex"]),
+        skill("docx", "Word documents", ["claude"]),
+        skill("pptx", "Slide decks", ["claude", "codex"]),
+      ]),
+    ],
+    providers,
+    settled,
+  );
+  expect(skills).toEqual([
+    { name: "audit", description: "Check a repository", agents: ["Codex"] },
+    { name: "docx", description: "Word documents", agents: ["Claude"] },
+    { name: "pptx", description: "Slide decks", agents: ["Claude", "Codex"] },
+    { name: "xlsx", description: "Spreadsheets", agents: ["Codex"] },
+  ]);
+  const names = (by: "name" | "agent", text: string, status: string) =>
+    arrangeSkills(skills, by, { text, status }).map(({ name }) => name);
+  expect(names("name", "SLIDE", "all")).toEqual(["pptx"]);
+  expect(names("name", "x", "all")).toEqual(["docx", "pptx", "xlsx"]);
+  expect(names("name", "", "Codex")).toEqual(["audit", "pptx", "xlsx"]);
+  expect(names("agent", "", "all")).toEqual(["docx", "pptx", "audit", "xlsx"]);
+});
+
+it("reports a folder scan that failed before any snapshot, instead of loading forever", () => {
+  const scan = {
+    kind: "scan" as const,
+    environmentId: local,
+    instanceId: ProviderInstanceId.make("claude"),
+    cwd: "/srv",
+  };
+  const cooling = {
+    requestedAt: null,
+    retryNotBefore: 10_000,
+    failedAttempts: 1,
+    hadSnapshot: false,
+    snapshotPending: false,
+  };
+  expect(scanAnswer(scan, undefined, cooling, [])._tag).toBe("Failure");
+  expect(scanAnswer(scan, undefined, { ...cooling, requestedAt: 1 }, [])._tag).toBe("Initial");
 });
