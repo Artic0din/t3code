@@ -50,6 +50,11 @@ const listTools = createEnvironmentRpcCommand(connectionAtomRuntime, {
   tag: WS_METHODS.toolsList,
 });
 
+const probeServer = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "workspace:skills:server-probe",
+  tag: WS_METHODS.serverProbe,
+});
+
 // A Space's `tools.list` scans its folder once per agent, so a machine works on two at a time.
 const skillQueue = createSkillQueue<AgentToolsList>({
   cap: 2,
@@ -90,6 +95,17 @@ const skillQueue = createSkillQueue<AgentToolsList>({
       source.kind === "scan"
         ? [source.instanceId]
         : held.filter((provider) => provider.enabled).map((provider) => provider.instanceId);
+    // The server's time before the rescans: a scan stamped earlier is one it already held, as a
+    // failed rescan answers.
+    const probed = fresh
+      ? await runAtomCommand(
+          appAtomRegistry,
+          probeServer,
+          { environmentId, input: {} },
+          { reportFailure: false },
+        )
+      : undefined;
+    if (probed?._tag === "Failure") return AsyncResult.failure(probed.cause);
     const replies: FolderReply[] = [];
     // One agent at a time, so a Space keeps to its one question.
     for (const instanceId of agents) {
@@ -111,6 +127,7 @@ const skillQueue = createSkillQueue<AgentToolsList>({
     const projectId = source.kind === "list" ? (source.input.projectId ?? null) : null;
     return folderAnswer(cwd, replies, {
       fresh,
+      since: probed?._tag === "Success" ? probed.value.serverTime : undefined,
       disabledSkills:
         settings === null
           ? []

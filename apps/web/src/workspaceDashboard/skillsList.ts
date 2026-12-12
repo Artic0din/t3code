@@ -118,12 +118,17 @@ const folderScan = (provider: ServerProvider | undefined, cwd: string) =>
 /**
  * A folder's skills from each agent's reply, shaped like a `tools.list` answer: the agent's scan
  * of the folder, or its machine skills when it scans none. It fails when an agent has no scan of
- * its own, or after a rescan when one is no newer than the server's stamps the page held.
+ * its own, or after a rescan when one is from before `since`.
  */
 export function folderAnswer(
   cwd: string,
   replies: ReadonlyArray<FolderReply>,
-  options: { readonly fresh: boolean; readonly disabledSkills: ReadonlyArray<string> },
+  options: {
+    readonly fresh: boolean;
+    /** The server's time before the rescans, if it tells it. */
+    readonly since?: string | undefined;
+    readonly disabledSkills: ReadonlyArray<string>;
+  },
 ): AsyncResult.AsyncResult<AgentToolsList, unknown> {
   const skills: AgentToolsSkill[] = [];
   for (const { instanceId, held, reply } of replies) {
@@ -132,12 +137,16 @@ export function folderAnswer(
     const standIn = scan?.slashCommandsPending === true && scan.checkedAt === reply?.checkedAt;
     if (reply === undefined || standIn) return AsyncResult.fail(new Error(`Couldn't scan ${cwd}.`));
     if (options.fresh && scan !== undefined) {
-      // Server stamps only, so no two clocks are compared.
+      // Server stamps only, so no two clocks are compared. The stamps the page held miss scans
+      // the server made for a `tools.list`, so they stand in only when the server tells no time.
       const scannedAt = Date.parse(scan.checkedAt);
-      const before = [held?.checkedAt, folderScan(held, cwd)?.checkedAt];
-      if (before.some((stamp) => stamp !== undefined && Date.parse(stamp) >= scannedAt)) {
-        return AsyncResult.fail(new Error(`Couldn't rescan ${cwd}.`));
-      }
+      const stale =
+        options.since === undefined
+          ? [held?.checkedAt, folderScan(held, cwd)?.checkedAt].some(
+              (stamp) => stamp !== undefined && Date.parse(stamp) >= scannedAt,
+            )
+          : scannedAt < Date.parse(options.since);
+      if (stale) return AsyncResult.fail(new Error(`Couldn't rescan ${cwd}.`));
     }
     const found =
       scan === undefined
@@ -272,8 +281,8 @@ export function arrangeSkills(
 
 /**
  * What a machine's `tools.list` answers depend on, as one digest that each stored answer keeps.
- * Fetched folder snapshots are left out, since the page's own scans bring them; a rescan or new
- * catalog shows up here.
+ * Fetched folder snapshots and catalogs are left out, since the page's own scans bring them; a
+ * rescan or new catalog digest shows up here.
  */
 export function skillInputs(
   settings: Pick<ServerSettings, "mcpServers" | "disabledSkills" | "projectSettingsOverrides">,
@@ -290,9 +299,9 @@ export function skillInputs(
     providers.map((provider) => [
       provider.instanceId,
       provider.enabled,
-      provider.skills,
+      // A scan fills in the skills of the catalog the digest names.
+      provider.catalogDigest ?? provider.skills,
       provider.workspaceRescannedAt,
-      provider.catalogDigest,
     ]),
   ]);
   return bytesToHex(sha256(utf8ToBytes(inputs)));

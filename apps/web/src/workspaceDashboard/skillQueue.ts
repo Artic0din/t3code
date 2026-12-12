@@ -37,7 +37,8 @@ export function createSkillQueue<A>(options: {
   readonly cap: number;
   /**
    * A question unanswered this long shows as failed, and its `deadline` signal aborts; its slot
-   * stays taken until it answers. Sources whose machine's signal takes this long fail too.
+   * stays taken until it answers. One waiting its turn this long, from when it was queued or
+   * Refresh was tapped, shows as failed too and keeps its turn.
    */
   readonly timeoutMs: number;
   /** A good answer this old is asked again when the page next shows it; its row stays meanwhile. */
@@ -62,15 +63,17 @@ export function createSkillQueue<A>(options: {
 }) {
   const { name, budget } = options.cache;
   const prefix = `${name}:v${options.cache.version}:`;
-  type Queued = { readonly key: string; fresh: boolean };
+  // A late one shows as failed until its turn comes.
+  type Queued = {
+    readonly key: string;
+    fresh: boolean;
+    late: boolean;
+    wait?: ReturnType<typeof setTimeout>;
+  };
   // A complete plan that drops a question's source while it is out discards its reply, as does
   // its deadline.
   type Out = { readonly fresh: boolean; dropped: boolean; readonly deadline: AbortController };
-  type Machine = {
-    readonly inFlight: Map<string, Out>;
-    queue: Queued[];
-    signalWait?: ReturnType<typeof setTimeout> | undefined;
-  };
+  type Machine = { readonly inFlight: Map<string, Out>; queue: Queued[] };
   const machines = new Map<string, Machine>();
   const answers = new Map<string, Answer<A>>();
   // Each stored entry's size in characters.
@@ -161,12 +164,6 @@ export function createSkillQueue<A>(options: {
     machines.set(id, found);
     return found;
   };
-  const enqueue = (key: string, fresh = false) => {
-    const { queue } = machine(key);
-    const queued = queue.find((item) => item.key === key);
-    if (queued === undefined) queue.push({ key, fresh });
-    else queued.fresh ||= fresh;
-  };
   // Out and not past its deadline, so its answer is still to come.
   const asking = (key: string) => machine(key).inFlight.get(key)?.deadline.signal.aborted === false;
   const outdated = (key: string) => {
@@ -193,6 +190,29 @@ export function createSkillQueue<A>(options: {
     });
   };
   const late = () => Cause.fail(new Error("No answer in time."));
+  // A Refresh tap starts a queued source's wait again.
+  const wait = (found: Machine, item: Queued) => {
+    clearTimeout(item.wait);
+    item.late = false;
+    item.wait = setTimeout(() => {
+      if (!found.queue.includes(item)) return;
+      item.late = true;
+      fail(item.key, late());
+      publish();
+    }, options.timeoutMs);
+  };
+  const enqueue = (key: string, fresh = false) => {
+    const found = machine(key);
+    const queued = found.queue.find((item) => item.key === key);
+    if (queued === undefined) {
+      const item: Queued = { key, fresh, late: false };
+      found.queue.push(item);
+      wait(found, item);
+    } else {
+      queued.fresh ||= fresh;
+      if (fresh) wait(found, queued);
+    }
+  };
   const store = (key: string, result: AsyncResult.AsyncResult<A, unknown>, checked: Checked) => {
     if (result._tag === "Failure") return fail(key, result.cause);
     answers.set(key, { result, checked });
@@ -203,28 +223,17 @@ export function createSkillQueue<A>(options: {
       answers: new Map([...answers].map(([key, { result }]) => [key, result])),
       busy: new Set(
         [...planned].filter(
-          (key) => asking(key) || machine(key).queue.some((item) => item.key === key),
+          (key) => asking(key) || machine(key).queue.some((item) => item.key === key && !item.late),
         ),
       ),
     };
     for (const listener of listeners) listener();
   };
   const pump = () => {
-    for (const [id, found] of machines) {
-      const { inFlight, queue } = found;
+    for (const [id, { inFlight, queue }] of machines) {
       const signal = signals.get(id);
-      // Until the machine's signal is known, no answer could say what it was asked under. Its
-      // sources fail if it stays unknown, and its arrival asks them again.
-      if (signal === undefined) {
-        if (queue.length > 0) {
-          found.signalWait ??= setTimeout(() => {
-            found.signalWait = undefined;
-            for (const { key } of found.queue.splice(0)) fail(key, late());
-            publish();
-          }, options.timeoutMs);
-        }
-        continue;
-      }
+      // Until the machine's signal is known, no answer could say what it was asked under.
+      if (signal === undefined) continue;
       // A source asked again while out waits for its answer, so it is never asked twice at once.
       while (inFlight.size < options.cap) {
         const next = queue.find(({ key }) => !inFlight.has(key));
@@ -302,7 +311,6 @@ export function createSkillQueue<A>(options: {
       const previous = signals.get(machineId);
       signals.set(machineId, value);
       if (previous === value) return;
-      clearTimeout(machines.get(machineId)?.signalWait);
       for (const key of planned) {
         if (options.machineOf(key) !== machineId || machine(key).inFlight.has(key)) continue;
         if (due(key)) enqueue(key);
