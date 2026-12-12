@@ -209,8 +209,9 @@
 [data-spaces] [data-space-title] h1 {
   margin-bottom: 0;
 }
-[data-space-rows][data-skill-rows] span > small {
+[data-space-rows] [data-skill-description] {
   overflow: visible;
+  overflow-wrap: anywhere;
   white-space: normal;
 }
 [data-skill-rows] strong > small {

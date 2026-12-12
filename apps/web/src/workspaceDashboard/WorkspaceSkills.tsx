@@ -1,24 +1,28 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Workspace dashboard copy is English-only. */
 import { useAtomValue } from "@effect/atom-react";
-import { createProviderWorkspaceSnapshotRefreshAtomFamily } from "@t3tools/client-runtime/providerSkills";
 import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { WS_METHODS, type AgentToolsList } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { useEffect, useSyncExternalStore } from "react";
 
 import { environmentCatalog } from "../connection/catalog";
+import { connectionAtomRuntime } from "../connection/runtime";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useProjects, useServerConfigs } from "../state/entities";
 import { useEnvironmentProviders } from "../state/environments";
 import { serverEnvironment } from "../state/server";
 import { allReachableShellsLiveAtom, environmentShell } from "../state/shell";
 import { ListMenu } from "./ListMenu";
-import { byName } from "./sidebarLists";
+import { createSkillQueue } from "./skillQueue";
 import {
   arrangeSkills,
+  byAgent,
   scanAnswer,
+  skillFilterFor,
   skillPlan,
   skillsView,
-  type SkillAnswer,
   type SkillRoster,
   type SkillSource,
 } from "./skillsList";
@@ -35,62 +39,60 @@ const rosterAtom = Atom.make((get): SkillRoster => ({
   ),
 }));
 
-// The composer's folder scan; the scanned skills land in the machine's providers.
-const folderScan = createProviderWorkspaceSnapshotRefreshAtomFamily({
-  providers: serverEnvironment.providersValueAtom,
-  refreshProviders: serverEnvironment.refreshProviders,
+const listTools = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "workspace:skills:tools-list",
+  tag: WS_METHODS.toolsList,
 });
 
 // A Space's `tools.list` scans its folder once per agent, so a machine works on two at a time.
-const SCANS_PER_MACHINE = 2;
-
-// Keyed by the sources' JSON, so the same set of Spaces reads the same atom.
-const skillAnswersAtom = Atom.family((key: string) =>
-  Atom.make((get): SkillAnswer[] => {
-    const sources = JSON.parse(key) as SkillSource[];
-    // The same key lists the same sources, so a previous answer sits at its source's index.
-    const previous = Option.getOrUndefined(get.self<SkillAnswer[]>());
-    const asking = (index: number) => {
-      const result = previous?.[index]?.result;
-      return result === undefined || result._tag === "Initial" || result.waiting;
-    };
-    const left = new Map<EnvironmentId, number>();
-    const answers: SkillAnswer[] = [];
-    // Questions still out count first, so a later refresh cannot crowd them out.
-    for (const index of sources.map((_, at) => at).toSorted((a, b) => +asking(b) - +asking(a))) {
-      const source = sources[index]!;
-      const { environmentId } = source;
-      const free = left.get(environmentId) ?? SCANS_PER_MACHINE;
-      const answer = (result: SkillAnswer["result"], busy: boolean) => {
-        if (busy) left.set(environmentId, free - 1);
-        answers[index] = { environmentId, result };
-      };
-      if (free === 0) {
-        answer(previous?.[index]?.result ?? AsyncResult.initial(), false);
-        continue;
-      }
-      if (source.kind === "scan") {
-        const result = scanAnswer(
-          source,
-          get(serverEnvironment.providersValueAtom(environmentId))?.find(
-            (provider) => provider.instanceId === source.instanceId,
-          ),
-          get(folderScan(source)),
-          get(serverEnvironment.settingsValueAtom(environmentId))?.disabledSkills ?? [],
-        );
-        answer(result, result._tag === "Initial");
-        continue;
-      }
-      // A settings or skill change refreshes the lists; reading them again asks within the cap.
-      get(serverEnvironment.settingsValueAtom(environmentId));
-      get(serverEnvironment.providersValueAtom(environmentId));
-      const list = serverEnvironment.toolsList({ environmentId, input: source.input });
-      // Read once, a settled list stays unmounted, so the next refresh cannot ask it uncounted.
-      const once = get.once(list);
-      const busy = once._tag === "Initial" || once.waiting;
-      answer(busy ? get(list) : once, busy);
+const skillQueue = createSkillQueue<AgentToolsList>({
+  cap: 2,
+  staleMs: 5 * 60_000,
+  machineOf: (key) => (JSON.parse(key) as SkillSource).environmentId,
+  now: () => Date.now(),
+  async ask(key) {
+    const source = JSON.parse(key) as SkillSource;
+    const { environmentId } = source;
+    if (source.kind === "list") {
+      return runAtomCommand(
+        appAtomRegistry,
+        listTools,
+        { environmentId, input: source.input },
+        { reportFailure: false },
+      );
     }
-    return answers;
+    const scanned = await runAtomCommand(
+      appAtomRegistry,
+      serverEnvironment.refreshProviders,
+      { environmentId, input: { instanceId: source.instanceId, cwd: source.cwd } },
+      { reportFailure: false },
+    );
+    if (scanned._tag === "Failure") return AsyncResult.failure(scanned.cause);
+    return scanAnswer(
+      source,
+      scanned.value.providers.find((provider) => provider.instanceId === source.instanceId),
+      appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId))?.disabledSkills ?? [],
+    );
+  },
+});
+
+// What `tools.list` answers from, per machine. Folder scans are left out: the page's own scans
+// change them, and would ask every Space again.
+const skillInputsAtom = Atom.make((get) =>
+  [...enabledEnvironmentIds(get(environmentCatalog.catalogValueAtom))].flatMap((id) => {
+    const settings = get(serverEnvironment.settingsValueAtom(id));
+    const providers = get(serverEnvironment.providersValueAtom(id));
+    if (settings === null || providers === null) return [];
+    const inputs = JSON.stringify([
+      settings.mcpServers,
+      settings.disabledSkills,
+      Object.values(settings.projectSettingsOverrides).map((override) => [
+        override.mcpServers,
+        override.disabledSkills,
+      ]),
+      providers.map(({ instanceId, enabled, skills }) => [instanceId, enabled, skills]),
+    ]);
+    return [[id, inputs] as const];
   }),
 );
 
@@ -102,17 +104,34 @@ export function WorkspaceSkills() {
     providersByEnvironment,
     useServerConfigs(),
   );
+  const keys = plan.sources.map((source) => JSON.stringify(source));
+  const keysKey = JSON.stringify(keys);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The queue outlives the page and asks the machines; it learns which Spaces the page shows only from here.
+  useEffect(() => skillQueue.plan(JSON.parse(keysKey) as string[]), [keysKey]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Leaving the page drops the questions still waiting; ones already asked count until they answer.
+  useEffect(() => () => skillQueue.plan([]), []);
+  const inputs = useAtomValue(skillInputsAtom);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A settings or skill change on a machine asks its Spaces again, through the queue's cap.
+  useEffect(() => {
+    for (const [id, value] of inputs) skillQueue.signal(id, value);
+  }, [inputs]);
+  const queued = useSyncExternalStore(skillQueue.subscribe, skillQueue.read);
   const { skills, loading, failed } = skillsView(
-    useAtomValue(skillAnswersAtom(JSON.stringify(plan.sources))),
+    plan.sources.map((source, index) => {
+      const result = queued.answers.get(keys[index]!) ?? AsyncResult.initial();
+      return {
+        environmentId: source.environmentId,
+        result: queued.busy.has(keys[index]!) ? AsyncResult.waiting(result) : result,
+      };
+    }),
     providersByEnvironment,
     plan,
   );
   const { sorts, filters } = useListPrefs();
-  const agents = [...new Set(skills.flatMap((skill) => skill.agents))].toSorted(byName);
-  // An agent no machine offers now shows every skill rather than none.
-  const filter = agents.includes(filters.skills.status)
-    ? filters.skills
-    : { ...filters.skills, status: "all" };
+  const agents = [
+    ...new Map(skills.flatMap((skill) => skill.agents).map((agent) => [agent.key, agent])).values(),
+  ].toSorted(byAgent);
+  const filter = skillFilterFor(filters.skills, agents);
   const shown = arrangeSkills(skills, sorts.skills, filter);
   const empty =
     loading || failed
@@ -131,7 +150,7 @@ export function WorkspaceSkills() {
             list="Skills"
             filter={filter}
             onFilter={(next) => listPrefs.filter("skills", next)}
-            statuses={[["all", "All"], ...agents.map((agent) => [agent, agent] as const)]}
+            statuses={[["all", "All"], ...agents.map(({ key, label }) => [key, label] as const)]}
             sorts={[{ list: "skills", label: "Sort" }]}
           />
         </div>
@@ -158,9 +177,13 @@ export function WorkspaceSkills() {
               <span className="grid min-w-0 px-2 py-2">
                 <strong>
                   {skill.name}
-                  {agents.length > 1 ? <small>{skill.agents.join(", ")}</small> : null}
+                  {agents.length > 1 ? (
+                    <small>{skill.agents.map(({ label }) => label).join(", ")}</small>
+                  ) : null}
                 </strong>
-                {skill.description ? <small>{skill.description}</small> : null}
+                {skill.description ? (
+                  <small data-skill-description="">{skill.description}</small>
+                ) : null}
               </span>
             </li>
           ))}

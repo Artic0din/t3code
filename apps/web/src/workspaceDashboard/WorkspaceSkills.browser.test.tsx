@@ -123,7 +123,13 @@ async function serve(projects: ReadonlyArray<ReturnType<typeof project>>) {
   });
 }
 
+// No test may read a config left by the one before. `push` stays: it feeds the one connection.
+function setup() {
+  pushedConfig.last = null;
+}
+
 async function openSkills(options: Parameters<typeof installFakeEnvironment>[1] = {}) {
+  setup();
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -257,6 +263,7 @@ it("asks a machine about two Spaces at a time, on first load and on refresh", as
   await expect.element(app.main.getByText("Loading skills")).not.toBeInTheDocument();
 
   // A settings change refreshes every Space's list, still two at a time.
+  await vi.waitFor(() => expect(pushedConfig.last).not.toBeNull());
   const { config } = pushedConfig.last!;
   await act(() =>
     pushedConfig.push!({
