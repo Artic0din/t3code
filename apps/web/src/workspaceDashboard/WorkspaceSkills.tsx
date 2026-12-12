@@ -2,7 +2,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { AgentToolsList, isProviderWorkspaceSnapshotPending, WS_METHODS } from "@t3tools/contracts";
+import { AgentToolsList, WS_METHODS } from "@t3tools/contracts";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
@@ -22,11 +23,12 @@ import { createSkillQueue } from "./skillQueue";
 import {
   arrangeSkills,
   byAgent,
-  scanAnswer,
+  folderAnswer,
   skillFilterFor,
   skillInputs,
   skillPlan,
   skillsView,
+  type FolderReply,
   type SkillRoster,
   type SkillSource,
 } from "./skillsList";
@@ -65,41 +67,12 @@ const skillQueue = createSkillQueue<AgentToolsList>({
     budget: 1_000_000,
     decode: Schema.decodeUnknownOption(AgentToolsList),
   },
-  async ask(key, fresh) {
+  async ask(key, fresh, deadline) {
     const source = JSON.parse(key) as SkillSource;
     const { environmentId } = source;
-    if (source.kind === "list") {
-      const { cwd } = source;
-      if (fresh && cwd !== undefined) {
-        // `tools.list` reuses a folder scan up to five minutes old; Refresh rescans it first, one
-        // agent at a time so the Space keeps to its one question.
-        const askedAt = Date.now();
-        const providers =
-          appAtomRegistry.get(serverEnvironment.providersValueAtom(environmentId)) ?? [];
-        for (const { instanceId } of providers.filter((provider) => provider.enabled)) {
-          const scanned = await runAtomCommand(
-            appAtomRegistry,
-            serverEnvironment.refreshProviders,
-            { environmentId, input: { instanceId, cwd, fresh: true } },
-            { reportFailure: false },
-          );
-          if (scanned._tag === "Failure") return AsyncResult.failure(scanned.cause);
-          // A rescan that fails answers with the folder's last complete scan, which `tools.list`
-          // would reuse.
-          // shortcut: a machine clock behind this one by more than the request's trip fails a good
-          // Refresh; compare server times if the reply ever carries one.
-          const snapshot = scanned.value.providers
-            .find((provider) => provider.instanceId === instanceId)
-            ?.workspaceSnapshots?.find((candidate) => candidate.cwd === cwd);
-          if (
-            snapshot !== undefined &&
-            !isProviderWorkspaceSnapshotPending(snapshot) &&
-            Date.parse(snapshot.checkedAt) < askedAt
-          ) {
-            return AsyncResult.fail(new Error(`Couldn't rescan ${cwd}.`));
-          }
-        }
-      }
+    // `tools.list` reuses a folder scan up to five minutes old, so Refresh scans a Space's folder
+    // itself. A rescan drops the folder's other scans, so the answer is built from the replies.
+    if (source.kind === "list" && !(fresh && source.cwd !== undefined)) {
       const listed = await runAtomCommand(
         appAtomRegistry,
         listTools,
@@ -109,18 +82,40 @@ const skillQueue = createSkillQueue<AgentToolsList>({
       // Only skills show here, so the stored answer keeps only them.
       return AsyncResult.map(listed, ({ skills }) => ({ mcpServers: [], skills }));
     }
-    const scanned = await runAtomCommand(
-      appAtomRegistry,
-      serverEnvironment.refreshProviders,
-      { environmentId, input: { instanceId: source.instanceId, cwd: source.cwd, fresh } },
-      { reportFailure: false },
-    );
-    if (scanned._tag === "Failure") return AsyncResult.failure(scanned.cause);
-    return scanAnswer(
-      source,
-      scanned.value.providers.find((provider) => provider.instanceId === source.instanceId),
-      appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId))?.disabledSkills ?? [],
-    );
+    // A scan's folder, or a Space's on Refresh.
+    const cwd = source.cwd!;
+    // Read before asking: each rescan drops the page's copies of the folder's other scans.
+    const held = appAtomRegistry.get(serverEnvironment.providersValueAtom(environmentId)) ?? [];
+    const agents =
+      source.kind === "scan"
+        ? [source.instanceId]
+        : held.filter((provider) => provider.enabled).map((provider) => provider.instanceId);
+    const replies: FolderReply[] = [];
+    // One agent at a time, so a Space keeps to its one question.
+    for (const instanceId of agents) {
+      deadline.throwIfAborted();
+      const scanned = await runAtomCommand(
+        appAtomRegistry,
+        serverEnvironment.refreshProviders,
+        { environmentId, input: { instanceId, cwd, fresh } },
+        { reportFailure: false },
+      );
+      if (scanned._tag === "Failure") return AsyncResult.failure(scanned.cause);
+      replies.push({
+        instanceId,
+        held: held.find((provider) => provider.instanceId === instanceId),
+        reply: scanned.value.providers.find((provider) => provider.instanceId === instanceId),
+      });
+    }
+    const settings = appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId));
+    const projectId = source.kind === "list" ? (source.input.projectId ?? null) : null;
+    return folderAnswer(cwd, replies, {
+      fresh,
+      disabledSkills:
+        settings === null
+          ? []
+          : resolveProjectSettings(settings, projectId).settings.disabledSkills,
+    });
   },
 });
 
@@ -136,12 +131,8 @@ const skillInputsAtom = Atom.make((get) =>
 
 export function WorkspaceSkills() {
   const providersByEnvironment = useEnvironmentProviders();
-  const plan = skillPlan(
-    useAtomValue(rosterAtom),
-    useProjects(),
-    providersByEnvironment,
-    useServerConfigs(),
-  );
+  const roster = useAtomValue(rosterAtom);
+  const plan = skillPlan(roster, useProjects(), providersByEnvironment, useServerConfigs());
   const keys = plan.sources.map((source) => JSON.stringify(source));
   const keysKey = JSON.stringify(keys);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The queue outlives the page and asks the machines; it learns which Spaces the page shows only from here.
@@ -166,7 +157,7 @@ export function WorkspaceSkills() {
       };
     }),
     providersByEnvironment,
-    plan,
+    { settled: roster.settled, offline: plan.offline },
   );
   const { sorts, filters } = useListPrefs();
   const agents = [

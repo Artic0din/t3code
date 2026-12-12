@@ -4,6 +4,7 @@ import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/stat
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type {
   AgentToolsList,
+  AgentToolsSkill,
   EnvironmentId,
   ProjectId,
   ProviderInstanceId,
@@ -104,26 +105,57 @@ export function skillPlan(
   return { sources, pending, offline };
 }
 
-/** A finished folder scan's skills, shaped like a `tools.list` answer. */
-export function scanAnswer(
-  source: Extract<SkillSource, { kind: "scan" }>,
-  provider: ServerProvider | undefined,
-  disabledSkills: ReadonlyArray<string>,
+/** One agent's scan of a folder: the agent as the page held it before asking, and its reply. */
+export interface FolderReply {
+  readonly instanceId: ProviderInstanceId;
+  readonly held: ServerProvider | undefined;
+  readonly reply: ServerProvider | undefined;
+}
+
+const folderScan = (provider: ServerProvider | undefined, cwd: string) =>
+  provider?.workspaceSnapshots?.find((snapshot) => snapshot.cwd === cwd);
+
+/**
+ * A folder's skills from each agent's reply, shaped like a `tools.list` answer: the agent's scan
+ * of the folder, or its machine skills when it scans none. It fails when an agent has no scan of
+ * its own, or after a rescan when one is no newer than the server's stamps the page held.
+ */
+export function folderAnswer(
+  cwd: string,
+  replies: ReadonlyArray<FolderReply>,
+  options: { readonly fresh: boolean; readonly disabledSkills: ReadonlyArray<string> },
 ): AsyncResult.AsyncResult<AgentToolsList, unknown> {
-  const snapshot = provider?.workspaceSnapshots?.find(({ cwd }) => cwd === source.cwd);
-  if (snapshot === undefined) return AsyncResult.fail(new Error(`Couldn't scan ${source.cwd}.`));
-  return AsyncResult.success({
-    mcpServers: [],
-    skills: snapshot.skills
-      .filter((skill) => skill.enabled && !inHiddenFolder(skill.path))
-      .map((skill) => ({
+  const skills: AgentToolsSkill[] = [];
+  for (const { instanceId, held, reply } of replies) {
+    const scan = folderScan(reply, cwd);
+    // The server's stand-in for a folder it could not scan: the machine's list, at its check.
+    const standIn = scan?.slashCommandsPending === true && scan.checkedAt === reply?.checkedAt;
+    if (reply === undefined || standIn) return AsyncResult.fail(new Error(`Couldn't scan ${cwd}.`));
+    if (options.fresh && scan !== undefined) {
+      // Server stamps only, so no two clocks are compared.
+      const scannedAt = Date.parse(scan.checkedAt);
+      const before = [held?.checkedAt, folderScan(held, cwd)?.checkedAt];
+      if (before.some((stamp) => stamp !== undefined && Date.parse(stamp) >= scannedAt)) {
+        return AsyncResult.fail(new Error(`Couldn't rescan ${cwd}.`));
+      }
+    }
+    const found =
+      scan === undefined
+        ? (held?.skills ?? [])
+        : scan.skills.filter((skill) => !inHiddenFolder(skill.path));
+    for (const skill of found) {
+      if (!skill.enabled) continue;
+      const enabled = !isSkillDisabled(options.disabledSkills, skill.name);
+      skills.push({
         name: skill.name,
         ...(skill.description === undefined ? {} : { description: skill.description }),
-        providers: [source.instanceId],
-        settingsEnabled: true,
-        enabled: !isSkillDisabled(disabledSkills, skill.name),
-      })),
-  });
+        providers: [instanceId],
+        settingsEnabled: enabled,
+        enabled,
+      });
+    }
+  }
+  return AsyncResult.success({ mcpServers: [], skills });
 }
 
 export interface SkillAnswer {
@@ -162,11 +194,14 @@ const skillAgent = (id: string, label: string): SkillAgent => ({
 export const byAgent = (a: SkillAgent, b: SkillAgent) =>
   byName(a.label, b.label) || byName(a.key, b.key);
 
-/** The skills an enabled agent on some machine can load, once each, by name. */
+/**
+ * The skills an enabled agent on some machine can load, once each, by name. A live machine whose
+ * config is missing loads through its sources, which fail if it never comes.
+ */
 export function skillsView(
   answers: ReadonlyArray<SkillAnswer>,
   providersByEnvironment: ReadonlyMap<EnvironmentId, ReadonlyArray<ServerProvider>>,
-  plan: Pick<SkillPlan, "pending" | "offline">,
+  roster: Pick<SkillRoster, "settled"> & Pick<SkillPlan, "offline">,
 ) {
   const skills = new Map<
     string,
@@ -202,9 +237,9 @@ export function skillsView(
       .toSorted((a, b) => byName(a.name, b.name)),
     // A refresh that keeps its old answer is still loading.
     loading:
-      plan.pending || answers.some(({ result }) => result._tag === "Initial" || result.waiting),
+      !roster.settled || answers.some(({ result }) => result._tag === "Initial" || result.waiting),
     failed:
-      plan.offline > 0 ||
+      roster.offline > 0 ||
       answers.some(({ result }) => result._tag === "Failure" && !result.waiting),
   };
 }
