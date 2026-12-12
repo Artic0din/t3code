@@ -93,6 +93,8 @@ export function createSpaceGroups(deps: {
   let groups = derive();
   let syncing: Promise<Outcome> | undefined;
   let outcome: Outcome = "again";
+  /** A feed answered with groups, so a Space move has somewhere to be written. */
+  let hasFeed = false;
   /** The feed lost every group, and the saved ones are not back on it yet. */
   let wasReset = false;
 
@@ -169,9 +171,13 @@ export function createSpaceGroups(deps: {
   async function run(): Promise<Outcome> {
     try {
       const read = await send();
-      if (read.status === 404 || (read.status === 200 && read.value === null)) return "off";
+      if (read.status === 404 || (read.status === 200 && read.value === null)) {
+        hasFeed = false;
+        return "off";
+      }
       const found = read.status === 200 ? Option.getOrNull(decodeStored(read.value)) : null;
       if (!found) return failure(read.status);
+      hasFeed = true;
       let { revision } = found;
       take(found);
       // Each conflict is another machine's edit landing first, so a few settle it.
@@ -199,6 +205,8 @@ export function createSpaceGroups(deps: {
   return {
     read: () => groups,
     /** Why some groups are only here so far, or null once the server has them all. */
+    /** Whether Spaces can be moved: only a feed keeps their order, and moves are never queued. */
+    canMove: () => hasFeed,
     unsent: () => {
       if (!isUnsent()) return null;
       return outcome === "done" ? "again" : outcome;

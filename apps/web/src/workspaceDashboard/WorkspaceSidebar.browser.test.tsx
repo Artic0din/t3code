@@ -118,6 +118,7 @@ async function openApp({
   decisions = [],
   settings = {},
   projects,
+  feed = true,
 }: {
   readonly threads?: readonly EnvironmentThreadShell[];
   readonly path?: string;
@@ -128,6 +129,8 @@ async function openApp({
   readonly decisions?: readonly Record<string, unknown>[];
   readonly settings?: Partial<typeof DEFAULT_CLIENT_SETTINGS>;
   readonly projects?: readonly (typeof atlas)[];
+  /** False: this app has no groups feed, as by default. */
+  readonly feed?: boolean;
 }) {
   const before = { width: window.innerWidth, height: window.innerHeight };
   await page.viewport(width, 800);
@@ -143,7 +146,10 @@ async function openApp({
   });
   await serve(threads, 0, projects);
   const environment = installFakeEnvironment([], { acceptCommands: true, holdCommand: hold });
-  const feeds = { groups, fault: null as null | "offline" | "read-only" | 403 | 404 };
+  const feeds = {
+    groups,
+    fault: (feed ? null : 404) as null | "offline" | "read-only" | 403 | 404,
+  };
   const otherFetch = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
     const { pathname } = new URL(
@@ -475,6 +481,23 @@ it("moves a Space in its group from the keyboard and by a drag that ends on a li
   await drag("Atlas", "Cobalt", "drop");
   await vi.waitFor(() => expect(order()).toEqual(["Cobalt", "Atlas", "Borealis"]));
   await vi.waitFor(() => expect(stored()).toEqual([key("atlas"), key("borealis"), key("cobalt")]));
+});
+
+it("offers no Space moves without a groups feed, which alone could keep them", async () => {
+  await using app = await openApp({ feed: false });
+  await act(async () => {
+    const clients = spaceGroups.create("Clients");
+    spaceGroups.assign([`${ENVIRONMENT_ID}:borealis`], clients);
+    spaceGroups.assign([`${ENVIRONMENT_ID}:atlas`], clients);
+    await spaceGroups.sync();
+  });
+  const clients = app.section("Spaces").getByRole("list", { name: "Clients" });
+  await expect.element(clients.getByRole("link", { name: "Atlas" })).toBeVisible();
+  (clients.getByRole("link", { name: "Borealis" }).element() as HTMLElement).focus();
+  await userEvent.keyboard("{Shift>}{F10}{/Shift}");
+  await expect.element(page.getByRole("menuitem", { name: "New thread" })).toBeVisible();
+  await expect.element(page.getByRole("menuitem", { name: "Move down" })).not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
 });
 
 it("says when group edits are only on this machine, and only then", async () => {

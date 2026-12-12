@@ -25,6 +25,8 @@ export const useFriday = () => useSyncExternalStore(friday.subscribe, friday.rea
 export const useUnsentGroupEdits = () =>
   useSyncExternalStore(spaceGroups.subscribe, spaceGroups.unsent);
 export const useSpaceGroups = () => useSyncExternalStore(spaceGroups.subscribe, spaceGroups.read);
+export const useCanMoveSpaces = () =>
+  useSyncExternalStore(spaceGroups.subscribe, spaceGroups.canMove);
 export const listPrefs = createListPrefs(localStorage);
 export const useListPrefs = () => useSyncExternalStore(listPrefs.subscribe, listPrefs.read);
 

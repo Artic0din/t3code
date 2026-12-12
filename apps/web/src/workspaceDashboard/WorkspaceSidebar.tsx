@@ -67,7 +67,13 @@ import { useThreadSelection } from "./useThreadSelection";
 import { useThreadShortcuts, type SidebarRow } from "./useThreadShortcuts";
 import { useWorkspace } from "./useWorkspace";
 import { fridayComposerId, useWorkspaceDraft } from "./useWorkspaceDraft";
-import { useFriday, useListPrefs, useSpaceGroups, useWorkspaceSync } from "./workspaceSync";
+import {
+  useCanMoveSpaces,
+  useFriday,
+  useListPrefs,
+  useSpaceGroups,
+  useWorkspaceSync,
+} from "./workspaceSync";
 
 const NO_TITLES: readonly string[] = [];
 
@@ -200,6 +206,7 @@ function RailSections({ routeReveal }: { readonly routeReveal: SidebarRouteRevea
   const open = useOpenThread(useQuietThreadShells());
   const recents = useRecents(workspace.spaces, requests, open.rowKey);
   const { sorts, filters } = useListPrefs();
+  const canMoveSpaces = useCanMoveSpaces();
   const { draftIds } = useSidebarDrafts(null, open.draftId, useDraftTerminalLabels());
   // Only a name sort or a text filter reads draft titles, so only then does typing in a draft
   // repaint the sidebar.
@@ -289,7 +296,9 @@ function RailSections({ routeReveal }: { readonly routeReveal: SidebarRouteRevea
         >
           <SidebarSpaces
             groups={groups}
-            canOrderSpaces={sorts.spaces === "manual" && !isFiltering(filters.spaces)}
+            canOrderSpaces={
+              canMoveSpaces && sorts.spaces === "manual" && !isFiltering(filters.spaces)
+            }
             canOrderGroups={sorts.groups === "manual" && !isFiltering(filters.spaces)}
             naming={naming}
             setNaming={setNaming}
