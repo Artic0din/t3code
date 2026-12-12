@@ -210,7 +210,7 @@ it("lists personal Claude skills on a machine with no Space", async () => {
   expect(skillNames()).toEqual(["personal-notes"]);
 });
 
-it("asks a machine about two Spaces at a time, on first load and on refresh", async () => {
+it("asks a machine about two Spaces at a time, on first load, on a change and on Refresh", async () => {
   let open = 0;
   const empty: AgentToolsList = { mcpServers: [], skills: [] };
   const asked: Array<{
@@ -235,6 +235,14 @@ it("asks a machine about two Spaces at a time, on first load and on refresh", as
         }),
     ),
   );
+  const scans: unknown[] = [];
+  using _scans = answerRpc(
+    WS_METHODS.serverRefreshProviders,
+    ({ instanceId, cwd, fresh }: { instanceId?: string; cwd?: string; fresh?: boolean }) => {
+      scans.push({ instanceId, cwd, fresh });
+      return Effect.succeed({ providers: [] });
+    },
+  );
   await using app = await openSkills();
   await serve(["cygnus", "deneb", "electra"].map((id) => project(id, ENVIRONMENT_ID)));
   await vi.waitFor(() => expect(asked).toHaveLength(2));
@@ -253,14 +261,16 @@ it("asks a machine about two Spaces at a time, on first load and on refresh", as
     }),
   );
   await expect.element(app.main.getByText("Listed before the others answer")).toBeVisible();
-  // A partial list must not look complete.
-  await expect.element(app.main.getByText("Loading skills")).toBeVisible();
+  // A partial list must not look complete, but its rows need no blocking label.
+  const refresh = app.main.getByRole("button", { name: "Refresh skills" });
+  await expect.element(refresh).toHaveAttribute("aria-busy", "true");
+  await expect.element(app.main.getByText("Loading skills")).not.toBeInTheDocument();
   await vi.waitFor(() => expect(asked).toHaveLength(3));
   await act(() => {
     asked[1]!.answer(empty);
     asked[2]!.answer(empty);
   });
-  await expect.element(app.main.getByText("Loading skills")).not.toBeInTheDocument();
+  await expect.element(refresh).toHaveAttribute("aria-busy", "false");
 
   // A settings change refreshes every Space's list, still two at a time.
   await vi.waitFor(() => expect(pushedConfig.last).not.toBeNull());
@@ -277,4 +287,26 @@ it("asks a machine about two Spaces at a time, on first load and on refresh", as
   expect(asked.map((question) => question.open)).toEqual([0, 1, 1, 0, 1, 1]);
   expect(new Set(asked.map((question) => question.projectId)).size).toBe(3);
   expect(new Set(asked.slice(3).map((question) => question.projectId)).size).toBe(3);
+  await act(() => {
+    asked[4]!.answer(empty);
+    asked[5]!.answer(empty);
+  });
+  await expect.element(refresh).toHaveAttribute("aria-busy", "false");
+
+  // Refresh rescans each Space's folder past the machine's cache, then lists it, two at a time.
+  expect(scans).toEqual([]);
+  await refresh.click();
+  await vi.waitFor(() => expect(asked).toHaveLength(8));
+  await expect.element(refresh).toHaveAttribute("aria-busy", "true");
+  await act(() => asked[6]!.answer(empty));
+  await vi.waitFor(() => expect(asked).toHaveLength(9));
+  expect(asked.slice(6).map((question) => question.open)).toEqual([0, 1, 1]);
+  expect(new Set(asked.slice(6).map((question) => question.projectId)).size).toBe(3);
+  expect(scans).toEqual(
+    asked.slice(6).map(({ projectId }) => ({
+      instanceId: CODEX_PROVIDER.instanceId,
+      cwd: `/workspace/${projectId}`,
+      fresh: true,
+    })),
+  );
 });

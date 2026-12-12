@@ -2,11 +2,14 @@
 import { useAtomValue } from "@effect/atom-react";
 import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { WS_METHODS, type AgentToolsList } from "@t3tools/contracts";
+import { AgentToolsList, WS_METHODS } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
+import * as Schema from "effect/Schema";
 import { useEffect, useSyncExternalStore } from "react";
 
+import { Button } from "../components/ui/button";
+import { RefreshIcon } from "../components/ui/refresh-icon";
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -48,27 +51,57 @@ const listTools = createEnvironmentRpcCommand(connectionAtomRuntime, {
 // A Space's `tools.list` scans its folder once per agent, so a machine works on two at a time.
 const skillQueue = createSkillQueue<AgentToolsList>({
   cap: 2,
-  staleMs: 5 * 60_000,
   // Outlasts the server's 25 s Claude workspace probe so a slow start still lands.
   // shortcut: a T3CODE_CLAUDE_PROBE_TIMEOUT_MS override above 40 s outlasts this; raise it if one is set.
   timeoutMs: 40_000,
+  // Folder skills change with no signal unless the agent reports a rescan, so an hour bounds it.
+  maxAgeMs: 60 * 60_000,
   machineOf: (key) => (JSON.parse(key) as SkillSource).environmentId,
-  now: () => Date.now(),
-  async ask(key) {
+  cache: {
+    storage: () => localStorage,
+    name: "t3code:workspace-skills",
+    version: 1,
+    // Each Space's answer repeats its machine's skills; this leaves most of the app's storage free.
+    budget: 1_000_000,
+    decode: Schema.decodeUnknownOption(AgentToolsList),
+  },
+  async ask(key, fresh) {
     const source = JSON.parse(key) as SkillSource;
     const { environmentId } = source;
     if (source.kind === "list") {
-      return runAtomCommand(
+      const { cwd } = source;
+      if (fresh && cwd !== undefined) {
+        // `tools.list` reuses a folder scan up to five minutes old; Refresh rescans it first.
+        const providers =
+          appAtomRegistry.get(serverEnvironment.providersValueAtom(environmentId)) ?? [];
+        const scans = await Promise.all(
+          providers
+            .filter((provider) => provider.enabled)
+            .map(({ instanceId }) =>
+              runAtomCommand(
+                appAtomRegistry,
+                serverEnvironment.refreshProviders,
+                { environmentId, input: { instanceId, cwd, fresh: true } },
+                { reportFailure: false },
+              ),
+            ),
+        );
+        const failed = scans.find(AsyncResult.isFailure);
+        if (failed !== undefined) return AsyncResult.failure(failed.cause);
+      }
+      const listed = await runAtomCommand(
         appAtomRegistry,
         listTools,
         { environmentId, input: source.input },
         { reportFailure: false },
       );
+      // Only skills show here, so the stored answer keeps only them.
+      return AsyncResult.map(listed, ({ skills }) => ({ mcpServers: [], skills }));
     }
     const scanned = await runAtomCommand(
       appAtomRegistry,
       serverEnvironment.refreshProviders,
-      { environmentId, input: { instanceId: source.instanceId, cwd: source.cwd } },
+      { environmentId, input: { instanceId: source.instanceId, cwd: source.cwd, fresh } },
       { reportFailure: false },
     );
     if (scanned._tag === "Failure") return AsyncResult.failure(scanned.cause);
@@ -101,7 +134,10 @@ export function WorkspaceSkills() {
   const keys = plan.sources.map((source) => JSON.stringify(source));
   const keysKey = JSON.stringify(keys);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The queue outlives the page and asks the machines; it learns which Spaces the page shows only from here.
-  useEffect(() => skillQueue.plan(JSON.parse(keysKey) as string[]), [keysKey]);
+  useEffect(
+    () => skillQueue.plan(JSON.parse(keysKey) as string[], { complete: !plan.pending }),
+    [keysKey, plan.pending],
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Leaving the page drops the questions still waiting; ones already asked count until they answer.
   useEffect(() => () => skillQueue.plan([]), []);
   const inputs = useAtomValue(skillInputsAtom);
@@ -140,15 +176,27 @@ export function WorkspaceSkills() {
       <div data-spaces="">
         <div data-space-title="">
           <h1>Skills</h1>
-          <ListMenu
-            list="Skills"
-            filter={filter}
-            onFilter={(next) => listPrefs.filter("skills", next)}
-            statuses={[["all", "All"], ...agents.map(({ key, label }) => [key, label] as const)]}
-            sorts={[{ list: "skills", label: "Sort" }]}
-          />
+          <span className="flex items-center gap-1">
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label="Refresh skills"
+              aria-busy={loading}
+              onClick={skillQueue.refresh}
+            >
+              <RefreshIcon refreshing={loading} />
+            </Button>
+            <ListMenu
+              list="Skills"
+              filter={filter}
+              onFilter={(next) => listPrefs.filter("skills", next)}
+              statuses={[["all", "All"], ...agents.map(({ key, label }) => [key, label] as const)]}
+              sorts={[{ list: "skills", label: "Sort" }]}
+            />
+          </span>
         </div>
-        {loading ? (
+        {/* Rows already showing stay while a rescan runs; Refresh shows it is busy. */}
+        {loading && skills.length === 0 ? (
           <p role="status" className="text-muted-foreground">
             Loading skills
           </p>
