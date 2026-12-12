@@ -294,14 +294,19 @@
   gap: 6px;
   pointer-events: none;
 }
-[data-home-rail-action] > button {
+[data-home-rail-action] > :is(button, [data-home-rail-reveal]) {
   pointer-events: auto;
+}
+[data-home-rail-reveal] {
+  display: flex;
 }
 [data-home-rail-section] + [data-home-rail-section] > [data-home-rail-action] {
   inset-block-start: 10px;
 }
 @media (hover: hover) {
-  [data-home-rail-section]:not(:hover, :focus-within) > [data-home-rail-action] > button {
+  [data-home-rail-section]:not(:hover, :focus-within)
+    > [data-home-rail-action]
+    > :is(button, [data-home-rail-reveal]:not([data-filtering], :has([data-popup-open]))) {
     opacity: 0;
   }
 }
@@ -428,4 +433,8 @@
 [data-home-rail-space]:has(> [data-home-rail-space-overview][data-status="active"])
   > [data-home-attention-dot] {
   opacity: 0;
+}
+[data-home-space-group] li[data-dragging] {
+  position: relative;
+  z-index: 1;
 }

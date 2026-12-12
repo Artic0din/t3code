@@ -1,6 +1,5 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Workspace dashboard copy is English-only. */
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 import { Link } from "@tanstack/react-router";
@@ -9,41 +8,43 @@ import { useState } from "react";
 
 import { JumpHintBadge } from "../components/sidebar/SidebarThreadRow";
 import { useThreadIntentPrefetch } from "../components/sidebar/useThreadIntentPrefetch";
+import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useComposerDraftStore, type DraftId } from "../composerDraftStore";
 import { discardComposerDraft } from "../lib/discardComposerDraft";
 import { buildDraftThreadRouteParams, buildThreadRouteParams } from "../threadRoutes";
 import { InlineName } from "./InlineName";
 import { useRenameThread, useThreadMenu } from "./ThreadMenu";
-import { draftRowKey } from "./useOpenThread";
 
 type RevealRow = (row: HTMLElement | null, key: string) => (() => void) | undefined;
 
+/** One row of Recents: a chat, or a draft not sent yet. */
+export type RecentRow = { readonly key: string; readonly title: string } & (
+  | {
+      readonly thread: EnvironmentThreadShell;
+      readonly ref: ScopedThreadRef;
+      readonly draftId: null;
+    }
+  | { readonly thread: null; readonly ref: null; readonly draftId: DraftId }
+);
+
+export const draftTitle = (prompt: string) =>
+  composerFileLinksToPlainText(prompt).trim().split("\n", 1)[0] || "New chat";
+
 export function SidebarRecents({
-  threads,
-  draftIds,
+  rows,
   openKey,
   jumpLabels,
   revealRow,
 }: {
-  readonly threads: readonly EnvironmentThreadShell[];
-  readonly draftIds: readonly DraftId[];
+  readonly rows: readonly RecentRow[];
   readonly openKey: string | null;
   readonly jumpLabels: ReadonlyMap<string, string>;
   readonly revealRow: RevealRow;
 }) {
   return (
     <ul>
-      {draftIds.map((draftId) => (
-        <DraftRow
-          key={draftId}
-          draftId={draftId}
-          isOpen={draftRowKey(draftId) === openKey}
-          jumpLabel={jumpLabels.get(draftRowKey(draftId))}
-        />
-      ))}
-      {threads.map((thread) => {
-        const key = threadKey(scopeThreadRef(thread.environmentId, thread.id));
-        return (
+      {rows.map(({ key, thread, draftId }) =>
+        thread ? (
           <RecentRow
             key={key}
             rowKey={key}
@@ -52,8 +53,15 @@ export function SidebarRecents({
             jumpLabel={jumpLabels.get(key)}
             revealRow={revealRow}
           />
-        );
-      })}
+        ) : (
+          <DraftRow
+            key={key}
+            draftId={draftId}
+            isOpen={key === openKey}
+            jumpLabel={jumpLabels.get(key)}
+          />
+        ),
+      )}
     </ul>
   );
 }
@@ -123,7 +131,7 @@ function DraftRow({
   readonly jumpLabel: string | undefined;
 }) {
   const prompt = useComposerDraftStore((store) => store.draftsByThreadKey[draftId]?.prompt ?? "");
-  const title = composerFileLinksToPlainText(prompt).trim().split("\n", 1)[0] || "New chat";
+  const title = draftTitle(prompt);
   return (
     <li data-home-recent="" data-open={isOpen || undefined}>
       <Link

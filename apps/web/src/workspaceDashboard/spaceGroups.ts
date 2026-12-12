@@ -42,6 +42,8 @@ const STORAGE_KEY = "t3code:workspace-space-groups:v1";
 const decodeStored = Schema.decodeUnknownOption(stored);
 const decodeLocal = Schema.decodeUnknownOption(Schema.fromJsonString(local));
 const decodeConflict = Schema.decodeUnknownOption(Schema.Struct({ current: stored }));
+const sameOrder = (left: readonly string[] | undefined, right: readonly string[]) =>
+  left !== undefined && left.join("\n") === right.join("\n");
 
 function applyChange(groups: readonly SpaceGroup[], change: Change): readonly SpaceGroup[] {
   const here = change.group === null ? -1 : groups.findIndex(({ id }) => id === change.group);
@@ -80,21 +82,37 @@ export function createSpaceGroups(deps: {
   readonly request: (url: string, init?: RequestInit) => Promise<Response>;
   readonly newId: () => string;
   readonly onEdit?: () => void;
+  /** A Space move did not reach the feed, so the feed's order is back on screen. */
+  readonly onMoveLost?: () => void;
 }) {
   const listeners = new Set<() => void>();
   let isSaved = true;
   let state = load();
+  /** The order a Space move is writing, shown until the feed answers. Never saved or sent again. */
+  let moving: SpaceGroup | null = null;
   let groups = derive();
   let syncing: Promise<Outcome> | undefined;
   let outcome: Outcome = "again";
+  /** A feed answered with groups, so a Space move has somewhere to be written. */
+  let hasFeed = false;
   /** The feed lost every group, and the saved ones are not back on it yet. */
   let wasReset = false;
 
   function load(): Local {
     return Option.getOrElse(decodeLocal(deps.storage.getItem(STORAGE_KEY)), () => EMPTY);
   }
-  function derive() {
+  /** The feed's last answer with the queued edits on top: all a write may carry. */
+  function edited() {
     return state.edits.reduce((list, { change }) => applyChange(list, change), state.base.groups);
+  }
+  function derive() {
+    const move = moving;
+    if (!move) return edited();
+    return edited().map((group) =>
+      group.id === move.id && sameOrder(group.spaces.toSorted(), move.spaces.toSorted())
+        ? { ...group, spaces: move.spaces }
+        : group,
+    );
   }
   /** Reads what another tab saved, so neither tab drops the other's edits. */
   const latest = () => (isSaved ? load() : state);
@@ -144,30 +162,39 @@ export function createSpaceGroups(deps: {
     });
   }
   const isUnsent = () => wasReset || state.edits.length > 0;
+  /** Takes a saved write's answer; edits it carried are on the feed now. */
+  function saved(found: typeof stored.Type, sent: ReadonlySet<string>) {
+    wasReset = false;
+    update(({ edits }) => ({ base: found, edits: edits.filter(({ id }) => !sent.has(id)) }));
+  }
 
   async function run(): Promise<Outcome> {
     try {
       const read = await send();
-      if (read.status === 404 || (read.status === 200 && read.value === null)) return "off";
+      if (read.status === 404 || (read.status === 200 && read.value === null)) {
+        hasFeed = false;
+        return "off";
+      }
       const found = read.status === 200 ? Option.getOrNull(decodeStored(read.value)) : null;
       if (!found) return failure(read.status);
+      hasFeed = true;
       let { revision } = found;
       take(found);
       // Each conflict is another machine's edit landing first, so a few settle it.
       for (let turn = 0; turn < 5 && isUnsent(); turn += 1) {
         const sent = new Set(state.edits.map(({ id }) => id));
-        const write = await send(JSON.stringify({ ...state.base, revision, groups }));
-        const saved = write.status === 200 ? Option.getOrNull(decodeStored(write.value)) : null;
+        const write = await send(JSON.stringify({ ...state.base, revision, groups: edited() }));
+        const done = write.status === 200 ? Option.getOrNull(decodeStored(write.value)) : null;
         const conflict =
           write.status === 409 ? Option.getOrNull(decodeConflict(write.value)) : null;
-        if (saved) {
-          wasReset = false;
-          update(({ edits }) => ({ base: saved, edits: edits.filter(({ id }) => !sent.has(id)) }));
-          ({ revision } = saved);
-        } else if (conflict) {
+        if (done) {
+          saved(done, sent);
+          ({ revision } = done);
+        } else {
+          if (!conflict) return failure(write.status);
           take(conflict.current);
           ({ revision } = conflict.current);
-        } else return failure(write.status);
+        }
       }
       return isUnsent() ? "again" : "done";
     } catch {
@@ -178,6 +205,8 @@ export function createSpaceGroups(deps: {
   return {
     read: () => groups,
     /** Why some groups are only here so far, or null once the server has them all. */
+    /** Whether Spaces can be moved: only a feed keeps their order, and moves are never queued. */
+    canMove: () => hasFeed,
     unsent: () => {
       if (!isUnsent()) return null;
       return outcome === "done" ? "again" : outcome;
@@ -216,6 +245,41 @@ export function createSpaceGroups(deps: {
       const at = groups.findIndex(({ id }) => id === group);
       if (group === null || at === -1 || !groups[at + by]) return;
       add({ type: "move", group, before: groups[by === -1 ? at - 1 : at + 2]?.id ?? null });
+    },
+    /**
+     * Puts a Space where another of its group is: before it when it was above, else after it.
+     * The feed gives no receipt for a write, so a move is written once and never replayed: when
+     * it can't be confirmed, the feed's order comes back and `onMoveLost` says so.
+     */
+    async place(space: readonly string[], onto: readonly string[]) {
+      const entryOf = (names: readonly string[]) =>
+        groups.flatMap((group) => group.spaces.filter((entry) => names.includes(entry)))[0];
+      const [from, to] = [entryOf(space), entryOf(onto)];
+      const group = groups.find((each) => from !== undefined && each.spaces.includes(from));
+      if (!group || from === undefined || to === undefined || from === to) return;
+      if (!group.spaces.includes(to)) return;
+      const rest = group.spaces.filter((entry) => entry !== from);
+      const at = rest.indexOf(to) + (group.spaces.indexOf(from) < group.spaces.indexOf(to) ? 1 : 0);
+      const move = { ...group, spaces: rest.toSpliced(at, 0, from) };
+      const sent = new Set(state.edits.map(({ id }) => id));
+      const body = edited().map((each) => (each.id === move.id ? move : each));
+      moving = move;
+      groups = derive();
+      notify();
+      // Any answer but a saved one can't say whether the write landed, so the feed decides.
+      const answer = async (write?: string) => {
+        const reply = await send(write).catch(() => null);
+        return reply?.status === 200 ? Option.getOrNull(decodeStored(reply.value)) : null;
+      };
+      const done = await answer(JSON.stringify({ ...state.base, groups: body }));
+      if (done) saved(done, sent);
+      const found = done ?? (await answer());
+      if (found && !done) take(found);
+      const landed = sameOrder(found?.groups.find(({ id }) => id === move.id)?.spaces, move.spaces);
+      if (moving === move) moving = null;
+      groups = derive();
+      notify();
+      if (!landed) deps.onMoveLost?.();
     },
     /** `spaces` is every name one Space goes by; the first is kept. */
     assign(spaces: readonly [string, ...string[]], group: string | null) {

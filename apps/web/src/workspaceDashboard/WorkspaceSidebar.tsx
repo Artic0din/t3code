@@ -19,6 +19,7 @@ import {
   ZapIcon,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
+import { useShallow } from "zustand/react/shallow";
 
 import { openCommandPalette } from "../commandPaletteBus";
 import { useThreadJumpHintsVisible } from "../components/Sidebar.logic";
@@ -32,6 +33,7 @@ import {
   SidebarUpdatePill,
 } from "../components/sidebar/SidebarUpdatePill";
 import { useActiveRowReveal, type SidebarRouteReveal } from "../components/sidebar/routeReveal";
+import { useComposerDraftStore } from "../composerDraftStore";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import {
   SidebarContent,
@@ -50,10 +52,12 @@ import { useThreadSelectionStore } from "../threadSelectionStore";
 import { CompactTime } from "./CompactTime";
 import { decisionAnchor } from "./decisionQueue";
 import { everyChatListKnownAtom } from "./everyChatListKnown";
-import { groupSpaces } from "./groupSpaces";
+import { filterSpaces, groupSpaces } from "./groupSpaces";
+import { ListMenu } from "./ListMenu";
 import { spaceShows, type Space } from "./model";
 import { requestAnchor } from "./RequestQueue";
-import { SidebarRecents } from "./SidebarRecents";
+import { draftTitle, SidebarRecents, type RecentRow } from "./SidebarRecents";
+import { arrangeRecents, isFiltering } from "./sidebarLists";
 import { GroupSync, SidebarSpaces, type Naming } from "./SidebarSpaces";
 import { ThreadMenuProvider, useThreadMenu } from "./ThreadMenu";
 import { useNeedsMe, type NeedsMeRequest } from "./useNeedsMe";
@@ -63,7 +67,15 @@ import { useThreadSelection } from "./useThreadSelection";
 import { useThreadShortcuts, type SidebarRow } from "./useThreadShortcuts";
 import { useWorkspace } from "./useWorkspace";
 import { fridayComposerId, useWorkspaceDraft } from "./useWorkspaceDraft";
-import { useFriday, useSpaceGroups, useWorkspaceSync } from "./workspaceSync";
+import {
+  useCanMoveSpaces,
+  useFriday,
+  useListPrefs,
+  useSpaceGroups,
+  useWorkspaceSync,
+} from "./workspaceSync";
+
+const NO_TITLES: readonly string[] = [];
 
 /** The dashboard's own sidebar, in place of T3's thread list. */
 export function WorkspaceSidebar({ routeReveal }: { readonly routeReveal: SidebarRouteReveal }) {
@@ -193,17 +205,47 @@ function RailSections({ routeReveal }: { readonly routeReveal: SidebarRouteRevea
   const { requests } = needsMe.listed;
   const open = useOpenThread(useQuietThreadShells());
   const recents = useRecents(workspace.spaces, requests, open.rowKey);
+  const { sorts, filters } = useListPrefs();
+  const canMoveSpaces = useCanMoveSpaces();
   const { draftIds } = useSidebarDrafts(null, open.draftId, useDraftTerminalLabels());
-  const groups = groupSpaces(workspace.spaces, useSpaceGroups());
+  // Only a name sort or a text filter reads draft titles, so only then does typing in a draft
+  // repaint the sidebar.
+  const readsTitles = sorts.recents === "name" || !!filters.recents.text.trim();
+  const draftTitles = useComposerDraftStore(
+    useShallow((store) =>
+      readsTitles
+        ? draftIds.map((id) => draftTitle(store.draftsByThreadKey[id]?.prompt ?? ""))
+        : NO_TITLES,
+    ),
+  );
+  const groups = filterSpaces(
+    groupSpaces(workspace.spaces, useSpaceGroups(), sorts),
+    filters.spaces,
+  );
   const [naming, setNaming] = useState<Naming | null>(null);
 
-  const recentRefs = recents.threads.map(({ environmentId, id }) =>
-    scopeThreadRef(environmentId, id),
+  const threadRow = (thread: RecentRow["thread"] & {}) => {
+    const ref = scopeThreadRef(thread.environmentId, thread.id);
+    return { key: threadKey(ref), title: thread.title, thread, ref, draftId: null };
+  };
+  const recentList = arrangeRecents<RecentRow>(
+    {
+      drafts: draftIds.map((draftId, index) => ({
+        key: draftRowKey(draftId),
+        title: draftTitles[index] ?? "",
+        thread: null,
+        ref: null,
+        draftId,
+      })),
+      threads: recents.threads.map(threadRow),
+      waiting: requests.map(({ thread }) => threadRow(thread)),
+    },
+    sorts.recents,
+    filters.recents,
   );
-  const recentRows: SidebarRow[] = [
-    ...draftIds.map((draftId) => ({ key: draftRowKey(draftId), draftId })),
-    ...recentRefs.map((ref) => ({ key: threadKey(ref), ref })),
-  ];
+  const recentRows: SidebarRow[] = recentList.map(({ key, ref, draftId }) =>
+    ref ? { key, ref } : { key, draftId: draftId! },
+  );
   const rows = new Map<string, SidebarRow>();
   for (const { ref } of [
     ...requests,
@@ -234,6 +276,13 @@ function RailSections({ routeReveal }: { readonly routeReveal: SidebarRouteRevea
           action={
             <>
               <GroupSync />
+              <ListMenu
+                list="Spaces"
+                sorts={[
+                  { list: "spaces", label: "Spaces" },
+                  { list: "groups", label: "Groups" },
+                ]}
+              />
               <button
                 type="button"
                 data-home-rail-icon=""
@@ -245,12 +294,22 @@ function RailSections({ routeReveal }: { readonly routeReveal: SidebarRouteRevea
             </>
           }
         >
-          <SidebarSpaces groups={groups} naming={naming} setNaming={setNaming} />
+          <SidebarSpaces
+            groups={groups}
+            canOrderSpaces={
+              canMoveSpaces && sorts.spaces === "manual" && !isFiltering(filters.spaces)
+            }
+            canOrderGroups={sorts.groups === "manual" && !isFiltering(filters.spaces)}
+            naming={naming}
+            setNaming={setNaming}
+          />
         </RailSection>
-        <RailSection title="Recents">
+        <RailSection
+          title="Recents"
+          action={<ListMenu list="Recents" sorts={[{ list: "recents", label: "Sort" }]} />}
+        >
           <SidebarRecents
-            threads={recents.threads}
-            draftIds={draftIds}
+            rows={recentList}
             openKey={open.rowKey}
             jumpLabels={jumpLabels}
             revealRow={useActiveRowReveal(routeReveal, open.rowKey, open.sentInPlace)}

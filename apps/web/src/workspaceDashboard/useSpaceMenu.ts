@@ -14,8 +14,14 @@ import { groupOf, spaceNames } from "./groupSpaces";
 import type { Space } from "./model";
 import { spaceGroups } from "./workspaceSync";
 
+/** Moves a Space one place in its group, where it can go. */
+export type SpaceMoves = {
+  readonly up: (() => void) | undefined;
+  readonly down: (() => void) | undefined;
+};
+
 /** T3's project menu for a Space with its group, and its actions for the Space's own page. */
-export function useSpaceMenu(space: Space, onNewGroup?: () => void) {
+export function useSpaceMenu(space: Space, onNewGroup?: () => void, moves?: SpaceMoves) {
   const navigate = useNavigate();
   const newThread = useNewThreadHandler();
   const { setOpenMobile } = useSidebar();
@@ -54,7 +60,7 @@ export function useSpaceMenu(space: Space, onNewGroup?: () => void) {
     event.preventDefault();
     const groups = spaceGroups.read();
     const current = groupOf(space, groups);
-    const moves = [
+    const groupMoves = [
       ...groups.map((group) => ({
         id: "group:" + group.id,
         label: group.name,
@@ -74,8 +80,14 @@ export function useSpaceMenu(space: Space, onNewGroup?: () => void) {
                   : { id: "pin", label: "Pin project", icon: "pin" },
               ]
             : []),
-          ...(moves.length > 0
-            ? [{ id: "group", label: "Move to group", icon: "folder", children: moves }]
+          ...(moves
+            ? [
+                { id: "up", label: "Move up", disabled: !moves.up },
+                { id: "down", label: "Move down", disabled: !moves.down },
+              ]
+            : []),
+          ...(groupMoves.length > 0
+            ? [{ id: "group", label: "Move to group", icon: "folder", children: groupMoves }]
             : []),
           { id: "settings", label: "Project settings", icon: "settings" },
         ],
@@ -85,6 +97,8 @@ export function useSpaceMenu(space: Space, onNewGroup?: () => void) {
     );
     if (clicked._tag === "Failure" || !clicked.value) return;
     if (clicked.value === "new-group") return onNewGroup?.();
+    if (clicked.value === "up") return moves?.up?.();
+    if (clicked.value === "down") return moves?.down?.();
     if (clicked.value === "ungroup") return spaceGroups.assign(spaceNames(space), null);
     if (clicked.value.startsWith("group:"))
       return spaceGroups.assign(spaceNames(space), clicked.value.slice("group:".length));

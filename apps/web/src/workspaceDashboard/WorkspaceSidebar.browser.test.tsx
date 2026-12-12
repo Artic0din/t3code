@@ -61,6 +61,7 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
 
 const atlas = project("atlas", ENVIRONMENT_ID, "Atlas");
 const borealis = project("borealis", ENVIRONMENT_ID, "Borealis");
+const cobalt = { ...project("cobalt", ENVIRONMENT_ID, "Cobalt"), pinnedAt: fixtureTime };
 const day = (date: string) => DateTime.makeUnsafe(`2026-01-${date}T00:00:00.000Z`);
 const pinned = { pinnedAt: day("02"), createdAt: day("01") };
 
@@ -68,6 +69,7 @@ const pinned = { pinnedAt: day("02"), createdAt: day("01") };
 const server = {
   sequence: 1_000,
   threads: [] as readonly EnvironmentThreadShell[],
+  projects: [atlas, borealis] as readonly (typeof atlas)[],
   /** Settled threads it counts but leaves out. */
   older: 0,
   queue: null as Queue.Queue<OrchestrationV2ShellStreamItem> | null,
@@ -77,7 +79,7 @@ const snapshot = (): OrchestrationV2ShellStreamItem => ({
   snapshot: {
     schemaVersion: 1,
     snapshotSequence: server.sequence,
-    projects: [atlas, borealis],
+    projects: server.projects,
     threads: server.threads.map((thread) => thread.source),
     archivedThreads: [],
     ...(server.older > 0 && {
@@ -98,8 +100,13 @@ answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribeShell, () =>
     }),
   ),
 );
-async function serve(threads: readonly EnvironmentThreadShell[], older = 0) {
+async function serve(
+  threads: readonly EnvironmentThreadShell[],
+  older = 0,
+  projects: readonly (typeof atlas)[] = [atlas, borealis],
+) {
   server.threads = threads;
+  server.projects = projects;
   server.older = older;
   server.sequence += 1;
   const { queue } = server;
@@ -118,6 +125,8 @@ async function openApp({
   groups = { version: 1, revision: 0, groups: [] },
   decisions = [],
   settings = {},
+  projects,
+  feed = true,
   providers,
 }: {
   readonly threads?: readonly EnvironmentThreadShell[];
@@ -128,6 +137,9 @@ async function openApp({
   readonly groups?: { version: 1; revision: number; groups: readonly SpaceGroup[] };
   readonly decisions?: readonly Record<string, unknown>[];
   readonly settings?: Partial<typeof DEFAULT_CLIENT_SETTINGS>;
+  readonly projects?: readonly (typeof atlas)[];
+  /** False: this app has no groups feed, as by default. */
+  readonly feed?: boolean;
   readonly providers?: ReadonlyArray<unknown>;
 }) {
   const before = { width: window.innerWidth, height: window.innerHeight };
@@ -142,13 +154,16 @@ async function openApp({
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
     ...settings,
   });
-  await serve(threads);
+  await serve(threads, 0, projects);
   const environment = installFakeEnvironment([], {
     acceptCommands: true,
     holdCommand: hold,
     ...(providers && { providers }),
   });
-  const feeds = { groups, fault: null as null | "offline" | "read-only" | 403 | 404 };
+  const feeds = {
+    groups,
+    fault: (feed ? null : 404) as null | "offline" | "read-only" | 403 | 404,
+  };
   const otherFetch = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
     const { pathname } = new URL(
@@ -464,6 +479,110 @@ it("groups Spaces under the owner's names, here and on their other machines", as
     expect(app.feeds.groups.groups.map(({ name }) => name)).toEqual(["Garden"]),
   );
   await expect.element(spaces.getByRole("link", { name: "Atlas" })).toBeVisible();
+});
+
+it("moves a Space in its group from the keyboard and by a drag that ends on a link", async () => {
+  const key = (id: string) => `${ENVIRONMENT_ID}:${id}`;
+  await using app = await openApp({
+    projects: [atlas, borealis, cobalt],
+    groups: {
+      version: 1,
+      revision: 1,
+      groups: [
+        { id: "c", name: "Clients", spaces: [key("borealis"), key("atlas"), key("cobalt")] },
+      ],
+    },
+  });
+  const clients = app.section("Spaces").getByRole("list", { name: "Clients" });
+  const names = ["Atlas", "Borealis", "Cobalt"];
+  const link = (name: string) => clients.getByRole("link", { name }).element() as HTMLElement;
+  const order = () =>
+    clients
+      .getByRole("link", { name: /^(Atlas|Borealis|Cobalt)$/ })
+      .elements()
+      .map((each) => names.find((name) => each.textContent?.endsWith(name)));
+  const stored = () => app.feeds.groups.groups[0]?.spaces;
+  // Cobalt is pinned, so it stays first.
+  await vi.waitFor(() => expect(order()).toEqual(["Cobalt", "Borealis", "Atlas"]));
+
+  link("Atlas").focus();
+  await userEvent.keyboard("{Shift>}{F10}{/Shift}");
+  await expect.element(page.getByRole("menuitem", { name: "Move down" })).toBeDisabled();
+  await page.getByRole("menuitem", { name: "Move up" }).click();
+  await vi.waitFor(() => expect(order()).toEqual(["Cobalt", "Atlas", "Borealis"]));
+  await vi.waitFor(() => expect(stored()).toEqual([key("atlas"), key("borealis"), key("cobalt")]));
+
+  // Drags one Space onto another, then reports whether the click its release makes there would
+  // still open that Space.
+  const pointerId = 7;
+  const drag = async (from: string, onto: string, end: "drop" | "escape") => {
+    // Rows still sliding back from the last drag would be measured mid-slide.
+    await vi.waitFor(() => expect(clients.element().getAnimations({ subtree: true })).toEqual([]));
+    const start = link(from).getBoundingClientRect();
+    const target = link(onto).getBoundingClientRect();
+    const y = target.top > start.top ? target.bottom : target.top;
+    const pointer = (type: string, at: number, on: EventTarget = document) =>
+      on.dispatchEvent(
+        new PointerEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          isPrimary: true,
+          pointerId,
+          clientX: start.left + 8,
+          clientY: at,
+        }),
+      );
+    await act(async () => {
+      pointer("pointerdown", start.top + 4, link(from));
+      pointer("pointermove", start.top + 12);
+    });
+    await act(async () => {
+      pointer("pointermove", y);
+    });
+    await act(async () => {
+      if (end === "drop") pointer("pointerup", y);
+      else document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape" }));
+    });
+    // Added after the drag's own click guard, so it runs after it and sees its verdict.
+    let opened = false;
+    const look = (event: Event) => {
+      opened = !event.defaultPrevented;
+      event.preventDefault();
+    };
+    window.addEventListener("click", look, { capture: true, once: true });
+    link(onto).dispatchEvent(
+      new PointerEvent("click", { bubbles: true, cancelable: true, pointerId }),
+    );
+    return opened;
+  };
+
+  expect(await drag("Atlas", "Borealis", "escape")).toBe(true);
+  expect(order()).toEqual(["Cobalt", "Atlas", "Borealis"]);
+  expect(await drag("Atlas", "Borealis", "drop")).toBe(false);
+  await vi.waitFor(() => expect(order()).toEqual(["Cobalt", "Borealis", "Atlas"]));
+  await vi.waitFor(() => expect(stored()).toEqual([key("borealis"), key("atlas"), key("cobalt")]));
+
+  // A drop on a pinned Space lands among the unpinned ones, not above the pinned Space.
+  await drag("Atlas", "Cobalt", "drop");
+  await vi.waitFor(() => expect(order()).toEqual(["Cobalt", "Atlas", "Borealis"]));
+  await vi.waitFor(() => expect(stored()).toEqual([key("atlas"), key("borealis"), key("cobalt")]));
+});
+
+it("offers no Space moves without a groups feed, which alone could keep them", async () => {
+  await using app = await openApp({ feed: false });
+  await act(async () => {
+    const clients = spaceGroups.create("Clients");
+    spaceGroups.assign([`${ENVIRONMENT_ID}:borealis`], clients);
+    spaceGroups.assign([`${ENVIRONMENT_ID}:atlas`], clients);
+    await spaceGroups.sync();
+  });
+  const clients = app.section("Spaces").getByRole("list", { name: "Clients" });
+  await expect.element(clients.getByRole("link", { name: "Atlas" })).toBeVisible();
+  (clients.getByRole("link", { name: "Borealis" }).element() as HTMLElement).focus();
+  await userEvent.keyboard("{Shift>}{F10}{/Shift}");
+  await expect.element(page.getByRole("menuitem", { name: "New thread" })).toBeVisible();
+  await expect.element(page.getByRole("menuitem", { name: "Move down" })).not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
 });
 
 it("says when group edits are only on this machine, and only then", async () => {
