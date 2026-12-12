@@ -167,11 +167,13 @@ it("fails a machine's waiting sources when its signal does not come in time, and
   expect(shown("a/1")).toBe("a/1 cached");
   // Refresh waits for the signal again, as long.
   queue.refresh();
+  expect([...queue.read().busy]).toEqual(["a/1", "a/2"]);
   await vi.advanceTimersByTimeAsync(20_000);
   expect(asked).toEqual([]);
   expect(queue.read().busy.size).toBe(0);
+  // They kept their turn, and the tap that queued them.
   queue.signal("a", "s1");
-  expect(asked).toEqual(["a/1", "a/2"]);
+  expect(asked).toEqual(["a/2 fresh", "a/1 fresh"]);
   await answer("a/1");
   await answer("a/2");
   expect(shown("a/2")).toBe("a/2");
@@ -293,9 +295,11 @@ it("fails a question at its deadline and tells it to stop, keeping its slot unti
     expect(queue.read().answers.get(key)?._tag).toBe("Failure");
     expect(deadlines.get(key)?.aborted).toBe(true);
   }
-  // Both are still out on the machine, so a/3 waits its turn and is the only one loading.
+  // Both are still out on the machine, so a/3 waits its turn. It has waited as long, so it
+  // shows as failed too.
   expect(asked).toEqual(["a/1", "a/2"]);
-  expect([...queue.read().busy]).toEqual(["a/3"]);
+  expect(queue.read().busy.size).toBe(0);
+  expect(queue.read().answers.get("a/3")?._tag).toBe("Failure");
   // Refresh asks the two again, each only after its own late answer is in.
   queue.refresh();
   expect(asked).toEqual(["a/1", "a/2"]);
@@ -308,6 +312,38 @@ it("fails a question at its deadline and tells it to stop, keeping its slot unti
   expect(asked).toEqual(["a/1", "a/2", "a/3 fresh", "a/1 fresh"]);
   await answer("a/3");
   expect(asked).toEqual(["a/1", "a/2", "a/3 fresh", "a/1 fresh", "a/2 fresh"]);
+});
+
+it("stops loading a refresh waiting behind two late questions at its deadline, and asks it once one answers", async () => {
+  vi.useFakeTimers();
+  const { queue, asked, answer, shown } = setup(await cached(["a/1", "a/2", "a/3"]));
+  queue.plan(["a/1", "a/2", "a/3"]);
+  queue.signal("a", "s1");
+  queue.refresh();
+  expect(asked).toEqual(["a/1 fresh", "a/2 fresh"]);
+  await vi.advanceTimersByTimeAsync(19_999);
+  expect([...queue.read().busy]).toEqual(["a/1", "a/2", "a/3"]);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(queue.read().busy.size).toBe(0);
+  expect(queue.read().answers.get("a/3")?._tag).toBe("Failure");
+  expect(shown("a/3")).toBe("a/3 cached");
+  // The two late questions keep their slots however long they take, and nothing loads meanwhile.
+  await vi.advanceTimersByTimeAsync(20 * 60_000);
+  expect(asked).toEqual(["a/1 fresh", "a/2 fresh"]);
+  expect(queue.read().busy.size).toBe(0);
+  // Another tap gives each a new deadline.
+  queue.refresh();
+  expect([...queue.read().busy]).toEqual(["a/1", "a/2", "a/3"]);
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(queue.read().busy.size).toBe(0);
+  // A late answer frees a slot: a/3 waited longest, so it is asked first, and recovers.
+  await answer("a/1");
+  expect(asked).toEqual(["a/1 fresh", "a/2 fresh", "a/3 fresh"]);
+  expect([...queue.read().busy]).toEqual(["a/3"]);
+  await answer("a/3");
+  expect(queue.read().answers.get("a/3")?._tag).toBe("Success");
+  expect(shown("a/3")).toBe("a/3");
+  expect(asked).toEqual(["a/1 fresh", "a/2 fresh", "a/3 fresh", "a/1 fresh"]);
 });
 
 it("keeps a cached answer's signal when asking it under a new one fails, so it is asked again", async () => {

@@ -372,6 +372,40 @@ it("fails a rescan no newer than the server stamps the page held, whatever the b
   expect(answer(scannedBefore, 4, false)).toEqual([["docx", [codexId], true]]);
 });
 
+it("fails a rescan from before the server's time at the tap, however new to the page", () => {
+  const at = (ms: number) => `2026-01-01T00:00:00.${String(ms).padStart(3, "0")}Z`;
+  // The machine checked at .003; the server scanned the folder at .008 for a `tools.list` the
+  // page saw no stamp of. A failed rescan answers with that scan, at .012.
+  const held = { ...agentOn("codex", { checked: 1 }), checkedAt: at(3) } as ServerProvider;
+  const answer = (scanned: number, since: number) => {
+    const reply = agentOn("codex", { checked: 1, scanned: 1, skills: [folderSkill("docx")] });
+    return skillsOf(
+      folderAnswer(
+        "/srv",
+        [
+          {
+            instanceId: codexId,
+            held,
+            reply: {
+              ...reply,
+              checkedAt: at(12),
+              workspaceSnapshots: reply.workspaceSnapshots!.map((scan) => ({
+                ...scan,
+                checkedAt: at(scanned),
+              })),
+            },
+          },
+        ],
+        { fresh: true, since: at(since), disabledSkills: [] },
+      ),
+    );
+  };
+  expect(answer(8, 10)).toBe("Failure");
+  // A scan from the server's time at the tap on is new, even one that ties the machine's check.
+  expect(answer(10, 10)).toEqual([["docx", [codexId], true]]);
+  expect(answer(3, 3)).toEqual([["docx", [codexId], true]]);
+});
+
 it("changes a machine's refresh signal on a folder rescan, not on a fetched snapshot", () => {
   const settings = { mcpServers: {}, disabledSkills: [], projectSettingsOverrides: {} };
   const claude = { ...provider("claude", "claudeAgent"), skills: [] } as ServerProvider;
@@ -400,4 +434,13 @@ it("changes a machine's refresh signal on a folder rescan, not on a fetched snap
       { ...claude, workspaceSnapshots: [], loadedCatalogDigest: "d1" } as ServerProvider,
     ]),
   ).toBe(before);
+  // A scan fills an agent's skills from its catalog, which its digest already names.
+  const named = { ...claude, catalogDigest: "d1" } as ServerProvider;
+  expect(
+    skillInputs(settings, [
+      { ...named, skills: [folderSkill("docx")], loadedCatalogDigest: "d1" } as ServerProvider,
+    ]),
+  ).toBe(skillInputs(settings, [named]));
+  // With no digest, the skills are all there is to go on.
+  expect(skillInputs(settings, [{ ...claude, skills: [folderSkill("docx")] }])).not.toBe(before);
 });

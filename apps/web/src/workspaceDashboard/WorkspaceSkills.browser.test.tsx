@@ -28,7 +28,7 @@ import {
   installFakeEnvironment,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
-import { act, render } from "../../test/render";
+import { act, fakeTimers, render } from "../../test/render";
 import { project } from "./fixtures.test-support";
 
 // Lets a test send the app a config with changed settings, as the server does after a save.
@@ -104,6 +104,9 @@ answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribeShell, () =>
     }),
   ),
 );
+// The server's clock when the page asks it: after every scan from before a tap, and no later
+// than any scan after one.
+answerRpc(WS_METHODS.serverProbe, () => Effect.succeed({ serverTime: "2999-01-01T00:00:00.000Z" }));
 async function serve(projects: ReadonlyArray<ReturnType<typeof project>>) {
   await vi.waitFor(() => expect(shellStream.queue).not.toBeNull());
   shellStream.sequence += 1;
@@ -357,6 +360,13 @@ it("rescans each agent once per Space on Refresh, and lists the Space from those
     scans.push(instanceId);
     kept.add(instanceId);
   };
+  // The config names each agent's machine catalog by digest; the first scan that asks brings it.
+  const catalog = (instanceId: string) => ({
+    catalogDigest: `${instanceId}-catalog`,
+    skills: [
+      { name: `${instanceId}-machine`, path: `/home/${instanceId}/SKILL.md`, enabled: true },
+    ],
+  });
   using _lists = answerRpc(WS_METHODS.toolsList, ({ projectId }: AgentToolsListInput) => {
     if (projectId !== "lyra") return Effect.succeed({ mcpServers: [], skills: [] });
     lists += 1;
@@ -380,6 +390,7 @@ it("rescans each agent once per Space on Refresh, and lists the Space from those
         providers: [
           {
             ...agent,
+            ...catalog(agent.instanceId),
             workspaceSnapshots: [
               {
                 cwd,
@@ -398,7 +409,11 @@ it("rescans each agent once per Space on Refresh, and lists the Space from those
     },
   );
   await using app = await openSkills({
-    providers: agents,
+    providers: agents.map((agent) => ({
+      ...agent,
+      catalogDigest: catalog(agent.instanceId).catalogDigest,
+      skills: [],
+    })),
     settings: { projectSettingsOverrides: { lyra: { disabledSkills: { "space-off": true } } } },
   });
   await serve([project("lyra", ENVIRONMENT_ID)]);
@@ -451,7 +466,8 @@ it("keeps a Space's skills and says so when Refresh's rescan finds no new scan",
     return {
       cwd,
       // Server times on either side of the tap; a new scan may still be missing its commands.
-      checkedAt: rescan === "new" ? "2999-01-01T00:00:00.000Z" : "2026-01-01T00:00:00.000Z",
+      // The older one follows the machine's last check: a scan the page never fetched.
+      checkedAt: rescan === "new" ? "2999-01-01T00:00:00.000Z" : "2026-06-01T00:00:00.000Z",
       slashCommands: [],
       slashCommandsPending: rescan === "new",
       skills: [{ name: skill, path: `${cwd}/.codex/skills/${skill}/SKILL.md`, enabled: true }],
@@ -492,4 +508,63 @@ it("keeps a Space's skills and says so when Refresh's rescan finds no new scan",
   await expect.element(failure).not.toBeInTheDocument();
   expect(scanned).toEqual(Array.from({ length: 3 }, () => "/workspace/fornax"));
   expect(listed).toEqual(["fornax"]);
+});
+
+it("ends a Space's Refresh at its deadline, so a late reply from one agent starts no other scan", async () => {
+  const cwd = "/workspace/vela";
+  // Every rescan past the machine's cache, in order. The first one answers only when released.
+  const rescans: string[] = [];
+  let release = () => {};
+  using _lists = answerRpc(WS_METHODS.toolsList, () =>
+    Effect.succeed({ mcpServers: [], skills: [] }),
+  );
+  using _scans = answerRpc(
+    WS_METHODS.serverRefreshProviders,
+    ({ instanceId, cwd: folder, fresh }: { instanceId: string; cwd?: string; fresh?: boolean }) => {
+      const agent = [CODEX_PROVIDER, CLAUDE_PROVIDER].find(
+        (candidate) => candidate.instanceId === instanceId,
+      );
+      if (fresh !== true || folder !== cwd || agent === undefined) {
+        return Effect.succeed({ providers: [] });
+      }
+      rescans.push(instanceId);
+      const reply = {
+        providers: [
+          {
+            ...agent,
+            workspaceSnapshots: [
+              { cwd, checkedAt: "2999-01-01T00:00:01.000Z", slashCommands: [], skills: [] },
+            ],
+          },
+        ],
+      };
+      return rescans.length > 1
+        ? Effect.succeed(reply)
+        : Effect.promise(() => new Promise((resolve) => (release = () => resolve(reply))));
+    },
+  );
+  await using app = await openSkills({ providers: [CODEX_PROVIDER, CLAUDE_PROVIDER] });
+  await serve([project("vela", ENVIRONMENT_ID)]);
+  const refresh = app.main.getByRole("button", { name: "Refresh skills" });
+  const failure = app.main.getByRole("alert");
+  await expect.element(refresh).toHaveAttribute("aria-busy", "false");
+  // The clock runs in real time, and jumps past the question's deadline when told.
+  using _clock = fakeTimers({ shouldAdvanceTime: true });
+  await refresh.click();
+  await vi.waitFor(() => expect(rescans).toEqual([CODEX_PROVIDER.instanceId]));
+  await vi.advanceTimersByTimeAsync(40_000);
+  await expect.element(failure).toBeVisible();
+  await expect.element(refresh).toHaveAttribute("aria-busy", "false");
+  // A tap waits for the late question; its reply then ends that Refresh before Claude's scan.
+  await refresh.click();
+  release();
+  await vi.waitFor(() =>
+    expect(rescans).toEqual([
+      CODEX_PROVIDER.instanceId,
+      CODEX_PROVIDER.instanceId,
+      CLAUDE_PROVIDER.instanceId,
+    ]),
+  );
+  await expect.element(failure).not.toBeInTheDocument();
+  await expect.element(refresh).toHaveAttribute("aria-busy", "false");
 });
