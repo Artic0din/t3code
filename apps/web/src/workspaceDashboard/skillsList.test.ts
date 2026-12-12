@@ -36,6 +36,8 @@ it("asks each reachable machine about its Spaces, and waits for or counts the re
     roster(true),
     [project("atlas", local), project("atlas", remote), archived, scratch],
     new Map([
+      [local, []],
+      [remote, []],
       [
         bare,
         [
@@ -49,8 +51,19 @@ it("asks each reachable machine about its Spaces, and waits for or counts the re
   );
   expect(plan).toEqual({
     sources: [
-      { kind: "list", environmentId: local, input: { projectId: "atlas" } },
-      { kind: "list", environmentId: remote, input: { projectId: "atlas" } },
+      // A Space's folder is part of its source, so a moved Space is asked again.
+      {
+        kind: "list",
+        environmentId: local,
+        input: { projectId: "atlas" },
+        cwd: "/workspace/atlas",
+      },
+      {
+        kind: "list",
+        environmentId: remote,
+        input: { projectId: "atlas" },
+        cwd: "/workspace/atlas",
+      },
       { kind: "list", environmentId: bare, input: {} },
       { kind: "scan", environmentId: bare, instanceId: "claude", cwd: "/srv/t3/scratch" },
     ],
@@ -62,6 +75,17 @@ it("asks each reachable machine about its Spaces, and waits for or counts the re
     pending: true,
     offline: 0,
   });
+});
+
+it("waits for a live machine's agents before the plan counts as complete", () => {
+  const roster = { settled: true, live: new Map([[local, true]]) };
+  // Its agents decide its folder scans, and its settings which of its projects are Spaces.
+  expect(skillPlan(roster, [], new Map(), new Map())).toEqual({
+    sources: [{ kind: "list", environmentId: local, input: {} }],
+    pending: true,
+    offline: 0,
+  });
+  expect(skillPlan(roster, [], new Map([[local, []]]), new Map()).pending).toBe(false);
 });
 
 it("reports a machine that cannot be reached as a failure, not as having no skills", () => {
@@ -222,6 +246,16 @@ it("changes a machine's refresh signal on a folder rescan, not on a fetched snap
   expect(skillInputs(settings, [{ ...claude, catalogDigest: "d2" } as ServerProvider])).not.toBe(
     before,
   );
+  // An override moved to another project changes what that project's Spaces list.
+  const moved = (projectId: string) =>
+    skillInputs(
+      {
+        ...settings,
+        projectSettingsOverrides: { [projectId]: { disabledSkills: ["docx"] } },
+      } as unknown as typeof settings,
+      [claude],
+    );
+  expect(moved("atlas")).not.toBe(moved("vega"));
   // The page's own scans bring snapshots and the catalog they were loaded with.
   expect(
     skillInputs(settings, [

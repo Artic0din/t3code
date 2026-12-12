@@ -54,17 +54,41 @@ const skillQueue = createSkillQueue<AgentToolsList>({
   // Outlasts the server's 25 s Claude workspace probe so a slow start still lands.
   // shortcut: a T3CODE_CLAUDE_PROBE_TIMEOUT_MS override above 40 s outlasts this; raise it if one is set.
   timeoutMs: 40_000,
+  // Folder skills change with no signal unless the agent reports a rescan, so an hour bounds it.
+  maxAgeMs: 60 * 60_000,
   machineOf: (key) => (JSON.parse(key) as SkillSource).environmentId,
   cache: {
-    storage: localStorage,
+    storage: () => localStorage,
     name: "t3code:workspace-skills",
     version: 1,
+    // Each Space's answer repeats its machine's skills; this leaves most of the app's storage free.
+    budget: 1_000_000,
     decode: Schema.decodeUnknownOption(AgentToolsList),
   },
-  async ask(key) {
+  async ask(key, fresh) {
     const source = JSON.parse(key) as SkillSource;
     const { environmentId } = source;
     if (source.kind === "list") {
+      const { cwd } = source;
+      if (fresh && cwd !== undefined) {
+        // `tools.list` reuses a folder scan up to five minutes old; Refresh rescans it first.
+        const providers =
+          appAtomRegistry.get(serverEnvironment.providersValueAtom(environmentId)) ?? [];
+        const scans = await Promise.all(
+          providers
+            .filter((provider) => provider.enabled)
+            .map(({ instanceId }) =>
+              runAtomCommand(
+                appAtomRegistry,
+                serverEnvironment.refreshProviders,
+                { environmentId, input: { instanceId, cwd, fresh: true } },
+                { reportFailure: false },
+              ),
+            ),
+        );
+        const failed = scans.find(AsyncResult.isFailure);
+        if (failed !== undefined) return AsyncResult.failure(failed.cause);
+      }
       const listed = await runAtomCommand(
         appAtomRegistry,
         listTools,
@@ -77,7 +101,7 @@ const skillQueue = createSkillQueue<AgentToolsList>({
     const scanned = await runAtomCommand(
       appAtomRegistry,
       serverEnvironment.refreshProviders,
-      { environmentId, input: { instanceId: source.instanceId, cwd: source.cwd } },
+      { environmentId, input: { instanceId: source.instanceId, cwd: source.cwd, fresh } },
       { reportFailure: false },
     );
     if (scanned._tag === "Failure") return AsyncResult.failure(scanned.cause);

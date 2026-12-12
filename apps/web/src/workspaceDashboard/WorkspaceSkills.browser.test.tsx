@@ -235,6 +235,14 @@ it("asks a machine about two Spaces at a time, on first load, on a change and on
         }),
     ),
   );
+  const scans: unknown[] = [];
+  using _scans = answerRpc(
+    WS_METHODS.serverRefreshProviders,
+    ({ instanceId, cwd, fresh }: { instanceId?: string; cwd?: string; fresh?: boolean }) => {
+      scans.push({ instanceId, cwd, fresh });
+      return Effect.succeed({ providers: [] });
+    },
+  );
   await using app = await openSkills();
   await serve(["cygnus", "deneb", "electra"].map((id) => project(id, ENVIRONMENT_ID)));
   await vi.waitFor(() => expect(asked).toHaveLength(2));
@@ -285,7 +293,8 @@ it("asks a machine about two Spaces at a time, on first load, on a change and on
   });
   await expect.element(refresh).toHaveAttribute("aria-busy", "false");
 
-  // Refresh asks every Space again, still two at a time.
+  // Refresh rescans each Space's folder past the machine's cache, then lists it, two at a time.
+  expect(scans).toEqual([]);
   await refresh.click();
   await vi.waitFor(() => expect(asked).toHaveLength(8));
   await expect.element(refresh).toHaveAttribute("aria-busy", "true");
@@ -293,4 +302,11 @@ it("asks a machine about two Spaces at a time, on first load, on a change and on
   await vi.waitFor(() => expect(asked).toHaveLength(9));
   expect(asked.slice(6).map((question) => question.open)).toEqual([0, 1, 1]);
   expect(new Set(asked.slice(6).map((question) => question.projectId)).size).toBe(3);
+  expect(scans).toEqual(
+    asked.slice(6).map(({ projectId }) => ({
+      instanceId: CODEX_PROVIDER.instanceId,
+      cwd: `/workspace/${projectId}`,
+      fresh: true,
+    })),
+  );
 });

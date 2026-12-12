@@ -29,6 +29,8 @@ export type SkillSource =
       readonly kind: "list";
       readonly environmentId: EnvironmentId;
       readonly input: { readonly projectId?: ProjectId };
+      /** A Space's folder, so a moved Space is a new source, and Refresh rescans it. */
+      readonly cwd?: string;
     }
   | {
       readonly kind: "scan";
@@ -69,15 +71,23 @@ export function skillPlan(
       if (roster.settled) offline += 1;
       continue;
     }
+    // Its config names its agents and which of its projects are scratch, not Spaces.
+    const providers = providersByEnvironment.get(environmentId);
+    if (providers === undefined) pending = true;
     const spaces = projects.filter(
       (project) => project.environmentId === environmentId && isWorkspaceProject(project),
     );
     for (const space of spaces) {
-      sources.push({ kind: "list", environmentId, input: { projectId: space.id } });
+      sources.push({
+        kind: "list",
+        environmentId,
+        input: { projectId: space.id },
+        cwd: space.workspaceRoot,
+      });
     }
     if (spaces.length > 0) continue;
     sources.push({ kind: "list", environmentId, input: {} });
-    const claudes = (providersByEnvironment.get(environmentId) ?? []).filter(
+    const claudes = (providers ?? []).filter(
       (provider) => provider.driver === "claudeAgent" && provider.enabled,
     );
     if (claudes.length === 0) continue;
@@ -237,7 +247,8 @@ export function skillInputs(
   const inputs = JSON.stringify([
     settings.mcpServers,
     settings.disabledSkills,
-    Object.values(settings.projectSettingsOverrides).map((override) => [
+    Object.entries(settings.projectSettingsOverrides).map(([projectId, override]) => [
+      projectId,
       override.mcpServers,
       override.disabledSkills,
     ]),
