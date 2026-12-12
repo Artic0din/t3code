@@ -313,6 +313,16 @@ it("asks on Home when the assistant has no chat yet", async () => {
   await expect.element(page.getByRole("textbox", { name: "Ask Friday anything…" })).toHaveFocus();
 });
 
+it("opens Skills on its own page and starts no chat", async () => {
+  await using app = await openApp({ threads: [plain] });
+  await expect.element(app.section("Recents").getByRole("link")).toBeVisible();
+  await app.sidebar.getByText("Skills", { exact: true }).click();
+  await vi.waitFor(() => expect(app.path()).not.toBe("/"));
+  expect(app.path()).toBe("/skills");
+  await expect.element(page.getByRole("heading", { name: "Skills", level: 1 })).toBeVisible();
+  expect(app.recents()).toEqual(["Plain chat"]);
+});
+
 it("groups Spaces under the owner's names, here and on their other machines", async () => {
   await using app = await openApp({});
   const spaces = app.section("Spaces");
