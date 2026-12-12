@@ -1,3 +1,4 @@
+import { validGroupName } from "./spaceGroups";
 import { useRef } from "react";
 
 /** Names something in place. `onDone` gets null when the owner backs out. */
@@ -14,6 +15,7 @@ export function InlineName({
   const finished = useRef(false);
   function finish(name: string | null) {
     if (finished.current) return;
+    if (name && !validGroupName(name)) return;
     finished.current = true;
     onDone(name);
   }
@@ -24,13 +26,19 @@ export function InlineName({
       dir="auto"
       aria-label={label}
       placeholder={label}
+      maxLength={256}
+      pattern={"[^\\x00-\\x1F\\x7F]+"}
+      onInvalid={(event) => event.currentTarget.focus()}
       defaultValue={initial}
       onFocus={(event) => event.currentTarget.select()}
-      onBlur={(event) => finish(event.currentTarget.value.trim() || null)}
+      onBlur={(event) => {
+        if (event.currentTarget.reportValidity()) finish(event.currentTarget.value.trim() || null);
+      }}
       onKeyDown={(event) => {
         event.stopPropagation();
         if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-        if (event.key === "Enter") finish(event.currentTarget.value.trim() || null);
+        if (event.key === "Enter" && event.currentTarget.reportValidity())
+          finish(event.currentTarget.value.trim() || null);
         else if (event.key === "Escape") finish(null);
         else return;
         event.preventDefault();

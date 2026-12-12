@@ -172,6 +172,8 @@ async function openApp({
     );
     if (pathname === "/v1/friday")
       return friday ? Response.json(friday) : new Response(null, { status: 404 });
+    if (pathname === "/v1/decisions/reserve")
+      return Response.json({ version: 1, requestId: JSON.parse(String(init?.body)).requestId });
     if (pathname === "/v1/decisions") return Response.json({ version: 1, candidates: decisions });
     if (pathname !== "/v1/space-groups") return otherFetch(input, init);
     if (feeds.fault === "offline") throw new TypeError("offline");
@@ -339,7 +341,7 @@ it("opens the assistant's current chat, encoding its id", async () => {
 it("asks on Home when the assistant has no chat yet", async () => {
   await using app = await openApp({ path: "/spaces" });
   await app.sidebar.getByRole("button", { name: "Friday" }).click();
-  await expect.element(page.getByRole("textbox", { name: "Ask Friday anything…" })).toHaveFocus();
+  await expect.element(page.getByRole("textbox", { name: /^New chat/ })).toHaveFocus();
 });
 
 const toolsSkill = (name: string, extra: Partial<AgentToolsSkill> = {}): AgentToolsSkill => ({
@@ -472,6 +474,9 @@ it("groups Spaces under the owner's names, here and on their other machines", as
     expect(app.feeds.groups.groups.map(({ name }) => name)).toEqual(["Garden", "Friends"]),
   );
 
+  await spaces.getByRole("button", { name: "Group actions for Garden" }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
   await spaces.getByRole("button", { name: "Group actions for Friends" }).click();
   await page.getByRole("menuitem", { name: "Delete" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Confirm" }).click();

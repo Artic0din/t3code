@@ -23,7 +23,7 @@ const pulseSection = Schema.Literals([
   "services",
   "gateway",
 ]);
-export type PulseSection = typeof pulseSection.Type;
+export type PulseSection = Exclude<typeof pulseSection.Type, "sites">;
 
 const count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const link = Schema.String.check(Schema.isPattern(/^https:\/\//i));
@@ -42,13 +42,6 @@ const slot = Schema.Struct({
   state: Schema.Literals(["queued", "active", "recent"]),
   owner: Schema.optional(Schema.Struct({ environmentId: EnvironmentId, threadId: ThreadId })),
   updatedAt: optionalMetadata(timestamp),
-});
-const site = Schema.Struct({
-  domain: Schema.String,
-  visitors: count,
-  pageviews: count,
-  today: count,
-  days: Schema.Array(count).check(Schema.isMinLength(7), Schema.isMaxLength(7)),
 });
 const wallet = Schema.Struct({
   name: Schema.String,
@@ -80,7 +73,6 @@ const pulseReport = Schema.Struct({
   notConnected: optionalMetadata(Schema.Array(pulseSection)),
   phone: Schema.optional(phone),
   ledger: Schema.optional(Schema.Array(slot)),
-  sites: Schema.optional(Schema.Array(site)),
   wallets: Schema.optional(Schema.Array(wallet)),
   subscriptions: Schema.optional(Schema.Array(subscription)),
   services: Schema.optional(Schema.Array(service)),

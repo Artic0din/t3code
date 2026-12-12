@@ -31,7 +31,7 @@ import {
   type PendingSend,
 } from "./decisionQueue";
 import { offerUndo } from "./dismissals";
-import { spaceHolds, type Space } from "./model";
+import { isSettled, spaceHolds, type Space } from "./model";
 import { settleCommand, writeOutcome } from "./requestOutcomes";
 
 const WorkspaceDecisions = createContext<ReturnType<typeof useDecisionQueue> | null>(null);
@@ -47,6 +47,7 @@ export function WorkspaceDecisionsProvider({ children }: { readonly children: Re
       !project ||
       project.archivedAt != null ||
       !thread ||
+      isSettled(thread) ||
       thread.projectId !== project.id ||
       thread.archivedAt != null ||
       thread.deletedAt != null
@@ -100,25 +101,25 @@ export function WorkspaceDecisionTrouble() {
 
 export function useWorkspaceDecisions(spaces: readonly Space[]) {
   const queue = useContext(WorkspaceDecisions);
-  return (
-    queue?.cards.flatMap((card) => {
+  const decisions = [];
+  let complete = !queue || (queue.loaded && !queue.trouble.outOfDate);
+  if (queue)
+    for (const card of queue.cards) {
       const space = spaces.find((candidate) => spaceHolds(candidate, card.scope));
-      if (!space) return [];
       const ref = scopeThreadRef(
         EnvironmentId.make(card.scope.environmentId),
         ThreadId.make(card.scope.threadId),
       );
       const thread = readThreadShell(ref);
-      if (
-        !thread ||
-        thread.projectId !== card.scope.projectId ||
-        thread.archivedAt != null ||
-        thread.deletedAt != null
-      )
-        return [];
-      return [{ card, space, thread, actions: queue.actions }];
-    }) ?? []
-  );
+      if (thread && (isSettled(thread) || thread.archivedAt != null || thread.deletedAt != null))
+        continue;
+      if (!thread || !space || thread.projectId !== card.scope.projectId) {
+        if (card.status === "open") complete = false;
+        continue;
+      }
+      decisions.push({ card, space, thread, actions: queue.actions });
+    }
+  return { decisions, complete };
 }
 
 /** Replies that may not have arrived, by the key of a card that is no longer shown. */

@@ -23,6 +23,7 @@ const pendingSend = Schema.Struct({
   revision: Schema.optionalKey(Schema.String),
   /** The host turned this ID down, so the reply needs a new one. */
   refused: Schema.optionalKey(Schema.Boolean),
+  refusedId: Schema.optionalKey(Schema.String),
 });
 export type PendingSend = typeof pendingSend.Type;
 const sends = Schema.Record(Schema.String, pendingSend);
@@ -59,7 +60,13 @@ export function claimSend(
     throw new Error("Another window has an unsent reply to this decision. Check that one first.");
   }
   const clientRequestId = same && !saved.refused ? saved.clientRequestId : randomUUID();
-  const send = { ...reply, clientRequestId };
+  const refusedId =
+    saved?.revision === reply.revision
+      ? saved.refused
+        ? saved.clientRequestId
+        : saved.refusedId
+      : undefined;
+  const send = { ...reply, clientRequestId, ...(refusedId ? { refusedId } : {}) };
   writePendingSend(cardKey, send);
   if (read()?.clientRequestId !== clientRequestId) {
     throw new Error("Couldn’t save the reply on this device, so it wasn’t sent.");

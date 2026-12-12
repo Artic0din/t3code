@@ -57,7 +57,7 @@ export function WorkspaceHome() {
           ? "Good evening,"
           : "Good evening";
   const activeSpaces = spaces.filter((space) => !space.quiet);
-  const { decisions, requests, count: ready } = useNeedsMe(workspace);
+  const { decisions, requests, count: ready, complete } = useNeedsMe(workspace);
   const unsentReplies = useUnsentDecisionReplies(decisions);
   const index = inRequestOrder([...requests.waiting, ...requests.handled]);
   const readyCount = smallNumbers[ready] ?? ready;
@@ -86,7 +86,9 @@ export function WorkspaceHome() {
                   {name && <span>{name}</span>}
                 </h1>
                 <p>
-                  Checked across your spaces, PRs, and machines.
+                  {complete
+                    ? "Checked across your spaces, PRs, and machines."
+                    : "Some sources haven’t been checked yet."}
                   <br />
                   <span>{readyText}</span>
                 </p>
@@ -160,8 +162,9 @@ export function WorkspaceHome() {
               {unsentReplies.map(([key, send]) => (
                 <UnsentDecisionReply key={key} cardKey={key} send={send} />
               ))}
-              {index.length + requests.unsent.length + decisions.length + unsentReplies.length ===
-                0 && <p data-home-empty-requests="">No pending requests</p>}
+              {complete &&
+                index.length + requests.unsent.length + decisions.length + unsentReplies.length ===
+                  0 && <p data-home-empty-requests="">No pending requests</p>}
               {hiddenCount > 0 ? (
                 <button
                   type="button"

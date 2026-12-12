@@ -1,7 +1,7 @@
 import { expect, it } from "vite-plus/test";
 
 import { local, project, remote } from "./fixtures.test-support";
-import { groupSpaces, spaceNames } from "./groupSpaces";
+import { filterSpaces, groupSpaces, spaceNames } from "./groupSpaces";
 import { deriveWorkspace } from "./model";
 
 const shared = (id: string, environmentId = local) => ({
@@ -47,4 +47,12 @@ it("lists every Space once, in the owner's group order, pinned ones first", () =
     ["Two", ["c", "b"]],
     ["One", []],
   ]);
+});
+
+it("filters by the same open decisions as Home", () => {
+  const spaces = spacesOf(project("a"), project("b"));
+  expect(
+    filterSpaces(groupSpaces(spaces, []), { status: "needs", text: "" }, new Set([spaces[1]!]))[0]
+      ?.spaces,
+  ).toEqual([spaces[1]]);
 });

@@ -18,6 +18,7 @@ import {
   decisionHistoryPrefix,
   flushDecisionFeedback,
   mergeDecisionHistory,
+  withPendingAnswers,
   persistDecisionDisposition,
   queueDecisionFeedback,
   readDecisionHistory,
@@ -230,6 +231,15 @@ describe("disposition history", () => {
     });
     expect(mergeDecisionHistory([], elsewhere)).toEqual([dismissed]);
     expect(mergeDecisionHistory([], [...elsewhere, ...waitingAnswers(storage)])).toEqual([]);
+  });
+
+  it("doesn't replay an older refusal over a restore seen before its receipt", () => {
+    const restore = restoredFeedback(dismissed, fixtureNow + 1, "restore");
+    const other = { ...dismissed, eventId: "other", cardId: "other" };
+    const waiting = [dismissed, other, restore];
+    expect(withPendingAnswers([restore], waiting)).toEqual([restore, other]);
+    const newer = { ...dismissed, eventId: "again", at: fixtureNow + 2 };
+    expect(withPendingAnswers([restore], [...waiting, newer])).toEqual([restore, other, newer]);
   });
 
   it("keeps an answer that failed without holding up other cards' answers", async () => {

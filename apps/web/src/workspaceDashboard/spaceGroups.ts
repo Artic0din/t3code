@@ -45,6 +45,14 @@ const decodeConflict = Schema.decodeUnknownOption(Schema.Struct({ current: store
 const sameOrder = (left: readonly string[] | undefined, right: readonly string[]) =>
   left !== undefined && left.join("\n") === right.join("\n");
 
+export function validGroupName(name: string) {
+  return (
+    name.trim().length > 0 &&
+    name.trim().length <= 256 &&
+    !/[\u0000-\u001f\u007f]/.test(name.trim())
+  );
+}
+
 function applyChange(groups: readonly SpaceGroup[], change: Change): readonly SpaceGroup[] {
   const here = change.group === null ? -1 : groups.findIndex(({ id }) => id === change.group);
   const target = groups[here];
@@ -84,6 +92,7 @@ export function createSpaceGroups(deps: {
   readonly onEdit?: () => void;
   /** A Space move did not reach the feed, so the feed's order is back on screen. */
   readonly onMoveLost?: () => void;
+  readonly onConflict?: () => void;
 }) {
   const listeners = new Set<() => void>();
   let isSaved = true;
@@ -99,7 +108,11 @@ export function createSpaceGroups(deps: {
   let wasReset = false;
 
   function load(): Local {
-    return Option.getOrElse(decodeLocal(deps.storage.getItem(STORAGE_KEY)), () => EMPTY);
+    const saved = Option.getOrElse(decodeLocal(deps.storage.getItem(STORAGE_KEY)), () => EMPTY);
+    return {
+      ...saved,
+      edits: saved.edits.filter(({ change }) => !("name" in change) || validGroupName(change.name)),
+    };
   }
   /** The feed's last answer with the queued edits on top: all a write may carry. */
   function edited() {
@@ -156,10 +169,34 @@ export function createSpaceGroups(deps: {
 
   /** Takes the feed as it is, except that a reset one gets the saved groups back. */
   function take(found: typeof stored.Type) {
+    let conflict = false;
     update((current) => {
       wasReset = found.revision < current.base.revision && found.groups.length === 0;
-      return wasReset ? current : { ...current, base: found };
+      if (wasReset) return current;
+      // A write can land even if its response was lost. Rebase independent edits only.
+      let previous = current.base.groups;
+      let rebased = found.groups;
+      const edits = current.edits.filter(({ change }) => {
+        const before = previous;
+        previous = applyChange(previous, change);
+        const keep = () => {
+          rebased = applyChange(rebased, change);
+          return true;
+        };
+        if (change.type !== "rename" && change.type !== "assign") return keep();
+        const field = (list: readonly SpaceGroup[]) =>
+          change.type === "rename"
+            ? list.find((group) => group.id === change.group)?.name
+            : (list.find((group) => group.spaces.some((space) => change.spaces.includes(space)))
+                ?.id ?? null);
+        const remote = field(rebased);
+        if (remote === field(before)) return keep();
+        if (remote !== (change.type === "rename" ? change.name : change.group)) conflict = true;
+        return false;
+      });
+      return { base: found, edits };
     });
+    if (conflict) deps.onConflict?.();
   }
   const isUnsent = () => wasReset || state.edits.length > 0;
   /** Takes a saved write's answer; edits it carried are on the feed now. */
@@ -229,13 +266,13 @@ export function createSpaceGroups(deps: {
         return result;
       })),
     create(name: string) {
-      if (!name.trim()) return null;
+      if (!validGroupName(name)) return null;
       const group = deps.newId();
       add({ type: "create", group, name: name.trim() });
       return group;
     },
     rename(group: string | null, name: string) {
-      if (group !== null && name.trim()) add({ type: "rename", group, name: name.trim() });
+      if (group !== null && validGroupName(name)) add({ type: "rename", group, name: name.trim() });
     },
     remove(group: string | null) {
       if (group !== null) add({ type: "remove", group });

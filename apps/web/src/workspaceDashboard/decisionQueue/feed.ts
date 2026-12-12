@@ -1,7 +1,7 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { readSpaceBody } from "../spaceResources/resourceFetch";
+import { readSpaceBody, sameOriginUrl } from "../spaceResources/resourceFetch";
 import {
   decisionKinds,
   dismissReasons,
@@ -130,16 +130,52 @@ export type DecisionFeedback =
   | ReturnType<typeof decisionFeedback>
   | ReturnType<typeof restoredFeedback>;
 
-function sameOriginUrl(path: string, origin: string): URL | null {
-  if (!path.startsWith("/") || path.startsWith("//") || /[\\\u0000-\u0020\u007f]/.test(path)) {
-    return null;
-  }
-  const url = URL.parse(path, origin);
-  return url?.origin === origin && !url.hash ? url : null;
-}
-
 const maxFeedBytes = 1024 * 1024;
 const maxReceiptBytes = 64 * 1024;
+
+const decodeReservation = Schema.decodeUnknownOption(
+  Schema.Struct({ version: Schema.Literal(1), requestId: id }),
+);
+export async function reserveReply(
+  path: string,
+  origin: string | null,
+  cardId: string,
+  updatedAt: number,
+  send: { text: string; clientRequestId: string; refusedId?: string },
+) {
+  const url = origin && sameOriginUrl(path, origin);
+  if (!url) throw new Error("Couldn’t reach the decision server. Try again.");
+  url.pathname = url.pathname.replace(/\/$/, "") + "/reserve";
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(send.text));
+  const digest = Array.from(new Uint8Array(bytes), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+  const response = await fetch(url, {
+    method: "POST",
+    credentials: "same-origin",
+    redirect: "error",
+    cache: "no-store",
+    signal: AbortSignal.timeout(8000),
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      version: 1,
+      cardId,
+      updatedAt,
+      digest,
+      requestId: send.clientRequestId,
+      refused: send.refusedId,
+    }),
+  });
+  const body = await readSpaceBody(response, maxReceiptBytes);
+  const value = body && Option.getOrNull(decodeReservation(JSON.parse(await body.text())));
+  if (!value)
+    throw new Error(
+      response.status === 409
+        ? "This decision changed or has a different reply. Check the chat before retrying."
+        : "Couldn’t reserve this reply. Try again.",
+    );
+  return value.requestId;
+}
 
 export interface DecisionFeed {
   readonly candidates: readonly DecisionCandidate[];
@@ -175,26 +211,12 @@ export async function loadDecisionFeed(
       return null;
     }
 
-    const reader = response.body?.getReader();
-    if (!reader) return null;
-    const decoder = new TextDecoder("utf-8", { fatal: true });
-    let length = 0;
-    let json = "";
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        length += value.length;
-        if (length > maxFeedBytes) return null;
-        json += decoder.decode(value, { stream: true });
-      }
-      const feed: unknown = JSON.parse(json + decoder.decode());
-      const candidates = parseDecisionFeed(feed);
-      return candidates && { candidates, answers: parseDecisionAnswers(feed) };
-    } finally {
-      await reader.cancel();
-      reader.releaseLock();
-    }
+    const body = await readSpaceBody(response, maxFeedBytes);
+    if (!body) return null;
+    const json = new TextDecoder("utf-8", { fatal: true }).decode(await body.arrayBuffer());
+    const feed: unknown = JSON.parse(json);
+    const candidates = parseDecisionFeed(feed);
+    return candidates && { candidates, answers: parseDecisionAnswers(feed) };
   } catch {
     return null;
   }

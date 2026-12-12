@@ -450,3 +450,29 @@ it("keeps a replaced lead's work and requests", () => {
   expect(space?.leadChildren.map((row) => row.thread.id)).toEqual([child.id]);
   expect(space?.waiting.map((row) => row.thread.id)).toEqual([old.id]);
 });
+
+it("drops settled questions without hiding approvals and restores questions on reopen", () => {
+  const p = project("one");
+  const q = shell("question", p, {
+    pendingRuntimeRequest: summary("q", "user_input"),
+    settledAt: date,
+  });
+  const manual = shell("manual", p, {
+    pendingRuntimeRequest: summary("m", "user_input"),
+    settledOverride: "settled",
+  });
+  const approval = shell("approval", p, {
+    pendingRuntimeRequest: summary("a", "command"),
+    settledAt: date,
+  });
+  const result = deriveWorkspace([p], [q, manual, approval], now);
+  expect(result.waiting.map((row) => row.thread.title)).toEqual(["approval"]);
+  expect(result.spaces[0]?.waiting).toEqual(result.waiting);
+  expect(
+    deriveWorkspace(
+      [p],
+      [shell("again", p, { pendingRuntimeRequest: summary("q", "user_input") })],
+      now,
+    ).waiting,
+  ).toHaveLength(1);
+});

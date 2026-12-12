@@ -91,15 +91,15 @@ function plainName(title: string) {
   return title.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 }
 
+export function isSettled(thread: EnvironmentThreadShell) {
+  return thread.settledAt !== null || thread.settledOverride === "settled";
+}
+
 export function isOpen(
   thread: EnvironmentThreadShell,
   clock: Parameters<typeof effectiveSnoozed>[1],
 ) {
-  return (
-    thread.settledAt === null &&
-    thread.settledOverride !== "settled" &&
-    !effectiveSnoozed(thread, clock)
-  );
+  return !isSettled(thread) && !effectiveSnoozed(thread, clock);
 }
 
 function newestFirst(left: WorkspaceThread, right: WorkspaceThread) {
@@ -116,7 +116,7 @@ function nominee(
 ): RequestNominee | null {
   const { thread } = row;
   if (
-    (!thread.hasPendingApprovals && !thread.hasPendingUserInput) ||
+    (!thread.hasPendingApprovals && (!thread.hasPendingUserInput || isSettled(thread))) ||
     effectiveSnoozed(thread, clock)
   ) {
     return null;

@@ -61,7 +61,11 @@ export function groupSpaces(
 }
 
 /** A Space shows when its name or its group's matches, and its status does. */
-export function filterSpaces(lists: ReturnType<typeof groupSpaces>, filter: ListFilter) {
+export function filterSpaces(
+  lists: ReturnType<typeof groupSpaces>,
+  filter: ListFilter,
+  attention?: ReadonlySet<Space>,
+) {
   if (!isFiltering(filter)) return lists;
   return (
     lists
@@ -71,7 +75,9 @@ export function filterSpaces(lists: ReturnType<typeof groupSpaces>, filter: List
           (space) =>
             hasText(filter, space.project.title, group?.name ?? "") &&
             (filter.status === "all" ||
-              (filter.status === "needs" ? space.waiting.length > 0 : space.workingCount > 0)),
+              (filter.status === "needs"
+                ? (attention?.has(space) ?? space.waiting.length > 0)
+                : space.workingCount > 0)),
         ),
       }))
       // A group found by its name stays, even empty, unless a status narrows the list.

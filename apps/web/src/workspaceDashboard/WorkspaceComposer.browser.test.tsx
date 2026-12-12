@@ -15,8 +15,13 @@ import { userEvent } from "vite-plus/test/browser";
 import type { ChatComposerHandle } from "~/components/chat/ChatComposer";
 import { act, render } from "../../test/render";
 
-import { project, remote } from "./fixtures.test-support";
+import { project, remote, shell } from "./fixtures.test-support";
 
+const configured = vi.hoisted(() => ({ current: null as ScopedThreadRef | null }));
+vi.mock("./workspaceSync", async (original) => ({
+  ...(await original<typeof import("./workspaceSync")>()),
+  useFriday: () => configured.current,
+}));
 const { WorkspaceHomeRoute } = await import("./WorkspaceOutlet");
 const { DraftId, useComposerDraftStore } = await import("~/composerDraftStore");
 const { ComposerHandleContext } = await import("~/composerHandleContext");
@@ -30,7 +35,7 @@ it("attaches Finder file copies without pasting their name and reports an incomp
       <WorkspaceHomeRoute hosted={false} />
     </RegistryContext.Provider>,
   );
-  const editor = screen.getByRole("textbox", { name: "Ask Friday anything…" });
+  const editor = screen.getByRole("textbox", { name: /^New chat/ });
   const copied = new DataTransfer();
   copied.setData("text/plain", "notes.txt");
   copied.items.add(new File(["notes"], "notes.txt", { type: "text/plain" }));
@@ -101,7 +106,7 @@ it("hands files to a draft that moved to another machine before its composer sho
     screen.container.querySelector<HTMLInputElement>('[data-home-composer] input[type="file"]')!,
     new File(["picked"], "picked.txt", { type: "text/plain" }),
   );
-  await userEvent.click(screen.getByRole("button", { name: "Open Friday draft" }));
+  await userEvent.click(screen.getByRole("button", { name: "Open draft" }));
   await vi.waitFor(() => expect(attachFilesToThread).toHaveBeenCalled());
   expect(attachFilesToThread.mock.lastCall![0].environmentId).toBe(own.environmentId);
 
@@ -111,4 +116,50 @@ it("hands files to a draft that moved to another machine before its composer sho
     expect(thread).toMatchObject({ environmentId: remote, threadId });
     expect(files.map((file) => file.name)).toEqual(["picked.txt"]);
   });
+});
+
+it("uses the configured Friday chat and keeps its existing unsent text", async () => {
+  const own = project("active");
+  const destination = project("assistant", remote);
+  const friday = shell("Friday", destination);
+  const ref = { environmentId: remote, threadId: friday.id };
+  const { registry, detailSubscription, state } = setup([friday], [own, destination]);
+  using _detail = detailSubscription;
+  const { readComposerDraftPrompt } = await import("../composerDraftStore");
+  const drafts = useComposerDraftStore.getState();
+  drafts.setPrompt(ref, "Existing");
+  configured.current = ref;
+  const root = createRootRoute();
+  const home = createRoute({
+    getParentRoute: () => root,
+    path: "/",
+    component: () => <WorkspaceHomeRoute hosted={false} />,
+  });
+  const chat = createRoute({
+    getParentRoute: () => root,
+    path: "/$environmentId/$threadId",
+    component: () => <div>Assistant chat</div>,
+  });
+  const router = createRouter({
+    routeTree: root.addChildren([home, chat]),
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+  await router.load();
+  try {
+    await using screen = await render(
+      <RegistryContext.Provider value={registry}>
+        <RouterProvider router={router as never} />
+      </RegistryContext.Provider>,
+      { router: false },
+    );
+    await screen.getByRole("textbox", { name: "Ask Friday anything…" }).fill("Question");
+    await screen.getByRole("button", { name: "Open Friday draft" }).click();
+    await expect.element(screen.getByText("Assistant chat")).toBeVisible();
+    expect(router.history.location.pathname).toBe("/remote/Friday");
+    expect(readComposerDraftPrompt(ref)).toBe("Existing\n\nQuestion");
+    expect(state.openDraft).not.toHaveBeenCalled();
+  } finally {
+    drafts.setPrompt(ref, "");
+    configured.current = null;
+  }
 });

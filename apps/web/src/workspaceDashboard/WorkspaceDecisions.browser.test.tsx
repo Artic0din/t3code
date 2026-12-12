@@ -21,9 +21,9 @@ class LostAnswer extends Schema.TaggedError<LostAnswer, { readonly brand: unique
 ) {}
 
 /** Home with one suggestion from the decision feed. */
-function home(candidate: Record<string, unknown> = {}) {
+function home(candidate: Record<string, unknown> = {}, reserve = true, settled = false) {
   const own = project("local");
-  const thread = shell("Cover design", own);
+  const thread = shell("Cover design", own, settled ? { settledOverride: "settled" } : {});
   const fixture = setup([thread], [own]);
   vi.stubEnv("VITE_WORKSPACE_DECISIONS_PATH", "/v1/decisions");
   vi.stubEnv("VITE_WORKSPACE_DECISION_FEEDBACK_PATH", "/v1/feedback");
@@ -31,8 +31,14 @@ function home(candidate: Record<string, unknown> = {}) {
   const scope = { environmentId: local, projectId: own.id, threadId: thread.id };
   const posted: unknown[] = [];
   const askedAt = Date.UTC(2026, 0);
+  let reserved: string | undefined;
   const feed = vi.spyOn(window, "fetch").mockImplementation(async (url, init) => {
     const { pathname } = new URL(String(url), window.location.origin);
+    if (pathname === "/v1/decisions/reserve" && reserve) {
+      const data = JSON.parse(String(init?.body));
+      if (!reserved || data.refused === reserved) reserved = data.requestId;
+      return Response.json({ version: 1, requestId: reserved });
+    }
     if (pathname === "/v1/feedback") {
       posted.push(JSON.parse(String(init?.body)));
       return new Response(JSON.stringify({ version: 1, result: "created" }), json);
@@ -297,4 +303,44 @@ it("D23: handling a personal suggestion starts no turn and can be undone", async
   await page.getByRole("button", { name: "Undo" }).click();
   await expect.element(card).toBeVisible();
   expect(test.state.reply).not.toHaveBeenCalled();
+});
+
+it("never dispatches when the server cannot reserve the reply", async () => {
+  using test = home({}, false);
+  await using screen = await render(test.page);
+  const card = screen.getByRole("article", { name: "Which cover?" });
+  await card.getByRole("button", { name: "Short" }).click();
+  await card.getByRole("button", { name: "Confirm and send" }).click();
+  await expect.element(card.getByRole("alert")).toBeVisible();
+  expect(test.state.reply).not.toHaveBeenCalled();
+});
+it("removes feed questions for settled threads", async () => {
+  using test = home({}, true, true);
+  await using screen = await render(test.page);
+  await expect.element(screen.getByText("No pending requests")).toBeVisible();
+  await expect.element(screen.getByText("Which cover?")).not.toBeInTheDocument();
+});
+it("keeps one command after an accepted send times out and another device retries", async () => {
+  using test = home();
+  test.state.reply
+    .mockReturnValueOnce(Effect.fail(new LostAnswer({ message: "timeout" })))
+    .mockReturnValueOnce(Effect.void);
+  for (const first of [true, false]) {
+    window.localStorage.removeItem("t3code:workspace-decision-sends:v1");
+    await using screen = await render(test.page);
+    const card = screen.getByRole("article", { name: "Which cover?" });
+    await card.getByRole("button", { name: "Short" }).click();
+    await card.getByRole("button", { name: "Confirm and send" }).click();
+    await expect.element(card.getByRole(first ? "alert" : "status")).toBeVisible();
+  }
+  expect(test.state.reply).toHaveBeenCalledTimes(2);
+  expect(new Set(test.state.reply.mock.calls.map(([r]) => r.input.commandId)).size).toBe(1);
+});
+
+it("does not report an empty inbox while the private feed is unavailable", async () => {
+  using test = home();
+  vi.mocked(window.fetch).mockImplementation(async () => new Response(null, { status: 503 }));
+  await using screen = await render(test.page);
+  await expect.element(screen.getByText("Decisions may be out of date.")).toBeVisible();
+  await expect.element(screen.getByText("No pending requests")).not.toBeInTheDocument();
 });

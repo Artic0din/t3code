@@ -35,6 +35,10 @@ const state = vi.hoisted(() => ({
 }));
 
 // Browser mode resolves importOriginal from this helper using Vite’s root URL.
+vi.mock("/src/workspaceDashboard/everyChatListKnown.ts", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return { everyChatListKnownAtom: Atom.make(true) };
+});
 vi.mock("/src/env.ts", () => ({ isElectron: true }));
 vi.mock("/src/state/entities.ts", async (original) => ({
   ...(await original<typeof import("~/state/entities")>()),

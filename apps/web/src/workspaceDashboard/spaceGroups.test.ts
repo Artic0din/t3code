@@ -470,3 +470,52 @@ it("starts empty from damaged storage or an answer that is not groups", async ()
   expect(await here.sync()).toBe("off");
   expect(here.read()).toEqual([]);
 });
+
+it("preserves a later rename and assignment when another device missed its save receipt", async () => {
+  const { server, machine } = world();
+  const a = machine(),
+    b = machine();
+  const first = a.create("One"),
+    second = a.create("Two");
+  await a.sync();
+  a.rename(first, "Before");
+  a.assign(["repo"], first);
+  server.faults.push("none", "lost");
+  expect(await a.sync()).toBe("again");
+  await b.sync();
+  b.rename(first, "After");
+  b.assign(["repo"], second);
+  await b.sync();
+  const restarted = machine(a.saved);
+  restarted.create("Unrelated");
+  expect(await restarted.sync()).toBe("done");
+  expect(restarted.shown()).toEqual([["After"], ["Two", "repo"], ["Unrelated"]]);
+  expect(server.groups).toEqual(restarted.read());
+});
+it("does not queue a name the server would refuse", async () => {
+  const { server, machine } = world();
+  const a = machine();
+  expect(a.create("x".repeat(257))).toBeNull();
+  const valid = a.create("x".repeat(256));
+  a.rename(valid, "bad\u0007");
+  await a.sync();
+  expect(names(server.groups)).toEqual(["x".repeat(256)]);
+});
+
+it("keeps local edits made after an earlier write lost its reply", async () => {
+  const { server, machine } = world();
+  const a = machine();
+  const first = a.create("One"),
+    second = a.create("Two");
+  await a.sync();
+  a.rename(first, "Before");
+  a.assign(["repo"], first);
+  server.faults.push("none", "lost");
+  expect(await a.sync()).toBe("again");
+  a.rename(first, "After");
+  a.assign(["repo"], second);
+  const restarted = machine(a.saved);
+  expect(await restarted.sync()).toBe("done");
+  expect(restarted.shown()).toEqual([["After"], ["Two", "repo"]]);
+  expect(server.groups).toEqual(restarted.read());
+});

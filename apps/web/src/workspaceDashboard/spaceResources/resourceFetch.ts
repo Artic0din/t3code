@@ -8,8 +8,8 @@ export function sameOriginUrl(path: string, origin: string) {
   if (!path.startsWith("/") || path.startsWith("//") || /[\\\u0000-\u0020\u007f]/.test(path)) {
     return null;
   }
-  const url = new URL(path, origin);
-  return url.origin === origin && url.hash === "" ? url : null;
+  const url = URL.parse(path, origin);
+  return url?.origin === origin && url.hash === "" ? url : null;
 }
 
 export function spaceFeedUrl(
@@ -17,6 +17,7 @@ export function spaceFeedUrl(
   origin: string,
   { environmentId, projectId }: ScopedProjectRef,
   repository?: string,
+  copies: readonly ScopedProjectRef[] = [],
 ) {
   const url = sameOriginUrl(path, origin);
   if (url === null) return null;
@@ -24,6 +25,11 @@ export function spaceFeedUrl(
   url.searchParams.set("projectId", projectId);
   // A project has a different ID on each machine, but one repository.
   if (repository) url.searchParams.set("repository", repository);
+  if (copies.length)
+    url.searchParams.set(
+      "copies",
+      JSON.stringify(copies.map(({ environmentId, projectId }) => ({ environmentId, projectId }))),
+    );
   return url.href;
 }
 

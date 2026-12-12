@@ -21,6 +21,7 @@ import { useRef, useState } from "react";
 
 import { observeResize } from "../lib/observeResize";
 import { useProject } from "../state/entities";
+import { useFriday } from "./workspaceSync";
 import { fridayComposerId, useWorkspaceDraft } from "./useWorkspaceDraft";
 
 function AttachmentThumbnail({ file }: { readonly file: File }) {
@@ -52,7 +53,9 @@ export function FridayComposer({ projectRef }: { readonly projectRef?: ScopedPro
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const softwareKeyboardOpen = useSoftwareKeyboardOpen();
   const requestedFocus = useLocation({ select: (location) => location.hash === fridayComposerId });
-  const { openDraft } = useWorkspaceDraft(projectRef);
+  const { openDraft, openFriday, defaultProject } = useWorkspaceDraft(projectRef);
+  const friday = useFriday();
+  const assistant = projectRef ? null : friday;
   const [prompt, setPrompt] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [status, setStatus] = useState<"ready" | "opening" | "error" | "clipboard">("ready");
@@ -66,14 +69,22 @@ export function FridayComposer({ projectRef }: { readonly projectRef?: ScopedPro
     setFiles((current) => [...current, ...added]);
   };
   const project = useProject(projectRef ?? null);
-  const placeholder = project ? `Ask anything in ${project.title}…` : "Ask Friday anything…";
+  const placeholder = project
+    ? `Ask anything in ${project.title}…`
+    : assistant
+      ? "Ask Friday anything…"
+      : defaultProject
+        ? `New chat in ${defaultProject.title}…`
+        : "New chat…";
 
   async function handoff() {
     if (opening.current || (!prompt.trim() && files.length === 0)) return;
     opening.current = true;
     setStatus("opening");
     try {
-      const opened = await openDraft(prompt, files);
+      const opened = assistant
+        ? await openFriday(assistant, prompt, files)
+        : await openDraft(prompt, files);
       setStatus(opened === null ? "error" : "ready");
       if (opened) {
         setPrompt("");
@@ -181,7 +192,7 @@ export function FridayComposer({ projectRef }: { readonly projectRef?: ScopedPro
       )}
       {status === "error" ? (
         <p data-home-composer-error="" role="alert">
-          Couldn’t start a new thread
+          {assistant ? "Friday’s chat is unavailable. Try again." : "Couldn’t start a new thread"}
         </p>
       ) : null}
       <div data-home-composer-actions="">
@@ -205,7 +216,7 @@ export function FridayComposer({ projectRef }: { readonly projectRef?: ScopedPro
         </button>
         <button
           type="submit"
-          aria-label={projectRef ? "Open draft" : "Open Friday draft"}
+          aria-label={assistant ? "Open Friday draft" : "Open draft"}
           disabled={status === "opening" || (!prompt.trim() && files.length === 0)}
         >
           <ArrowUpIcon />

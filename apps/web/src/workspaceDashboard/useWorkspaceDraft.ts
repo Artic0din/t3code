@@ -1,12 +1,16 @@
-import type { ScopedProjectRef } from "@t3tools/contracts";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { useRouter } from "@tanstack/react-router";
 import { sortScopedProjectsForSidebar } from "../components/Sidebar.logic";
-import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
+import {
+  type DraftId,
+  useComposerDraftStore,
+  readComposerDraftPrompt,
+} from "../composerDraftStore";
 import { useComposerHandleContext } from "../composerHandleContext";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useProjects, useQuietThreadShells } from "../state/entities";
-import { resolveThreadRouteTarget } from "../threadRoutes";
+import { buildThreadRouteParams, resolveThreadRouteTarget } from "../threadRoutes";
 
 import { isWorkspaceProject } from "./model";
 
@@ -28,14 +32,23 @@ export function useWorkspaceDraft(projectRef?: ScopedProjectRef) {
     (defaultProject && scopeProjectRef(defaultProject.environmentId, defaultProject.id));
 
   /** The draft's composer mounts after its route. A user who leaves first finds the files later. */
-  async function attachOnceShown(draftId: DraftId, files: File[]) {
+  async function attachOnceShown(target: DraftId | ScopedThreadRef, files: File[]) {
     for (;;) {
       // Read on each try: the draft can move to another machine meanwhile.
-      const draft = useComposerDraftStore.getState().getDraftSession(draftId);
+      const draft =
+        typeof target === "string"
+          ? useComposerDraftStore.getState().getDraftSession(target)
+          : target;
       if (!draft || composer?.current?.attachFilesToThread(draft, files)) return;
       const shown = resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
       await new Promise<void>((resolve) => {
-        if (shown?.kind === "draft" && shown.draftId === draftId) {
+        if (
+          (shown?.kind === "draft" && shown.draftId === target) ||
+          (shown?.kind === "server" &&
+            typeof target !== "string" &&
+            shown.threadRef.threadId === target.threadId &&
+            shown.threadRef.environmentId === target.environmentId)
+        ) {
           requestAnimationFrame(() => resolve());
           return;
         }
@@ -49,6 +62,24 @@ export function useWorkspaceDraft(projectRef?: ScopedProjectRef) {
 
   return {
     destination,
+    defaultProject,
+    openFriday: async (ref: ScopedThreadRef, prompt: string, files: File[]) => {
+      const thread = threads.find(
+        (item) => item.id === ref.threadId && item.environmentId === ref.environmentId,
+      );
+      if (!thread || thread.archivedAt != null || thread.deletedAt != null) return null;
+      const existing = readComposerDraftPrompt(ref);
+      if (prompt)
+        useComposerDraftStore
+          .getState()
+          .setPrompt(ref, existing ? [existing, prompt].join("\n\n") : prompt);
+      await router.navigate({
+        to: "/$environmentId/$threadId",
+        params: buildThreadRouteParams(ref),
+      });
+      if (files.length) void attachOnceShown(ref, files);
+      return ref;
+    },
     openDraft: async (prompt?: string, files: File[] = []) => {
       if (!destination) return null;
       const opened = await handleNewThread(destination, prompt ? { prompt } : undefined);

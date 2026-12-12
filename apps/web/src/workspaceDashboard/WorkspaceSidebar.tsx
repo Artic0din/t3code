@@ -51,7 +51,6 @@ import { buildThreadRouteParams } from "../threadRoutes";
 import { useThreadSelectionStore } from "../threadSelectionStore";
 import { CompactTime } from "./CompactTime";
 import { decisionAnchor } from "./decisionQueue";
-import { everyChatListKnownAtom } from "./everyChatListKnown";
 import { filterSpaces, groupSpaces } from "./groupSpaces";
 import { ListMenu, STATUSES } from "./ListMenu";
 import { spaceShows, type Space } from "./model";
@@ -222,6 +221,7 @@ function RailSections({ routeReveal }: { readonly routeReveal: SidebarRouteRevea
   const groups = filterSpaces(
     groupSpaces(workspace.spaces, useSpaceGroups(), sorts),
     filters.spaces,
+    needsMe.attention,
   );
   const [naming, setNaming] = useState<Naming | null>(null);
 
@@ -299,6 +299,7 @@ function RailSections({ routeReveal }: { readonly routeReveal: SidebarRouteRevea
           }
         >
           <SidebarSpaces
+            attention={needsMe.attention}
             groups={groups}
             canOrderSpaces={
               canMoveSpaces && sorts.spaces === "manual" && !isFiltering(filters.spaces)
@@ -378,15 +379,14 @@ function RailSection({
 
 function NeedsMe({
   spaces,
-  needsMe: { listed, count },
+  needsMe: { listed, count, complete },
 }: {
   readonly spaces: readonly Space[];
   readonly needsMe: ReturnType<typeof useNeedsMe>;
 }) {
-  const everyListKnown = useAtomValue(everyChatListKnownAtom);
   return (
     <RailSection title="Needs me" count={count}>
-      {listed.requests.length + listed.decisions.length === 0 && everyListKnown ? (
+      {listed.requests.length + listed.decisions.length === 0 && complete ? (
         <p data-home-rail-caught-up="">All caught up</p>
       ) : null}
       {listed.requests.map((request) => (

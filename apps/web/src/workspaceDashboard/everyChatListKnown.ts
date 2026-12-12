@@ -8,7 +8,9 @@ import { allEnvironmentShellsBootstrappedAtom, environmentShell } from "../state
 export const everyChatListKnownAtom = Atom.make(
   (get) =>
     get(allEnvironmentShellsBootstrappedAtom) &&
-    [...enabledEnvironmentIds(get(environmentCatalog.catalogValueAtom))].every((environmentId) =>
-      get(environmentShell.hasSnapshotAtom(environmentId)),
+    [...enabledEnvironmentIds(get(environmentCatalog.catalogValueAtom))].every(
+      (environmentId) =>
+        get(environmentShell.hasSnapshotAtom(environmentId)) &&
+        get(environmentShell.statusAtom(environmentId)) === "live",
     ),
 );

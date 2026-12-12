@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import { everyChatListKnownAtom } from "./everyChatListKnown";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import { RuntimeRequestId, type ScopedThreadRef } from "@t3tools/contracts";
@@ -14,7 +16,8 @@ export type NeedsMeRequest = Pick<
 
 /** What waits on the user, for Home and the sidebar to list and count alike. */
 export function useNeedsMe({ spaces, waiting, threads }: Workspace) {
-  const decisions = useWorkspaceDecisions(spaces);
+  const { decisions, complete } = useWorkspaceDecisions(spaces);
+  const everyListKnown = useAtomValue(everyChatListKnownAtom);
   const openDecisions = decisions.filter((row) => row.card.status === "open");
   const requests = useHandledRequests(
     waiting,
@@ -30,6 +33,7 @@ export function useNeedsMe({ spaces, waiting, threads }: Workspace) {
   }
 
   // A chat answered more than once is listed for the last answer.
+  const waitingKeys = new Set(requests.waiting.map(requestKey));
   const handedOff = new Map<string, NeedsMeRequest>();
   for (const outcome of requests.handled.toSorted((left, right) => left.at - right.at)) {
     const { key, ref, kind, since, at } = outcome;
@@ -41,6 +45,13 @@ export function useNeedsMe({ spaces, waiting, threads }: Workspace) {
   }
   return {
     decisions,
+    complete: complete && everyListKnown,
+    attention: new Set([
+      ...openDecisions.map((row) => row.space),
+      ...spaces.filter((space) =>
+        space.waiting.some((request) => waitingKeys.has(requestKey(request))),
+      ),
+    ]),
     requests,
     count: requests.waiting.length + openDecisions.length,
     /** The sidebar's list, which also keeps what the agent is acting on. */

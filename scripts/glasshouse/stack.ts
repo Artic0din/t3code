@@ -203,6 +203,17 @@ export class FixtureFeeds {
   answer(request: FeedRequest): { status: number; type: string; body: string | Buffer } {
     const media = FEED_MEDIA[request.url.pathname];
     if (media) return { status: 200, ...media };
+    if (
+      request.method === "POST" &&
+      request.url.pathname === "/glasshouse-feeds/decisions/reserve"
+    ) {
+      const { requestId } = JSON.parse(request.body);
+      return {
+        status: 200,
+        type: "application/json",
+        body: JSON.stringify({ version: 1, requestId }),
+      };
+    }
     const name = feedName(request.url.pathname);
     if (!name) return { status: 404, type: "text/plain", body: "No such feed" };
     this.requests.push(request);

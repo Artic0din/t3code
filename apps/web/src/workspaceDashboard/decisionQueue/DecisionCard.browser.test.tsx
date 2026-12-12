@@ -281,6 +281,7 @@ describe("the shared decision card", () => {
     const takeover = {
       ...first,
       scope: otherChat,
+      title: "Other cover?",
       askedAt: card.askedAt + 1,
       updatedAt: card.updatedAt + 1,
     };
@@ -295,28 +296,13 @@ describe("the shared decision card", () => {
     await using reloaded = await render(
       <Queue candidates={[first, takeover]} sendHandoff={sendHandoff} storage={storage} />,
     );
-    const moved = article(reloaded);
-    await expect.element(moved).toHaveAttribute("id", decisionAnchor({ key: decisionKey(card) }));
+    const moved = reloaded.getByRole("article", { name: "Other cover?" });
     await expect
-      .element(moved.getByRole("button", { name: "Confirm and send" }))
-      .not.toBeInTheDocument();
-    await expect
-      .element(moved.getByRole("alert"))
-      .toHaveTextContent(
-        "You wrote this for another chat or an earlier version, and it may have arrived. Check it before sending it to Fixture thread.",
-      );
-    await expect
-      .element(moved.getByRole("textbox", { name: "Reply" }))
-      .toHaveValue("Please use the short cover layout.");
-    await moved.getByRole("button", { name: "Review reply" }).click();
-    await expect.element(moved.getByText("Send to Fixture thread?")).toBeVisible();
+      .element(moved)
+      .toHaveAttribute("id", decisionAnchor({ key: decisionKey(takeover) }));
+    await expect.element(moved.getByRole("alert")).not.toBeInTheDocument();
+    await expect.element(article(reloaded).getByRole("alert")).toBeVisible();
     expect(sendHandoff).toHaveBeenCalledTimes(1);
-    await moved.getByRole("button", { name: "Confirm and send" }).click();
-    await expect.element(moved.getByRole("status")).toBeVisible();
-    const [before, after] = sendHandoff.mock.calls.map(([request]) => request);
-    expect(before!.scope).toEqual(fixtureScope);
-    expect(after).toMatchObject({ scope: otherChat, text: "Please use the short cover layout." });
-    expect(after!.clientRequestId).not.toBe(before!.clientRequestId);
   });
 
   it("warns that an earlier reply may have arrived before it sends any other", async () => {
@@ -564,6 +550,8 @@ describe("the shared decision card", () => {
     const fetch = vi.spyOn(window, "fetch").mockImplementation(async (input, init) => {
       const { pathname } = new URL(String(input), window.location.href);
       if (pathname === "/workspace-feeds.json") return new Response(null, { status: 404 });
+      if (pathname === "/decisions/reserve")
+        return Response.json({ version: 1, requestId: JSON.parse(String(init?.body)).requestId });
       if (init?.method === "POST") {
         if (status !== 200) {
           refused++;
@@ -701,13 +689,13 @@ describe("the shared decision card", () => {
       await vi.waitFor(() => expect(accepted).toHaveLength(1));
       await first.unmount();
       await using second = await render(<Queue {...feed} storage={storage} />);
-      await using _third = await render(<Queue {...feed} storage={storage} />);
-      const shown = () => document.querySelectorAll("article").length;
-      await vi.waitFor(() => expect(shown()).toBe(2));
+      await using third = await render(<Queue {...feed} storage={storage} />);
+      await expect.element(article(second)).toBeVisible();
+      await expect.element(article(third)).toBeVisible();
 
       offline = true;
       await handle(second);
-      await vi.waitFor(() => expect(shown()).toBe(0));
+      await expect.element(article(third)).not.toBeInTheDocument();
     } finally {
       fetch.mockRestore();
     }

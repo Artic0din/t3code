@@ -46,11 +46,13 @@ export function useSpaceResources(
     readonly lead?: FeedProject;
   } = {},
 ): SpaceResourceState {
-  const projects = new Map<string, FeedProject>();
+  const projects = new Map<string, FeedProject[]>();
   // Copies of one repository share a read. The lead's goes first so that read is its own.
   for (const copy of [...(lead ? [lead] : []), ...(copies ?? [project])]) {
     const key = feedKey(copy);
-    if (!projects.has(key)) projects.set(key, copy);
+    const group = projects.get(key);
+    if (!group) projects.set(key, [copy]);
+    else if (!group.some((project) => sameProject(project, copy))) group.push(copy);
   }
   const sources = data === undefined && feedPath ? JSON.stringify([...projects.entries()]) : "";
   const [result, setResult] = useState<{
@@ -66,14 +68,21 @@ export function useSpaceResources(
   useEffect(() => {
     if (!enabled || !sources || !feedPath) return;
     const controller = new AbortController();
-    const sourcesToRead = JSON.parse(sources) as readonly (readonly [string, FeedProject])[];
+    const sourcesToRead = JSON.parse(sources) as readonly (readonly [
+      string,
+      readonly FeedProject[],
+    ])[];
     let scheduled: number | undefined;
     async function read(path: string) {
       const origin = await feedOrigin();
       if (controller.signal.aborted) return;
       const next = await Promise.all(
-        sourcesToRead.map(async ([sourceKey, copy]) => {
-          const url = origin === null ? null : spaceFeedUrl(path, origin, copy, copy.repository);
+        sourcesToRead.map(async ([sourceKey, list]) => {
+          const copy = list[0]!;
+          const url =
+            origin === null
+              ? null
+              : spaceFeedUrl(path, origin, copy, copy.repository, list.slice(1));
           const found =
             url === null ? null : await loadSpaceResources(url, copy, controller.signal);
           return found && scopeFeedEntries(found, sourceKey);

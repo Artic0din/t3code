@@ -31,12 +31,14 @@ import { spaceGroups, useSpaceGroups, useUnsentGroupEdits } from "./workspaceSyn
 export type Naming = { readonly rename: string } | { readonly create: Space | null };
 
 export function SidebarSpaces({
+  attention,
   groups,
   canOrderSpaces,
   canOrderGroups,
   naming,
   setNaming,
 }: {
+  readonly attention: ReadonlySet<Space>;
   readonly groups: ReturnType<typeof groupSpaces>;
   readonly canOrderSpaces: boolean;
   readonly canOrderGroups: boolean;
@@ -48,6 +50,7 @@ export function SidebarSpaces({
     <>
       {groups.map(({ group, spaces }) => (
         <SpaceList
+          attention={attention}
           key={group?.id ?? ""}
           group={group}
           spaces={spaces}
@@ -73,6 +76,7 @@ export function SidebarSpaces({
 }
 
 function SpaceList({
+  attention,
   group,
   spaces,
   canOrder,
@@ -81,6 +85,7 @@ function SpaceList({
   isNaming,
   setNaming,
 }: {
+  readonly attention: ReadonlySet<Space>;
   readonly group: SpaceGroup | null;
   readonly spaces: readonly Space[];
   readonly canOrder: boolean;
@@ -117,12 +122,10 @@ function SpaceList({
     else if (clicked.value === "up") spaceGroups.move(group.id, -1);
     else if (clicked.value === "down") spaceGroups.move(group.id, 1);
     else if (clicked.value === "delete") {
-      const confirmed =
-        spaces.length === 0 ||
-        (await api.dialogs.confirm(
-          `Delete the group "${group.name}"?\nIts Spaces stay in the list.`,
-          { variant: "destructive" },
-        ));
+      const confirmed = await api.dialogs.confirm(
+        `Delete the group "${group.name}"?\nIts Spaces stay in the list.`,
+        { variant: "destructive" },
+      );
       if (confirmed) spaceGroups.remove(group.id);
     }
   }
@@ -139,6 +142,7 @@ function SpaceList({
       space,
       row: (
         <CompactSpaceLink
+          needsAttention={attention.has(space)}
           space={space}
           onNewGroup={() => setNaming({ create: space })}
           moves={canOrder && group ? { up: next(-1), down: next(1) } : undefined}

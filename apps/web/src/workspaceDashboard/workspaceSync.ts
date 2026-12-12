@@ -18,6 +18,11 @@ export const spaceGroups = createSpaceGroups({
   request,
   newId: randomUUID,
   onEdit: () => void spaceGroups.sync(),
+  onConflict: () =>
+    void toastManager.add({
+      type: "error",
+      title: "Kept the newer group change from another device",
+    }),
   onMoveLost: () => void toastManager.add({ type: "error", title: "Move not saved" }),
 });
 

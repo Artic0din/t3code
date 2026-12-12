@@ -66,11 +66,24 @@ describe("decision queue", () => {
     ).toHaveLength(1);
   });
 
+  it("keeps unrelated questions with one PR link independent", () => {
+    const a = decisionFixture({ links: [link] });
+    const b = decisionFixture({
+      id: "different",
+      scope: { ...fixtureScope, threadId: "b" },
+      links: [link],
+    });
+    expect(buildDecisionQueue([a, b], [], now)).toHaveLength(2);
+    expect(buildDecisionQueue([{ ...a, resolvedAt: now }, b], [], now).map((c) => c.key)).toEqual([
+      decisionKey(b),
+    ]);
+  });
+
   it("D18: keeps one stable card across updates and overlapping sweep aliases in any input order", () => {
-    const first = decisionFixture({ links: [link] });
+    const first = decisionFixture({ threadAnchor: "original", links: [link] });
     const updated = { ...first, title: "Choose an updated cover", updatedAt: now - 20 };
     const alias = decisionFixture({
-      scope: { ...fixtureScope, threadId: "another-thread" },
+      threadAnchor: "original",
       id: "sweep-alias",
       source: "sweep",
       score: 0.8,
@@ -80,7 +93,7 @@ describe("decision queue", () => {
     });
     const card = openCard([first, updated, alias]);
     expect(card.title).toBe(alias.title);
-    expect(card.scope.threadId).toBe("another-thread");
+    expect(card.scope.threadId).toBe(first.scope.threadId);
     expect(card.key).toBe(openCard([first]).key);
     expect(buildDecisionQueue([alias, updated, first], [], now)).toEqual([card]);
     expect(decisionAnchor(card)).toBe(decisionAnchor(openCard([first])));
@@ -99,8 +112,13 @@ describe("decision queue", () => {
   });
 
   it("D19: suppresses overlap with a resolved feed item for exactly seven days", () => {
-    const older = decisionFixture({ links: [link], resolvedAt: now });
-    const newer = decisionFixture({ id: "new-alias", links: [link], updatedAt: now + 100 });
+    const older = decisionFixture({ threadAnchor: "shared", links: [link], resolvedAt: now });
+    const newer = decisionFixture({
+      id: "new-alias",
+      threadAnchor: "shared",
+      links: [link],
+      updatedAt: now + 100,
+    });
     expect(buildDecisionQueue([older, newer], [], now + resolvedCutoffMs - 1)).toEqual([]);
     expect(buildDecisionQueue([older, newer], [], now + resolvedCutoffMs)).toMatchObject([
       { candidate: { id: "new-alias" } },
@@ -108,9 +126,10 @@ describe("decision queue", () => {
   });
 
   it("D19: keeps a reworded candidate dismissed until the seven-day boundary including aliases", () => {
-    const original = decisionFixture({ links: [link] });
+    const original = decisionFixture({ threadAnchor: "shared", links: [link] });
     const alias = decisionFixture({
       id: "reworded",
+      threadAnchor: "shared",
       title: "Review another phrasing",
       links: [link],
     });
