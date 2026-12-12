@@ -23,7 +23,14 @@ appCheck("sidebar/four-menu-items", async (t) => {
   await t.click(nav.getByRole("link", { name: "Home" }), "Home");
   await t.see(find.main(page).getByRole("heading", { name: /^Good / }), "Home's greeting");
   await t.click(nav.getByText("Skills", { exact: true }), "Skills");
-  await t.see(find.chatComposer(page).filter({ hasText: "$" }), "a draft that lists skills");
+  await t.eventually(() => new URL(page.url()).pathname !== "/", "Skills went nowhere");
+  const opened = new URL(page.url()).pathname;
+  assert(opened === "/skills", `Skills opened ${opened}, not its page`);
+  await t.see(
+    find.main(page).getByRole("heading", { name: "Skills", level: 1 }),
+    "the Skills page",
+  );
+  assert(!(await find.chatComposer(page).isVisible()), "Skills shows a chat");
 });
 
 appCheck("sidebar/named-assistant", async (t) => {

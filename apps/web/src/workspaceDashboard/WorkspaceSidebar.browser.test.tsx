@@ -1,11 +1,17 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
+  AgentToolsListError,
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2GetShellSnapshotError,
+  ProviderInstanceId,
   RunId,
   RuntimeRequestId,
   ThreadId,
+  WS_METHODS,
+  type AgentToolsList,
+  type AgentToolsListInput,
+  type AgentToolsSkill,
   type OrchestrationV2Command,
   type OrchestrationV2GetOlderSettledThreadsInput,
   type OrchestrationV2ShellStreamItem,
@@ -31,6 +37,8 @@ import { useThreadSelectionStore } from "~/threadSelectionStore";
 
 import {
   answerRpc,
+  CLAUDE_PROVIDER,
+  CODEX_PROVIDER,
   dispatchedCommands,
   ENVIRONMENT_ID,
   installFakeEnvironment,
@@ -119,6 +127,7 @@ async function openApp({
   settings = {},
   projects,
   feed = true,
+  providers,
 }: {
   readonly threads?: readonly EnvironmentThreadShell[];
   readonly path?: string;
@@ -131,6 +140,7 @@ async function openApp({
   readonly projects?: readonly (typeof atlas)[];
   /** False: this app has no groups feed, as by default. */
   readonly feed?: boolean;
+  readonly providers?: ReadonlyArray<unknown>;
 }) {
   const before = { width: window.innerWidth, height: window.innerHeight };
   await page.viewport(width, 800);
@@ -145,7 +155,11 @@ async function openApp({
     ...settings,
   });
   await serve(threads, 0, projects);
-  const environment = installFakeEnvironment([], { acceptCommands: true, holdCommand: hold });
+  const environment = installFakeEnvironment([], {
+    acceptCommands: true,
+    holdCommand: hold,
+    ...(providers && { providers }),
+  });
   const feeds = {
     groups,
     fault: (feed ? null : 404) as null | "offline" | "read-only" | 403 | 404,
@@ -326,6 +340,77 @@ it("asks on Home when the assistant has no chat yet", async () => {
   await using app = await openApp({ path: "/spaces" });
   await app.sidebar.getByRole("button", { name: "Friday" }).click();
   await expect.element(page.getByRole("textbox", { name: "Ask Friday anything…" })).toHaveFocus();
+});
+
+const toolsSkill = (name: string, extra: Partial<AgentToolsSkill> = {}): AgentToolsSkill => ({
+  name,
+  providers: [ProviderInstanceId.make(CODEX_PROVIDER.instanceId)],
+  settingsEnabled: true,
+  enabled: true,
+  ...extra,
+});
+const skillNames = () =>
+  [...page.getByRole("main").element().querySelectorAll("li strong")].map(
+    (name) => name.textContent,
+  );
+
+it("opens Skills on its own page and starts no chat", async () => {
+  const lists = Promise.withResolvers<AgentToolsList>();
+  using _lists = answerRpc(WS_METHODS.toolsList, () => Effect.promise(() => lists.promise));
+  await using app = await openApp({ threads: [plain] });
+  await expect.element(app.section("Recents").getByRole("link")).toBeVisible();
+  await app.sidebar.getByText("Skills", { exact: true }).click();
+  await vi.waitFor(() => expect(app.path()).not.toBe("/"));
+  expect(app.path()).toBe("/skills");
+  const main = page.getByRole("main");
+  await expect.element(main.getByRole("heading", { name: "Skills", level: 1 })).toBeVisible();
+  await expect.element(main.getByText("Loading skills")).toBeVisible();
+  expect(main.getByText("No skills found").query()).toBeNull();
+  lists.resolve({ mcpServers: [], skills: [] });
+  await expect.element(main.getByText("No skills found")).toBeVisible();
+  expect(app.recents()).toEqual(["Plain chat"]);
+});
+
+it("lists every Space's skills, also those the agents' config holds back", async () => {
+  using _lists = answerRpc(WS_METHODS.toolsList, ({ projectId }: AgentToolsListInput) =>
+    Effect.succeed({
+      mcpServers: [],
+      skills:
+        projectId === atlas.id
+          ? [
+              toolsSkill("frontend-design", { description: "Build distinctive interfaces" }),
+              toolsSkill("pdf", { description: "Read, fill and merge PDF files" }),
+              toolsSkill("switched-off", { enabled: false }),
+              toolsSkill("idle-agent", { providers: [ProviderInstanceId.make("claude-off")] }),
+            ]
+          : [toolsSkill("PDF"), toolsSkill("review", { description: "Review a diff" })],
+    }),
+  );
+  await using _app = await openApp({
+    path: "/skills",
+    providers: [
+      // The config names a catalog it has not sent: its skills arrive only on request.
+      { ...CODEX_PROVIDER, skills: [], catalogDigest: "held-back" },
+      { ...CLAUDE_PROVIDER, instanceId: "claude-off", enabled: false, skills: [] },
+    ],
+  });
+  const main = page.getByRole("main");
+  await expect.element(main.getByText("Review a diff")).toBeVisible();
+  expect(skillNames()).toEqual(["frontend-design", "pdf", "review"]);
+  expect(main.getByText("No skills found").query()).toBeNull();
+});
+
+it("says when skills could not load, apart from having none", async () => {
+  using _lists = answerRpc(WS_METHODS.toolsList, ({ projectId }: AgentToolsListInput) =>
+    projectId === atlas.id
+      ? Effect.fail(new AgentToolsListError({ message: "Couldn't read the skills." }))
+      : Effect.succeed({ mcpServers: [], skills: [toolsSkill("review")] }),
+  );
+  await using _app = await openApp({ path: "/skills" });
+  const main = page.getByRole("main");
+  await expect.element(main.getByText("Some skills couldn’t be loaded")).toBeVisible();
+  expect(skillNames()).toContain("review");
+  expect(main.getByText("No skills found").query()).toBeNull();
 });
 
 it("groups Spaces under the owner's names, here and on their other machines", async () => {

@@ -94,7 +94,7 @@
     "source": "plain",
     "baseline": "MATCH",
     "knownGap": false,
-    "note": "Skills opens a draft; WD:272",
+    "note": "Skills opens its own page; WD:272",
     "check": "sidebar/four-menu-items",
     "proof": "view"
   },
@@ -882,12 +882,12 @@
   {
     "id": "U1",
     "section": "Pulse",
-    "claim": "Seven tabs, counts, alerts",
+    "claim": "Six tabs, counts, alerts",
     "source": "feed",
     "baseline": "PARTIAL",
     "knownGap": true,
-    "note": "Alerts on Wallets only; PP:374",
-    "check": "pulse/seven-tabs-with-alerts",
+    "note": "Alerts on Wallets only; PP:374; Ryan removed Analytics on 12 Dec 2026 (issue #106)",
+    "check": "pulse/six-tabs-with-alerts",
     "proof": "data"
   },
   {

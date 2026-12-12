@@ -84,7 +84,7 @@ async function takePictures(page: Page, stack: Stack, world: World, folder: stri
     await find.spaceTab(page, "Files").click();
     await shoot("space-files");
     await open("/pulse");
-    for (const tab of ["All", "Machines", "Devices", "Usage", "Wallets", "Analytics", "Shipping"]) {
+    for (const tab of ["All", "Machines", "Devices", "Usage", "Wallets", "Shipping"]) {
       await find.pulseTab(page, tab).click();
       await shoot(`pulse-${tab.toLowerCase()}`);
     }

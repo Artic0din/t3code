@@ -111,7 +111,7 @@ appCheck("plumbing/feedless-says-offline", async (t) => {
     "files, or that they are offline",
   );
   await t.open("/pulse");
-  for (const tab of ["Devices", "Wallets", "Analytics"]) {
+  for (const tab of ["Devices", "Wallets"]) {
     await t.click(find.pulseTab(t.page, tab), `Pulse's ${tab} tab`);
     await t.see(main.getByText(/offline|not connected/i), `that ${tab} is offline`);
   }
