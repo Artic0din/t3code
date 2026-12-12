@@ -5,7 +5,9 @@ import {
   PointerSensor,
   useSensor,
   useSensors,
+  type CollisionDetection,
   type DragEndEvent,
+  type DragStartEvent,
 } from "@dnd-kit/core";
 import { restrictToParentElement, restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
@@ -13,7 +15,7 @@ import { CSS } from "@dnd-kit/utilities";
 import { projectKey } from "@t3tools/client-runtime/state/entities";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { EllipsisIcon } from "lucide-react";
-import { useId, useTransition, type MouseEvent, type ReactNode } from "react";
+import { useId, useRef, useTransition, type MouseEvent, type ReactNode } from "react";
 
 import { contextMenuSourceOf, openContextMenuFromKeyboard } from "../contextMenuSource";
 import { isMacPlatform } from "../lib/utils";
@@ -192,6 +194,15 @@ function SpaceList({
 
 const DRAG = { activationConstraint: { distance: 4 } };
 
+// Pinned Spaces stay first, so a drag lands only among those pinned as the dragged one is.
+const samePinned: CollisionDetection = (args) =>
+  closestCenter({
+    ...args,
+    droppableContainers: args.droppableContainers.filter(
+      ({ data }) => data.current?.["pinned"] === args.active.data.current?.["pinned"],
+    ),
+  });
+
 /** Spaces of one group in the owner's order, which a drag changes. */
 function SortableSpaces({
   labelId,
@@ -205,23 +216,35 @@ function SortableSpaces({
   }[];
 }) {
   const sensors = useSensors(useSensor(PointerSensor, DRAG));
+  const disarm = useRef<(() => void) | null>(null);
   function drop({ active, over }: DragEndEvent) {
     const from = rows.find(({ key }) => key === active.id)?.space;
     const onto = rows.find(({ key }) => key === over?.id)?.space;
-    if (from && onto && from !== onto) spaceGroups.place(spaceNames(from), spaceNames(onto));
+    if (from && onto && from !== onto && from.pinned === onto.pinned) {
+      spaceGroups.place(spaceNames(from), spaceNames(onto));
+    }
   }
   return (
     <DndContext
       sensors={sensors}
-      collisionDetection={closestCenter}
+      collisionDetection={samePinned}
       modifiers={[restrictToVerticalAxis, restrictToParentElement]}
-      onDragStart={swallowNextClick}
+      onDragStart={({ activatorEvent }: DragStartEvent) => {
+        disarm.current?.();
+        if (activatorEvent instanceof PointerEvent) {
+          disarm.current = swallowNextClick(activatorEvent.pointerId);
+        }
+      }}
+      onDragCancel={() => {
+        disarm.current?.();
+        disarm.current = null;
+      }}
       onDragEnd={drop}
     >
       <SortableContext items={rows.map(({ key }) => key)} strategy={verticalListSortingStrategy}>
         <ul aria-labelledby={labelId}>
-          {rows.map(({ key, row }) => (
-            <SortableSpace key={key} id={key}>
+          {rows.map(({ key, space, row }) => (
+            <SortableSpace key={key} id={key} pinned={space.pinned}>
               {row}
             </SortableSpace>
           ))}
@@ -231,8 +254,19 @@ function SortableSpaces({
   );
 }
 
-function SortableSpace({ id, children }: { readonly id: string; readonly children: ReactNode }) {
-  const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id });
+function SortableSpace({
+  id,
+  pinned,
+  children,
+}: {
+  readonly id: string;
+  readonly pinned: boolean;
+  readonly children: ReactNode;
+}) {
+  const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id,
+    data: { pinned },
+  });
   return (
     <li
       ref={setNodeRef}
@@ -245,9 +279,13 @@ function SortableSpace({ id, children }: { readonly id: string; readonly childre
   );
 }
 
-/** A drag released over a link must not follow it. dnd-kit only stops the click's propagation. */
-function swallowNextClick() {
+/**
+ * A drag released over a link must not follow it, and dnd-kit only stops the click's propagation.
+ * Only the click from the drag's own pointer is swallowed; the next press or a cancel disarms it.
+ */
+function swallowNextClick(pointerId: number) {
   const swallow = (event: Event) => {
+    if (!(event instanceof PointerEvent) || event.pointerId !== pointerId) return;
     event.preventDefault();
     stop();
   };
@@ -257,6 +295,7 @@ function swallowNextClick() {
   };
   window.addEventListener("click", swallow, true);
   window.addEventListener("pointerdown", stop, true);
+  return stop;
 }
 
 /** Why the latest group edits are only on this machine. */
