@@ -1,3 +1,4 @@
+import { useGT } from "gt-react";
 import {
   enumerateDays,
   enumerateHourStarts,
@@ -11,6 +12,7 @@ import { useFormattingLocale } from "../i18n/I18nProvider";
 import type { UsageView } from "../state/usage";
 
 export function PulseTrend({ shown }: { readonly shown: NonNullable<UsageView["shown"]> }) {
+  const gt = useGT();
   const locale = useFormattingLocale();
   const id = useId();
   const { window, merged } = shown;
@@ -31,6 +33,8 @@ export function PulseTrend({ shown }: { readonly shown: NonNullable<UsageView["s
       ? formatHourShort(key, window.timeZone, false, locale)
       : formatDayShort(key, locale),
   }));
+  const pointLabel = (p: (typeof points)[number]) =>
+    gt`${{ period: p.label }} · ${{ count: p.value.toLocaleString(locale) }} tokens`;
   const peak = Math.max(...points.map((p) => p.value));
   if (peak <= 0) return null;
   const top = Math.ceil(peak / 2) * 2;
@@ -54,9 +58,7 @@ export function PulseTrend({ shown }: { readonly shown: NonNullable<UsageView["s
             preserveAspectRatio="none"
             className="size-full overflow-visible"
             role="img"
-            aria-label={points
-              .map((p) => p.label + " · " + p.value.toLocaleString(locale) + " tokens")
-              .join(", ")}
+            aria-label={points.map(pointLabel).join(", ")}
           >
             <defs>
               <linearGradient id={id} x1="0" y1="0" x2="0" y2="1">
@@ -82,7 +84,7 @@ export function PulseTrend({ shown }: { readonly shown: NonNullable<UsageView["s
           {points.map((p) => (
             <SharedTooltipTrigger
               key={p.key}
-              label={p.label + " · " + p.value.toLocaleString(locale) + " tokens"}
+              label={pointLabel(p)}
               render={
                 <span
                   className="absolute size-2 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-current bg-card"

@@ -1,8 +1,10 @@
-/* oxlint-disable t3code/no-untranslated-copy -- Workspace dashboard copy is English-only. */
+import { part, plural, useGT } from "gt-react";
 import { Link } from "@tanstack/react-router";
+import * as Schema from "effect/Schema";
 import { ActivityIcon, ChevronDownIcon, ChevronRightIcon, ChevronUpIcon } from "lucide-react";
 import { useState } from "react";
 
+import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useEnvironment, useEnvironments } from "../state/environments";
 import { CompactTime } from "./CompactTime";
 import { requestKey, type Space } from "./model";
@@ -13,20 +15,38 @@ import { SpaceMark, MachineMark } from "./WorkspaceRows";
 import { DashboardPage, WorkspaceSearch } from "./WorkspaceSpaceLayout";
 
 const columns = ["Space", "Activity", "PRs", "Machine", "Recent"] as const;
-type Column = (typeof columns)[number];
 const scopes = ["All", "Needs me", "Running"] as const;
-type Scope = (typeof scopes)[number];
+const preferences = Schema.Struct({
+  scope: Schema.Literals(scopes),
+  column: Schema.Literals(columns),
+  ascending: Schema.Boolean,
+});
+
+const defaultPreferences: typeof preferences.Type = {
+  scope: "All",
+  column: "Recent",
+  ascending: false,
+};
 
 export function WorkspaceSpaces() {
+  const gt = useGT();
+  const scopeLabels = { All: gt`All`, "Needs me": gt`Needs me`, Running: gt`Running` };
+  const columnLabels = {
+    Space: gt`Space`,
+    Activity: gt`Activity`,
+    PRs: gt`PRs`,
+    Machine: gt`Machine`,
+    Recent: gt`Recent`,
+  };
   const { workspace, bootstrapped } = useWorkspace();
   const { environments } = useEnvironments();
   const { decisions, requests, complete } = useNeedsMe(workspace);
   const [query, setQuery] = useState("");
-  const [scope, setScope] = useState<Scope>("All");
-  const [sort, setSort] = useState<{ column: Column; ascending: boolean }>({
-    column: "Recent",
-    ascending: false,
-  });
+  const [{ scope, column: sortColumn, ascending }, setPreferences] = useLocalStorage(
+    "t3code:workspace-spaces:v1",
+    defaultPreferences,
+    preferences,
+  );
   const machines = new Map(environments.map((env) => [env.environmentId, env.label]));
   const waitingKeys = new Set(requests.waiting.map(requestKey));
   const open = new Map<Space, number>();
@@ -66,61 +86,62 @@ export function WorkspaceSpaces() {
       Machine: () => a.machine.localeCompare(b.machine),
       Recent: () => a.space.updatedAt.localeCompare(b.space.updatedAt),
     };
-    return by[sort.column]() * (sort.ascending ? 1 : -1);
+    return by[sortColumn]() * (ascending ? 1 : -1);
   });
   const machineCount = new Set(
     shown.flatMap(({ space }) => space.copies.map((copy) => copy.environmentId)),
   ).size;
   return (
-    <DashboardPage title="Spaces">
+    <DashboardPage title={gt`Spaces`}>
       <div data-spaces="">
         <div data-space-title="">
-          <h1>Spaces</h1>
+          <h1>{gt`Spaces`}</h1>
           <div className="w-60 max-w-full">
-            <WorkspaceSearch label="Search spaces" value={query} onChange={setQuery} />
+            <WorkspaceSearch label={gt`Search spaces`} value={query} onChange={setQuery} />
           </div>
         </div>
         <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
-          <div data-space-tabs="" role="group" aria-label="Filter spaces">
+          <div data-space-tabs="" role="group" aria-label={gt`Filter spaces`}>
             {scopes.map((label) => (
               <button
                 key={label}
                 type="button"
                 aria-pressed={scope === label}
-                onClick={() => setScope(label)}
+                onClick={() => setPreferences((current) => ({ ...current, scope: label }))}
               >
-                {label} <small>{groups[label].length}</small>
+                {scopeLabels[label]} <small>{groups[label].length}</small>
               </button>
             ))}
           </div>
           <span className="text-xs text-muted-foreground">
-            {machineCount} {machineCount === 1 ? "machine" : "machines"}
+            {gt`${plural({ count: machineCount }, { one: part`${{ count: machineCount }} machine`, other: part`${{ count: machineCount }} machines` })}`}
           </span>
         </div>
         <div className="rounded-xl border bg-card">
-          <div data-space-grid="" role="group" aria-label="Sort spaces">
+          <div data-space-grid="" role="group" aria-label={gt`Sort spaces`}>
             {columns.map((column) => (
               <button
                 type="button"
                 key={column}
-                aria-label={column}
-                aria-pressed={column === sort.column}
+                aria-label={columnLabels[column]}
+                aria-pressed={column === sortColumn}
                 aria-description={
-                  column === sort.column ? (sort.ascending ? "Ascending" : "Descending") : undefined
+                  column === sortColumn ? (ascending ? gt`Ascending` : gt`Descending`) : undefined
                 }
                 onClick={() =>
-                  setSort({
+                  setPreferences({
+                    scope,
                     column,
                     ascending:
-                      sort.column === column
-                        ? !sort.ascending
+                      sortColumn === column
+                        ? !ascending
                         : column === "Space" || column === "Machine",
                   })
                 }
               >
-                {column}
-                {column === sort.column ? (
-                  sort.ascending ? (
+                {columnLabels[column]}
+                {column === sortColumn ? (
+                  ascending ? (
                     <ChevronUpIcon aria-hidden />
                   ) : (
                     <ChevronDownIcon aria-hidden />
@@ -143,10 +164,10 @@ export function WorkspaceSpaces() {
           {!shown.length && (
             <p role="status" className="p-8 text-center text-sm text-muted-foreground">
               {!bootstrapped || (scope === "Needs me" && !complete)
-                ? "Checking spaces…"
+                ? gt`Checking spaces…`
                 : !workspace.spaces.length
-                  ? "No spaces"
-                  : "No matching spaces"}
+                  ? gt`No spaces`
+                  : gt`No matching spaces`}
             </p>
           )}
         </div>
@@ -166,6 +187,7 @@ function SpaceRow({
   readonly machineName: string;
   readonly running: boolean;
 }) {
+  const gt = useGT();
   const machine = useEnvironment(space.latestMachine);
   const { menuProps } = useSpaceMenu(space);
   return (
@@ -186,15 +208,15 @@ function SpaceRow({
           {waiting && !running ? (
             <span className="flex items-center gap-1.5 text-(--workspace-blue)">
               <i data-home-attention-dot="" />
-              {waiting} waiting
+              {gt`${{ count: waiting }} waiting`}
             </span>
           ) : space.workingCount ? (
             <>
               <ActivityIcon aria-hidden />
-              {space.workingCount} running
+              {gt`${{ count: space.workingCount }} running`}
             </>
           ) : (
-            "Quiet"
+            gt`Quiet`
           )}
         </span>
         <span>{space.openPullRequests.length || "–"}</span>
@@ -202,7 +224,7 @@ function SpaceRow({
           <span aria-hidden>
             <MachineMark machine={machine} />
           </span>
-          <span className="truncate">{machineName || "Unknown"}</span>
+          <span className="truncate">{machineName || gt`Unknown`}</span>
         </span>
         <time dateTime={space.updatedAt}>
           <CompactTime timestamp={space.updatedAt} />

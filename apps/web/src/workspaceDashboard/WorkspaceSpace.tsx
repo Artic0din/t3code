@@ -1,4 +1,5 @@
-/* oxlint-disable t3code/no-untranslated-copy -- Workspace dashboard copy is English-only. */
+/* oxlint-disable t3code/no-untranslated-copy -- Legacy workspace labels are English-only. */
+import { useGT } from "gt-react";
 import {
   type EnvironmentId,
   type ScopedProjectRef,
@@ -53,6 +54,7 @@ import { DashboardPage } from "./WorkspaceSpaceLayout";
 export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProjectRef }) {
   const { environments } = useEnvironments();
   const [selected, setSelected] = useState({ key: "", hash: "", tab: "overview" });
+  const gt = useGT();
   const focusedRequest = useLocation({ select: (location) => location.hash });
   const key = projectKey(projectRef);
   const tab = selected.key === key && selected.hash === focusedRequest ? selected.tab : "overview";
@@ -152,7 +154,7 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
               className="inline-flex items-center gap-1 text-sm text-(--workspace-blue) hover:underline"
             >
               <ChevronLeftIcon aria-hidden className="size-3.5" />
-              Spaces
+              {gt`Spaces`}
             </Link>
             {space && <SpaceActions space={space} />}
           </div>
@@ -285,14 +287,14 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
         {(tab === "overview" || tab === "chats") && chats.length > 0 ? (
           <section>
             <SectionHeading count={history.ready ? chats.length : 0}>
-              {tab === "overview" ? "Recent chats" : "Chats"}
+              {tab === "overview" ? gt`Recent chats` : gt`Chats`}
               {tab === "overview" ? (
                 <button
                   type="button"
                   data-space-view-all=""
                   onClick={() => setSelected({ key, hash: focusedRequest, tab: "chats" })}
                 >
-                  All chats <ChevronRightIcon aria-hidden className="size-3.5" />
+                  {gt`All chats`} <ChevronRightIcon aria-hidden className="size-3.5" />
                 </button>
               ) : null}
             </SectionHeading>

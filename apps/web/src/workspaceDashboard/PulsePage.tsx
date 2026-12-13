@@ -1,4 +1,5 @@
-/* oxlint-disable t3code/no-untranslated-copy -- Workspace dashboard copy is English-only. */
+/* oxlint-disable t3code/no-untranslated-copy -- Legacy workspace labels are English-only. */
+import { useGT } from "gt-react";
 import styles from "./pulse.module.css";
 import {
   USAGE_CONTRACT_VERSION,
@@ -394,6 +395,7 @@ function UsagePanel({
   environments: ReturnType<typeof useEnvironments>["environments"];
   freshness?: ReactNode;
 }) {
+  const gt = useGT();
   const locale = useFormattingLocale();
   const providers = useEnvironmentProviders();
   const nativeGroups =
@@ -414,7 +416,7 @@ function UsagePanel({
       note={
         openDetails && (
           <Button size="xs" variant="ghost" onClick={openDetails}>
-            View breakdown <ChevronRightIcon />
+            {gt`View breakdown`} <ChevronRightIcon />
           </Button>
         )
       }
@@ -525,6 +527,7 @@ function usageWindow(days: number) {
 }
 
 export function PulsePage() {
+  const gt = useGT();
   const formattingLocale = useFormattingLocale();
   const now = useNowMinute() + ":00.000Z";
   const { environments } = useEnvironments();
@@ -753,7 +756,7 @@ export function PulsePage() {
                 title="Machines"
                 note={
                   <span>
-                    {connected.length} of {environments.length} online
+                    {gt`${{ online: connected.length }} of ${{ total: environments.length }} online`}
                   </span>
                 }
                 footer={tab === "all" && freshness(...times.machines)}
@@ -787,10 +790,10 @@ export function PulsePage() {
             {shows("devices") && (
               <section className={styles["pulse-panel"]}>
                 <div className={styles["pulse-heading"]}>
-                  <h2>{tab === "all" ? "Devices" : "Devices & test hub"}</h2>
+                  <h2>{tab === "all" ? gt`Devices` : gt`Devices & test hub`}</h2>
                   {tab === "all" ? (
                     <Button size="xs" variant="ghost" onClick={() => setTab("devices")}>
-                      Test hub <ChevronRightIcon />
+                      {gt`Test hub`} <ChevronRightIcon />
                     </Button>
                   ) : ledger ? (
                     <span>{queued} queued/active in ledger</span>
@@ -830,11 +833,10 @@ export function PulsePage() {
                 {tab === "all" && ledger && ledger.length > 0 && (
                   <div className="mt-2 flex items-center justify-between text-xs text-muted-foreground">
                     <span>
-                      {ledger.filter((slot) => slot.state === "active").length} active ·{" "}
-                      {alerts.devices} queued
+                      {gt`${{ active: ledger.filter((slot) => slot.state === "active").length }} active · ${{ queued: alerts.devices }} queued`}
                     </span>
                     <Button size="xs" variant="ghost" onClick={() => setTab("devices")}>
-                      View queue
+                      {gt`View queue`}
                     </Button>
                   </div>
                 )}
@@ -847,7 +849,7 @@ export function PulsePage() {
               note={
                 tab === "all" && (
                   <Button size="xs" variant="ghost" onClick={() => setTab("shipping")}>
-                    View all pull requests <ChevronRightIcon />
+                    {gt`View all pull requests`} <ChevronRightIcon />
                   </Button>
                 )
               }

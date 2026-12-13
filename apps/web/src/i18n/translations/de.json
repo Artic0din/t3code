@@ -23284,5 +23284,52 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % verbraucht über ", ["accounts"], " Konten"],
   "39b83a62239554fc": "Richtung der Nutzungslimit-Balken auf Standard zurücksetzen",
   "1d28859f957f9a4b": "Verbraucht",
-  "4817dcff4ca87b3a": [["elapsed"], " % sollten jetzt verbraucht sein"]
+  "4817dcff4ca87b3a": [["elapsed"], " % sollten jetzt verbraucht sein"],
+  "013282aab8624f15": "Aufschlüsselung anzeigen",
+  "5f7a9f82b072ed25": [["online"], " von ", ["total"], " online"],
+  "f6685e7d403d1c7c": "Geräte und Testzentrum",
+  "ed0d92dac2efc551": "Testzentrum",
+  "19d6f69c8ff4a8fe": [["active"], " aktiv · ", ["queued"], " in der Warteschlange"],
+  "352c4f0f9f7f1d8b": "Warteschlange anzeigen",
+  "4215771be6081b53": "Alle Pull Requests anzeigen",
+  "65a092fc6b10241d": [["period"], " · ", ["count"], " Token"],
+  "ebc91ff0756f0e11": "Alle Agenten",
+  "32d97216963a0097": "Keine Skills gefunden",
+  "afdc1032aceff34f": "Bisher keine passenden Skills gefunden",
+  "8c8283a5cd8c1d79": "Keine passenden Skills",
+  "8754f848a7e12c63": "Skills aktualisieren",
+  "56b74515b80d312a": "Skills durchsuchen",
+  "8264c91d060bb186": "Skills nach Agent filtern",
+  "1e670b8daa0bff4e": "Verfügbar für",
+  "daeee88368d03928": "Skill-Namen kopieren",
+  "cc372d5fac4e6b68": "Skill-Name konnte nicht kopiert werden",
+  "41f15351cf357553": "Bereiche",
+  "cec6896ba887bea2": "Letzte Chats",
+  "bd0120dfa7e34f57": "Chats",
+  "bc7c4ef1e8152753": "Alle Chats",
+  "cc61c0e08d01bcfe": "Alle",
+  "54a82345015dbaf0": "Eingabe nötig",
+  "efdbd4ccb92477cc": "Bereich",
+  "957f336e59850b94": "PRs",
+  "4a60f0faf05b4ef1": "Rechner",
+  "ac29b0467dc525e8": "Zuletzt",
+  "dcc8edc64e1712f4": "Bereiche durchsuchen",
+  "6c129a078c587d8f": "Bereiche filtern",
+  "7de5e681d2cb7dc4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Rechner"],
+        "other": [["count"], " Rechner"]
+      }
+    ]
+  ],
+  "fb4714d436560d6d": "Bereiche sortieren",
+  "6042c5ba090df959": "Aufsteigend",
+  "54f7e3a2acde2ffc": "Absteigend",
+  "858f1a60521c6fa3": "Bereiche werden geprüft…",
+  "0c56eba8a7b3e589": "Keine Bereiche",
+  "0f4619aafdf92e91": "Keine passenden Bereiche",
+  "b7ba67724938e57d": "Inaktiv"
 }

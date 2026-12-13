@@ -1,4 +1,5 @@
-/* oxlint-disable t3code/no-untranslated-copy -- Workspace dashboard copy is English-only. */
+/* oxlint-disable t3code/no-untranslated-copy -- Legacy workspace labels are English-only. */
+import { part, plural, useGT } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -203,19 +204,20 @@ export function WorkspaceSkills() {
   const [selected, setSelected] = useState<string | null>(null);
   const current = shown.find((skill) => skill.name === selected) ?? shown[0];
   const locale = useFormattingLocale();
+  const gt = useGT();
   const choices = [
-    { value: "all", label: "All agents" },
+    { value: "all", label: gt`All agents` },
     ...agents.map(({ key, label }) => ({ value: key, label })),
   ];
   const empty =
     skills.length === 0
       ? loading || failed
         ? null
-        : "No skills found"
+        : gt`No skills found`
       : shown.length === 0
         ? loading || failed
-          ? "No matching skills in the results so far"
-          : "No matching skills"
+          ? gt`No matching skills in the results so far`
+          : gt`No matching skills`
         : null;
   return (
     <DashboardPage title="Skills">
@@ -235,7 +237,7 @@ export function WorkspaceSkills() {
             <Button
               variant="outline"
               size="icon-sm"
-              aria-label="Refresh skills"
+              aria-label={gt`Refresh skills`}
               aria-busy={loading}
               onClick={skillQueue.refresh}
             >
@@ -253,7 +255,7 @@ export function WorkspaceSkills() {
         <div className="mb-5 flex flex-wrap items-center gap-3">
           <div className="min-w-0 flex-[1_1_12rem]">
             <WorkspaceSearch
-              label="Search skills"
+              label={gt`Search skills`}
               value={filter.text}
               onChange={(text) => listPrefs.filter("skills", { ...filter, text })}
             />
@@ -266,7 +268,7 @@ export function WorkspaceSkills() {
                 if (value !== null) listPrefs.filter("skills", { ...filter, status: value });
               }}
             >
-              <SelectTrigger aria-label="Filter skills by agent">
+              <SelectTrigger aria-label={gt`Filter skills by agent`}>
                 <SelectValue />
               </SelectTrigger>
               <SelectPopup>
@@ -301,7 +303,7 @@ export function WorkspaceSkills() {
           <div className="grid min-w-0 overflow-hidden rounded-xl border bg-card @min-[42rem]:grid-cols-[36%_minmax(0,1fr)]">
             <ul
               data-skill-rows=""
-              aria-label="Skills"
+              aria-label={gt`Skills`}
               className="max-h-[min(32dvh,20rem)] min-w-0 overflow-y-auto overscroll-contain border-b p-1.5 @min-[42rem]:max-h-[max(24rem,calc(100dvh-15rem))] @min-[42rem]:border-e @min-[42rem]:border-b-0"
             >
               {shown.map((skill) => (
@@ -332,6 +334,7 @@ export function WorkspaceSkills() {
 }
 
 function SkillDetails({ skill }: { readonly skill: SkillRow }) {
+  const gt = useGT();
   const [failed, setFailed] = useState(false);
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     onError: () => setFailed(true),
@@ -349,9 +352,9 @@ function SkillDetails({ skill }: { readonly skill: SkillRow }) {
         </p>
       )}
       <div className="mt-7 mb-2 flex items-baseline justify-between gap-3">
-        <h3 className="text-sm font-semibold">Available to</h3>
+        <h3 className="text-sm font-semibold">{gt`Available to`}</h3>
         <span className="text-xs text-muted-foreground">
-          {skill.agents.length} {skill.agents.length === 1 ? "agent" : "agents"}
+          {gt`${plural({ count: skill.agents.length }, { one: part`${{ count: skill.agents.length }} agent`, other: part`${{ count: skill.agents.length }} agents` })}`}
         </span>
       </div>
       <ul className="mb-6 divide-y rounded-lg border">
@@ -367,18 +370,18 @@ function SkillDetails({ skill }: { readonly skill: SkillRow }) {
         {isCopied ? (
           <>
             <CheckIcon />
-            Copied
+            {gt`Copied`}
           </>
         ) : (
           <>
             <CopyIcon />
-            Copy skill name
+            {gt`Copy skill name`}
           </>
         )}
       </Button>
       {failed && (
         <p role="alert" className="mt-2 text-sm text-muted-foreground">
-          Couldn’t copy the skill name
+          {gt`Couldn’t copy the skill name`}
         </p>
       )}
     </section>
