@@ -112,9 +112,10 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
   const group = space && groupOf(space, groups);
   const title = space?.project.title ?? "Space unavailable";
   const chats = space ? [...(lead ? [lead] : []), ...space.leadChildren, ...space.otherChats] : [];
-  const recentChats = chats
-    .toSorted((a, b) => b.thread.updatedAt.localeCompare(a.thread.updatedAt))
-    .slice(0, 3);
+  const shownChats =
+    tab === "overview"
+      ? chats.toSorted((a, b) => b.thread.updatedAt.localeCompare(a.thread.updatedAt)).slice(0, 3)
+      : chats;
   const pullRequests = space?.openPullRequests ?? [];
   const openDecisions = decisions.filter((row) => row.card.status === "open").length;
   const counts: Readonly<Record<string, number | undefined>> = {
@@ -298,7 +299,7 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
                 </button>
               ) : null}
             </SectionHeading>
-            <ThreadRows rows={tab === "overview" ? recentChats : chats} lead={lead} />
+            <ThreadRows rows={shownChats} lead={lead} />
           </section>
         ) : null}
         {tab === "chats" && space && space.retiredLeads.length > 0 ? (

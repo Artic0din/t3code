@@ -343,13 +343,57 @@ it("keeps the Spaces filter and sort when returning from a Space", async () => {
   const main = page.getByRole("main");
   const waiting = main.getByRole("button", { name: /^Needs me/ });
   const sort = main.getByRole("button", { name: "Space", exact: true });
+  // Another tab saved a sort; its storage event has not reached this tab yet.
+  localStorage.setItem(
+    "t3code:workspace-spaces:v1",
+    JSON.stringify({
+      scope: "All",
+      column: "Space",
+      ascending: true,
+    }),
+  );
   await waiting.click();
-  await sort.click();
+  expect(sort.element().getAttribute("aria-description")).toBe("Ascending");
   await sort.click();
   await main.getByRole("link", { name: /Borealis/ }).click();
   await main.getByRole("link", { name: "Spaces", exact: true }).click();
   await expect.element(waiting).toHaveAttribute("aria-pressed", "true");
   await expect.element(sort).toHaveAttribute("aria-description", "Descending");
+  expect(app.path()).toBe("/spaces");
+});
+
+it("keeps incomplete PR totals last in both directions and accepts filters when storage is full", async () => {
+  await using app = await openApp({ path: "/spaces", threads: [approval, question] });
+  await serve([approval, question], 1);
+  const main = page.getByRole("main");
+  const prs = main.getByRole("button", { name: "PRs", exact: true });
+  await prs.click();
+  const atlasRow = main.getByRole("link", { name: /Atlas/ });
+  await expect.element(atlasRow.getByText("?")).toBeVisible();
+  const order = () =>
+    main
+      .getByRole("link")
+      .elements()
+      .map((row) => row.textContent);
+  expect(order()[0]).toContain("Borealis");
+  await prs.click();
+  expect(order()[0]).toContain("Borealis");
+  await serve([approval, question]);
+  await expect.element(atlasRow.getByText("–")).toBeVisible();
+  using _full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new DOMException("Storage full", "QuotaExceededError");
+  });
+  const waiting = main.getByRole("button", { name: /^Needs me/ });
+  await waiting.click();
+  const sort = main.getByRole("button", { name: "Space", exact: true });
+  await sort.click();
+  await expect.element(waiting).toHaveAttribute("aria-pressed", "true");
+  await expect.element(sort).toHaveAttribute("aria-description", "Ascending");
+  // Once a write fits, the saved sort must not undo the earlier unsaved filter.
+  _full.mockRestore();
+  await sort.click();
+  expect(waiting.element().getAttribute("aria-pressed")).toBe("true");
+  expect(sort.element().getAttribute("aria-description")).toBe("Descending");
   expect(app.path()).toBe("/spaces");
 });
 

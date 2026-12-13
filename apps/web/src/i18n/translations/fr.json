@@ -23365,6 +23365,10 @@
   "6042c5ba090df959": "Croissant",
   "54f7e3a2acde2ffc": "Décroissant",
   "858f1a60521c6fa3": "Vérification des espaces…",
+  "cdabbe09c6878cf0": ["Dernière analyse ", ["time"]],
+  "453d2e602529c2da": "PR ouvertes dans les discussions chargées",
+  "9638170947d5fdcd": "Certaines sources n’ont pas encore été vérifiées.",
+  "ea1f468097f46ca1": "Ce total peut exclure certaines discussions.",
   "0c56eba8a7b3e589": "Aucun espace",
   "0f4619aafdf92e91": "Aucun espace correspondant",
   "b7ba67724938e57d": "Inactif"

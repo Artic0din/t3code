@@ -1,5 +1,5 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Legacy workspace labels are English-only. */
-import { part, plural, useGT } from "gt-react";
+import { part, plural, useGT, useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -24,7 +24,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "../components/ui/select";
-import { useFormattingLocale } from "../i18n/I18nProvider";
+import { useClientSettings } from "../hooks/useSettings";
+import { useNowMinute } from "../hooks/useNowMinute";
+import { formatDayAwareTimestamp } from "../timestampFormat";
 import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { Button } from "../components/ui/button";
@@ -203,7 +205,19 @@ export function WorkspaceSkills() {
   const shown = arrangeSkills(skills, sorts.skills, filter);
   const [selected, setSelected] = useState<string | null>(null);
   const current = shown.find((skill) => skill.name === selected) ?? shown[0];
-  const locale = useFormattingLocale();
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const now = useNowMinute();
+  const messages = useMessages();
+  const scannedAt = queued.lastScan === undefined ? null : new Date(queued.lastScan).toJSON();
+  const lastScan =
+    scannedAt &&
+    formatDayAwareTimestamp(
+      scannedAt,
+      timestampFormat,
+      Date.parse(now + ":00.000Z"),
+      undefined,
+      messages,
+    );
   const gt = useGT();
   const choices = [
     { value: "all", label: gt`All agents` },
@@ -225,13 +239,9 @@ export function WorkspaceSkills() {
         <div data-space-title="">
           <h1>Skills</h1>
           <span className="flex items-center gap-1">
-            {queued.lastScan !== undefined && (
+            {lastScan && (
               <span className="me-2 text-xs text-muted-foreground">
-                Last scan{" "}
-                {new Date(queued.lastScan).toLocaleTimeString(locale, {
-                  hour: "numeric",
-                  minute: "2-digit",
-                })}
+                {gt`Last scan ${{ time: lastScan }}`}
               </span>
             )}
             <Button
@@ -260,26 +270,28 @@ export function WorkspaceSkills() {
               onChange={(text) => listPrefs.filter("skills", { ...filter, text })}
             />
           </div>
-          <div className="w-44 max-w-full">
-            <Select
-              items={choices}
-              value={filter.status}
-              onValueChange={(value) => {
-                if (value !== null) listPrefs.filter("skills", { ...filter, status: value });
-              }}
-            >
-              <SelectTrigger aria-label={gt`Filter skills by agent`}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectPopup>
-                {choices.map(({ value, label }) => (
-                  <SelectItem key={value} value={value}>
-                    {label}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          </div>
+          {agents.length > 1 && (
+            <div className="w-44 max-w-full">
+              <Select
+                items={choices}
+                value={filter.status}
+                onValueChange={(value) => {
+                  if (value !== null) listPrefs.filter("skills", { ...filter, status: value });
+                }}
+              >
+                <SelectTrigger aria-label={gt`Filter skills by agent`}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectPopup>
+                  {choices.map(({ value, label }) => (
+                    <SelectItem key={value} value={value}>
+                      {label}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </div>
+          )}
         </div>
         {/* Rows already showing stay while a rescan runs; Refresh shows it is busy. */}
         {loading && skills.length === 0 ? (
@@ -367,7 +379,7 @@ function SkillDetails({ skill }: { readonly skill: SkillRow }) {
         ))}
       </ul>
       <Button size="sm" variant="outline" onClick={() => copyToClipboard(skill.name)}>
-        {isCopied ? (
+        {isCopied && !failed ? (
           <>
             <CheckIcon />
             {gt`Copied`}

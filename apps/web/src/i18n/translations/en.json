@@ -22958,6 +22958,10 @@
   "6042c5ba090df959": "Ascending",
   "54f7e3a2acde2ffc": "Descending",
   "858f1a60521c6fa3": "Checking spaces…",
+  "cdabbe09c6878cf0": ["Last scan ", ["time"]],
+  "453d2e602529c2da": "Open PRs in loaded chats",
+  "9638170947d5fdcd": "Some sources haven’t been checked yet.",
+  "ea1f468097f46ca1": "This count may exclude some chats.",
   "0c56eba8a7b3e589": "No spaces",
   "0f4619aafdf92e91": "No matching spaces",
   "b7ba67724938e57d": "Quiet"

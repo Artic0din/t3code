@@ -3,9 +3,11 @@ import {
   enumerateDays,
   enumerateHourStarts,
   formatDayShort,
-  formatHourShort,
   formatTokens,
 } from "@t3tools/shared/usageFormat";
+import { breakdownHourLabel } from "../components/usage/usageBreakdown";
+import { useClientSettings } from "../hooks/useSettings";
+import { resolveHour12 } from "../timestampFormat";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { useId } from "react";
 import { useFormattingLocale } from "../i18n/I18nProvider";
@@ -14,6 +16,7 @@ import type { UsageView } from "../state/usage";
 export function PulseTrend({ shown }: { readonly shown: NonNullable<UsageView["shown"]> }) {
   const gt = useGT();
   const locale = useFormattingLocale();
+  const hour12 = useClientSettings((settings) => resolveHour12(settings.timestampFormat));
   const id = useId();
   const { window, merged } = shown;
   const hourly = window.resolution === "hour";
@@ -30,7 +33,7 @@ export function PulseTrend({ shown }: { readonly shown: NonNullable<UsageView["s
     x: (index * 100) / (periods.length - 1),
     value: totals.get(key) ?? 0,
     label: hourly
-      ? formatHourShort(key, window.timeZone, false, locale)
+      ? breakdownHourLabel(key, periods, window.timeZone, hour12, locale)
       : formatDayShort(key, locale),
   }));
   const pointLabel = (p: (typeof points)[number]) =>
@@ -99,11 +102,13 @@ export function PulseTrend({ shown }: { readonly shown: NonNullable<UsageView["s
             <span
               key={p.key}
               className={
-                index === 0 ||
-                index === labels.length - 1 ||
-                index === Math.floor(labels.length / 2)
-                  ? "absolute -translate-x-1/2"
-                  : "absolute hidden -translate-x-1/2 @min-[25rem]:inline"
+                index === 0
+                  ? "absolute"
+                  : index === labels.length - 1
+                    ? "absolute -translate-x-full"
+                    : index === Math.floor(labels.length / 2)
+                      ? "absolute -translate-x-1/2"
+                      : "absolute hidden -translate-x-1/2 @min-[25rem]:inline"
               }
               style={{ left: p.x + "%" }}
             >
