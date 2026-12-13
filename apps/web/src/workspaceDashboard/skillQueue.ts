@@ -6,6 +6,8 @@ import * as Schema from "effect/Schema";
 export interface SkillQueueView<A> {
   /** Each source's last answer; a failure keeps the last good one as its previous success. */
   readonly answers: ReadonlyMap<string, AsyncResult.AsyncResult<A, unknown>>;
+  /** Most recent successful scan among the sources currently on screen. */
+  readonly lastScan: number | undefined;
   /** Planned sources waiting their turn or being asked. */
   readonly busy: ReadonlySet<string>;
 }
@@ -81,7 +83,7 @@ export function createSkillQueue<A>(options: {
   const signals = new Map<string, string>();
   const listeners = new Set<() => void>();
   let planned = new Set<string>();
-  let view: SkillQueueView<A> = { answers: new Map(), busy: new Set() };
+  let view: SkillQueueView<A> = { answers: new Map(), lastScan: undefined, busy: new Set() };
 
   // Storage can be blocked or full; the cache then keeps less and the page still works.
   const attempt = <T>(use: (storage: ReturnType<typeof options.cache.storage>) => T) => {
@@ -219,7 +221,14 @@ export function createSkillQueue<A>(options: {
     if (result._tag === "Success") save(key, result.value, checked);
   };
   const publish = () => {
+    let lastScan: number | undefined;
+    for (const key of planned) {
+      const checked = answers.get(key)?.checked;
+      if (checked && (lastScan === undefined || checked.checkedAt > lastScan))
+        lastScan = checked.checkedAt;
+    }
     view = {
+      lastScan,
       answers: new Map([...answers].map(([key, { result }]) => [key, result])),
       busy: new Set(
         [...planned].filter(

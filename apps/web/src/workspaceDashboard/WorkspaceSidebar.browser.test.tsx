@@ -338,6 +338,21 @@ it("opens the assistant's current chat, encoding its id", async () => {
   expect(threadPath("thread:friday")).toContain("%3A");
 });
 
+it("keeps the Spaces filter and sort when returning from a Space", async () => {
+  await using app = await openApp({ path: "/spaces", threads: [approval, question] });
+  const main = page.getByRole("main");
+  const waiting = main.getByRole("button", { name: /^Needs me/ });
+  const sort = main.getByRole("button", { name: "Space", exact: true });
+  await waiting.click();
+  await sort.click();
+  await sort.click();
+  await main.getByRole("link", { name: /Borealis/ }).click();
+  await main.getByRole("link", { name: "Spaces", exact: true }).click();
+  await expect.element(waiting).toHaveAttribute("aria-pressed", "true");
+  await expect.element(sort).toHaveAttribute("aria-description", "Descending");
+  expect(app.path()).toBe("/spaces");
+});
+
 it("asks on Home when the assistant has no chat yet", async () => {
   await using app = await openApp({ path: "/spaces" });
   await app.sidebar.getByRole("button", { name: "Friday" }).click();
@@ -397,6 +412,7 @@ it("lists every Space's skills, also those the agents' config holds back", async
     ],
   });
   const main = page.getByRole("main");
+  await main.getByRole("button", { name: "review", exact: true }).click();
   await expect.element(main.getByText("Review a diff")).toBeVisible();
   expect(skillNames()).toEqual(["frontend-design", "pdf", "review"]);
   expect(main.getByText("No skills found").query()).toBeNull();

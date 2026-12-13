@@ -43,8 +43,19 @@
   font-weight: 450;
 }
 
-[data-workspace-crumb] > span {
-  flex-shrink: 0;
+[data-workspace-chat] [data-chat-header] {
+  box-shadow: inset 0 -1px var(--dashboard-hairline);
+}
+
+/* Keep a custom theme's message colours, contrast and bubble tails together. */
+:root:not([data-theme-id]) [data-workspace-chat] {
+  --message-surface: light-dark(#e2eeff, #213e68);
+  --contrast-message-foreground: var(--contrast-foreground);
+  --primary: light-dark(#0962d7, #1265cc);
+  --primary-foreground: #fff;
+}
+:root:not([style*="--font-sans"]) [data-workspace-chat] [data-workspace-area="conversation"] {
+  font-family: -apple-system, BlinkMacSystemFont, system-ui, var(--font-sans);
 }
 
 [data-workspace-crumb] > a {
@@ -58,7 +69,7 @@
 }
 
 [data-workspace-crumb] > a:hover {
-  color: var(--foreground);
+  color: var(--workspace-blue);
 }
 
 [data-workspace-crumb] > a:focus-visible {

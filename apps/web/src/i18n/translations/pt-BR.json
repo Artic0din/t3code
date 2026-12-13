@@ -23221,5 +23221,52 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% usado em ", ["accounts"], " contas"],
   "39b83a62239554fc": "Redefinir a direção das barras de limite de uso para o padrão",
   "1d28859f957f9a4b": "Usado",
-  "4817dcff4ca87b3a": [["elapsed"], "% usado até agora"]
+  "4817dcff4ca87b3a": [["elapsed"], "% usado até agora"],
+  "013282aab8624f15": "Ver detalhamento",
+  "5f7a9f82b072ed25": [["online"], " de ", ["total"], " online"],
+  "f6685e7d403d1c7c": "Dispositivos e central de testes",
+  "ed0d92dac2efc551": "Central de testes",
+  "19d6f69c8ff4a8fe": [["active"], " em andamento · ", ["queued"], " na fila"],
+  "352c4f0f9f7f1d8b": "Ver fila",
+  "4215771be6081b53": "Ver todos os pull requests",
+  "65a092fc6b10241d": [["period"], " · ", ["count"], " tokens"],
+  "ebc91ff0756f0e11": "Todos os agentes",
+  "32d97216963a0097": "Nenhuma skill encontrada",
+  "afdc1032aceff34f": "Nenhuma skill correspondente até agora",
+  "8c8283a5cd8c1d79": "Nenhuma skill correspondente",
+  "8754f848a7e12c63": "Atualizar skills",
+  "56b74515b80d312a": "Buscar skills",
+  "8264c91d060bb186": "Filtrar skills por agente",
+  "1e670b8daa0bff4e": "Disponível para",
+  "daeee88368d03928": "Copiar nome da skill",
+  "cc372d5fac4e6b68": "Não foi possível copiar o nome da skill",
+  "41f15351cf357553": "Espaços",
+  "cec6896ba887bea2": "Conversas recentes",
+  "bd0120dfa7e34f57": "Conversas",
+  "bc7c4ef1e8152753": "Todas as conversas",
+  "cc61c0e08d01bcfe": "Todos",
+  "54a82345015dbaf0": "Precisam de mim",
+  "efdbd4ccb92477cc": "Espaço",
+  "957f336e59850b94": "PRs",
+  "4a60f0faf05b4ef1": "Máquina",
+  "ac29b0467dc525e8": "Recente",
+  "dcc8edc64e1712f4": "Buscar espaços",
+  "6c129a078c587d8f": "Filtrar espaços",
+  "7de5e681d2cb7dc4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " máquina"],
+        "other": [["count"], " máquinas"]
+      }
+    ]
+  ],
+  "fb4714d436560d6d": "Ordenar espaços",
+  "6042c5ba090df959": "Crescente",
+  "54f7e3a2acde2ffc": "Decrescente",
+  "858f1a60521c6fa3": "Verificando espaços…",
+  "0c56eba8a7b3e589": "Nenhum espaço",
+  "0f4619aafdf92e91": "Nenhum espaço correspondente",
+  "b7ba67724938e57d": "Sem atividade"
 }

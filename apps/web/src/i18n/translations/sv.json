@@ -23054,5 +23054,52 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % använt över ", ["accounts"], " konton"],
   "39b83a62239554fc": "Återställ riktning för användningsgränsstaplar till standard",
   "1d28859f957f9a4b": "Använt",
-  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"]
+  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"],
+  "013282aab8624f15": "Visa fördelning",
+  "5f7a9f82b072ed25": [["online"], " av ", ["total"], " online"],
+  "f6685e7d403d1c7c": "Enheter och testcenter",
+  "ed0d92dac2efc551": "Testcenter",
+  "19d6f69c8ff4a8fe": [["active"], " aktiva · ", ["queued"], " i kö"],
+  "352c4f0f9f7f1d8b": "Visa kö",
+  "4215771be6081b53": "Visa alla pull requests",
+  "65a092fc6b10241d": [["period"], " · ", ["count"], " token"],
+  "ebc91ff0756f0e11": "Alla agenter",
+  "32d97216963a0097": "Inga färdigheter hittades",
+  "afdc1032aceff34f": "Inga matchande färdigheter hittills",
+  "8c8283a5cd8c1d79": "Inga matchande färdigheter",
+  "8754f848a7e12c63": "Uppdatera färdigheter",
+  "56b74515b80d312a": "Sök färdigheter",
+  "8264c91d060bb186": "Filtrera färdigheter efter agent",
+  "1e670b8daa0bff4e": "Tillgänglig för",
+  "daeee88368d03928": "Kopiera färdighetens namn",
+  "cc372d5fac4e6b68": "Det gick inte att kopiera färdighetens namn",
+  "41f15351cf357553": "Ytor",
+  "cec6896ba887bea2": "Senaste chattarna",
+  "bd0120dfa7e34f57": "Chattar",
+  "bc7c4ef1e8152753": "Alla chattar",
+  "cc61c0e08d01bcfe": "Alla",
+  "54a82345015dbaf0": "Kräver min åtgärd",
+  "efdbd4ccb92477cc": "Yta",
+  "957f336e59850b94": "PR",
+  "4a60f0faf05b4ef1": "Dator",
+  "ac29b0467dc525e8": "Senast",
+  "dcc8edc64e1712f4": "Sök ytor",
+  "6c129a078c587d8f": "Filtrera ytor",
+  "7de5e681d2cb7dc4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " dator"],
+        "other": [["count"], " datorer"]
+      }
+    ]
+  ],
+  "fb4714d436560d6d": "Sortera ytor",
+  "6042c5ba090df959": "Stigande",
+  "54f7e3a2acde2ffc": "Fallande",
+  "858f1a60521c6fa3": "Kontrollerar ytor…",
+  "0c56eba8a7b3e589": "Inga ytor",
+  "0f4619aafdf92e91": "Inga matchande ytor",
+  "b7ba67724938e57d": "Inaktiv"
 }

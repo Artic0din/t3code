@@ -487,7 +487,7 @@ it("keeps a Space's skills and says so when Refresh's rescan finds no new scan",
   );
   await using app = await openSkills();
   await serve([project("fornax", ENVIRONMENT_ID)]);
-  await expect.element(app.main.getByText("before-refresh")).toBeVisible();
+  await expect.element(app.main.getByRole("heading", { name: "before-refresh" })).toBeVisible();
   expect(listed).toEqual(["fornax"]);
   skill = "after-refresh";
   const refresh = app.main.getByRole("button", { name: "Refresh skills" });
@@ -504,7 +504,7 @@ it("keeps a Space's skills and says so when Refresh's rescan finds no new scan",
   // A rescan that completes after the tap lists the Space from it.
   rescan = "new";
   await refresh.click();
-  await expect.element(app.main.getByText("after-refresh")).toBeVisible();
+  await expect.element(app.main.getByRole("heading", { name: "after-refresh" })).toBeVisible();
   await expect.element(failure).not.toBeInTheDocument();
   expect(scanned).toEqual(Array.from({ length: 3 }, () => "/workspace/fornax"));
   expect(listed).toEqual(["fornax"]);
