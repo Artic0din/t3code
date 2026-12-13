@@ -1,10 +1,20 @@
 import { part, plural, useGT } from "gt-react";
+import { useAtomValue } from "@effect/atom-react";
+import { unloadedOlderSettledCount } from "@t3tools/client-runtime/state/threads";
 import { Link } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { ActivityIcon, ChevronDownIcon, ChevronRightIcon, ChevronUpIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
-import { useLocalStorage } from "../hooks/useLocalStorage";
+import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
+import {
+  readLocalStorageValue,
+  subscribeLocalStorageKey,
+  writeLocalStorageValue,
+} from "../hooks/useLocalStorage";
+import { useServerConfigs } from "../state/entities";
+import { liveShellEnvironmentIdsAtom } from "../state/shell";
+import { olderSettledThreads } from "../state/threads";
 import { useEnvironment, useEnvironments } from "../state/environments";
 import { CompactTime } from "./CompactTime";
 import { requestKey, type Space } from "./model";
@@ -28,6 +38,10 @@ const defaultPreferences: typeof preferences.Type = {
   ascending: false,
 };
 
+const preferencesKey = "t3code:workspace-spaces:v1";
+const readPreferences = () =>
+  readLocalStorageValue(preferencesKey, defaultPreferences, preferences);
+
 export function WorkspaceSpaces() {
   const gt = useGT();
   const scopeLabels = { All: gt`All`, "Needs me": gt`Needs me`, Running: gt`Running` };
@@ -42,10 +56,25 @@ export function WorkspaceSpaces() {
   const { environments } = useEnvironments();
   const { decisions, requests, complete } = useNeedsMe(workspace);
   const [query, setQuery] = useState("");
-  const [{ scope, column: sortColumn, ascending }, setPreferences] = useLocalStorage(
-    "t3code:workspace-spaces:v1",
-    defaultPreferences,
-    preferences,
+  const [current, setCurrent] = useState(readPreferences);
+  const { scope, column: sortColumn, ascending } = current;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Follow changes from other windows while keeping local choices usable when storage is full.
+  useEffect(
+    () => subscribeLocalStorageKey(preferencesKey, () => setCurrent(readPreferences())),
+    [],
+  );
+  function setPreferences(next: typeof preferences.Type) {
+    setCurrent(next);
+    writeLocalStorageValue(preferencesKey, next, defaultPreferences, preferences);
+  }
+  const partial = bootstrapped && scope === "Needs me" && !complete;
+  const live = useAtomValue(liveShellEnvironmentIdsAtom);
+  const configs = useServerConfigs();
+  // Only read counts already on the machine. Opening a Space loads its history.
+  const shelf = useAtomValue(
+    olderSettledThreads.shelfAtom(
+      [...live].map((environmentId) => ({ scope: { environmentId, projectIds: null }, pages: 0 })),
+    ),
   );
   const machines = new Map(environments.map((env) => [env.environmentId, env.label]));
   const waitingKeys = new Set(requests.waiting.map(requestKey));
@@ -58,6 +87,19 @@ export function WorkspaceSpaces() {
     .map((space) => ({
       space,
       machine: machines.get(space.latestMachine) ?? "",
+      incompletePRs:
+        space.copies.some((copy) => !live.has(copy.environmentId)) ||
+        space.threads.some(({ ref }) => !live.has(ref.environmentId)) ||
+        // Idle children are omitted separately from settled chats. Only Space detail reads lead families.
+        space.leads.some(({ ref }) => configs.get(ref.environmentId)?.shellThreadFamilies) ||
+        unloadedOlderSettledCount({
+          scopes: space.copies.map(({ environmentId, id }) => ({
+            environmentId,
+            projectIds: [id],
+          })),
+          olderSettled: (id) => shelf.get(id)?.older ?? null,
+          threads: space.threads.map((row) => row.thread),
+        }) > 0,
       waiting:
         (open.get(space) ?? 0) +
         space.waiting.filter((item) => waitingKeys.has(requestKey(item))).length,
@@ -77,6 +119,8 @@ export function WorkspaceSpaces() {
     Running: rows.filter((row) => row.space.workingCount > 0),
   };
   const shown = groups[scope].toSorted((a, b) => {
+    if (sortColumn === "PRs" && a.incompletePRs !== b.incompletePRs)
+      return a.incompletePRs ? 1 : -1;
     const by = {
       Space: () => a.space.project.title.localeCompare(b.space.project.title),
       Activity: () =>
@@ -107,7 +151,7 @@ export function WorkspaceSpaces() {
                 key={label}
                 type="button"
                 aria-pressed={scope === label}
-                onClick={() => setPreferences((current) => ({ ...current, scope: label }))}
+                onClick={() => setPreferences({ ...current, scope: label })}
               >
                 {scopeLabels[label]} <small>{groups[label].length}</small>
               </button>
@@ -139,7 +183,13 @@ export function WorkspaceSpaces() {
                   })
                 }
               >
-                {columnLabels[column]}
+                {column === "PRs" ? (
+                  <SharedTooltipTrigger label={gt`Open PRs in loaded chats`} render={<span />}>
+                    {columnLabels[column]}
+                  </SharedTooltipTrigger>
+                ) : (
+                  columnLabels[column]
+                )}
                 {column === sortColumn ? (
                   ascending ? (
                     <ChevronUpIcon aria-hidden />
@@ -151,23 +201,26 @@ export function WorkspaceSpaces() {
             ))}
           </div>
           <ul>
-            {shown.map(({ space, waiting, machine }) => (
+            {shown.map(({ space, waiting, machine, incompletePRs }) => (
               <SpaceRow
                 key={space.key}
                 space={space}
                 waiting={waiting}
+                incompletePRs={incompletePRs}
                 machineName={machine}
                 running={scope === "Running"}
               />
             ))}
           </ul>
-          {!shown.length && (
+          {(partial || !shown.length) && (
             <p role="status" className="p-8 text-center text-sm text-muted-foreground">
-              {!bootstrapped || (scope === "Needs me" && !complete)
-                ? gt`Checking spaces…`
-                : !workspace.spaces.length
-                  ? gt`No spaces`
-                  : gt`No matching spaces`}
+              {partial
+                ? gt`Some sources haven’t been checked yet.`
+                : !bootstrapped
+                  ? gt`Checking spaces…`
+                  : !workspace.spaces.length
+                    ? gt`No spaces`
+                    : gt`No matching spaces`}
             </p>
           )}
         </div>
@@ -180,16 +233,19 @@ function SpaceRow({
   space,
   waiting,
   machineName,
+  incompletePRs,
   running,
 }: {
   readonly space: Space;
   readonly waiting: number;
   readonly machineName: string;
+  readonly incompletePRs: boolean;
   readonly running: boolean;
 }) {
   const gt = useGT();
   const machine = useEnvironment(space.latestMachine);
   const { menuProps } = useSpaceMenu(space);
+  const prs = space.openPullRequests.length;
   return (
     <li {...menuProps} className="border-t border-(--dashboard-hairline)">
       <Link data-space-grid="" to="/spaces/$environmentId/$projectId" params={space.ref}>
@@ -219,7 +275,13 @@ function SpaceRow({
             gt`Quiet`
           )}
         </span>
-        <span>{space.openPullRequests.length || "–"}</span>
+        {incompletePRs ? (
+          <SharedTooltipTrigger label={gt`Some chats haven’t been loaded yet.`} render={<span />}>
+            {prs ? prs + "+" : "?"}
+          </SharedTooltipTrigger>
+        ) : (
+          <span>{prs || "–"}</span>
+        )}
         <span className="flex min-w-0 items-center gap-1.5">
           <span aria-hidden>
             <MachineMark machine={machine} />

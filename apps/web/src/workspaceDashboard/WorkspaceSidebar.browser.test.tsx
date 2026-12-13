@@ -353,6 +353,36 @@ it("keeps the Spaces filter and sort when returning from a Space", async () => {
   expect(app.path()).toBe("/spaces");
 });
 
+it("keeps incomplete PR totals last in both directions and accepts filters when storage is full", async () => {
+  await using app = await openApp({ path: "/spaces", threads: [approval, question] });
+  await serve([approval, question], 1);
+  const main = page.getByRole("main");
+  const prs = main.getByRole("button", { name: "PRs", exact: true });
+  await prs.click();
+  const atlasRow = main.getByRole("link", { name: /Atlas/ });
+  await expect.element(atlasRow.getByText("?")).toBeVisible();
+  const order = () =>
+    main
+      .getByRole("link")
+      .elements()
+      .map((row) => row.textContent);
+  expect(order()[0]).toContain("Borealis");
+  await prs.click();
+  expect(order()[0]).toContain("Borealis");
+  await serve([approval, question]);
+  await expect.element(atlasRow.getByText("–")).toBeVisible();
+  using _full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new DOMException("Storage full", "QuotaExceededError");
+  });
+  const waiting = main.getByRole("button", { name: /^Needs me/ });
+  await waiting.click();
+  const sort = main.getByRole("button", { name: "Space", exact: true });
+  await sort.click();
+  await expect.element(waiting).toHaveAttribute("aria-pressed", "true");
+  await expect.element(sort).toHaveAttribute("aria-description", "Ascending");
+  expect(app.path()).toBe("/spaces");
+});
+
 it("asks on Home when the assistant has no chat yet", async () => {
   await using app = await openApp({ path: "/spaces" });
   await app.sidebar.getByRole("button", { name: "Friday" }).click();

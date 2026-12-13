@@ -169,6 +169,8 @@ it("waits for a machine's Spaces before saying it has no skills", async () => {
 });
 
 it("lists personal Claude skills on a machine with no Space", async () => {
+  using _clock = fakeTimers({ shouldAdvanceTime: true });
+  vi.setSystemTime(new Date(2026, 9, 5, 23, 59, 30));
   const scratch = "/workspace/scratch";
   using _lists = answerRpc(WS_METHODS.toolsList, () =>
     Effect.succeed({ mcpServers: [], skills: [] }),
@@ -215,6 +217,17 @@ it("lists personal Claude skills on a machine with no Space", async () => {
   await serve([]);
   await expect.element(app.main.getByText("Keep notes in your own folder")).toBeVisible();
   expect(skillNames()).toEqual(["personal-notes"]);
+  await expect.element(app.main.getByLabelText("Filter skills by agent")).not.toBeInTheDocument();
+  using _write = vi
+    .spyOn(navigator.clipboard, "writeText")
+    .mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce(new Error("Denied"));
+  await app.main.getByRole("button", { name: "Copy skill name" }).click();
+  await app.main.getByRole("button", { name: "Copied" }).click();
+  await expect.element(app.main.getByText("Couldn’t copy the skill name")).toBeVisible();
+  expect(app.main.getByRole("button", { name: "Copied" }).elements()).toHaveLength(0);
+  await vi.advanceTimersByTimeAsync(60_000);
+  await expect.element(app.main.getByText(/Last scan yesterday at/)).toBeVisible();
   // Refresh answered with the scan from before the tap keeps the rows and says so.
   await app.main.getByRole("button", { name: "Refresh skills" }).click();
   await expect.element(app.main.getByText("Some skills couldn’t be loaded")).toBeVisible();

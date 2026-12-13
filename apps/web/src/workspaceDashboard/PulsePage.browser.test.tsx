@@ -48,6 +48,7 @@ const fixtureFingerprint = {
 const scenario = vi.hoisted(() => ({
   refresh: vi.fn(),
   partial: false,
+  trend: false,
   hasUsageSource: true,
   error: "",
   loadingReport: false,
@@ -149,6 +150,22 @@ vi.mock("../state/usage", () => ({
     ],
     isPending: false,
     isPartial: scenario.partial,
+    shown: scenario.trend
+      ? {
+          window: {
+            resolution: "hour",
+            timeZone: "Australia/Melbourne",
+            sinceTime: "2026-10-02T23:37:00.000Z",
+            untilTime: "2026-10-03T23:37:00.000Z",
+          },
+          merged: {
+            hourly: [
+              { hourStart: "2026-10-02T23:37:00.000Z", totalTokens: 12 },
+              { hourStart: "2026-10-03T22:37:00.000Z", totalTokens: 30 },
+            ],
+          },
+        }
+      : null,
     refresh: scenario.refresh,
     merged: {
       costQuality: { unpricedShare: 1 },
@@ -177,6 +194,7 @@ function setup() {
   scenario.invalidate.mockReset();
   scenario.retryNow.mockReset();
   scenario.partial = false;
+  scenario.trend = false;
   scenario.hasUsageSource = true;
   scenario.error = "";
   scenario.environments = [];
@@ -210,6 +228,26 @@ it("U7: waits for every machine, then reports totals beside a machine that faile
   await expect.element(screen.getByText("Spend", { exact: true })).toBeVisible();
   expect(screen.getByText("Unpriced", { exact: true }).elements()).toHaveLength(2);
   await expect.element(screen.getByText("$0.00", { exact: true })).not.toBeInTheDocument();
+});
+
+it("distinguishes Melbourne's two 9am endpoints and hides stale usage on a range change", async () => {
+  setup();
+  scenario.trend = true;
+  await using screen = await render(<PulsePage />);
+  await screen.getByRole("button", { name: /^Usage/ }).click();
+  const range = screen.getByRole("combobox", { name: "Date range" });
+  await range.selectOptions("1");
+  const chart = screen.getByRole("img", { name: /12 tokens/ });
+  await expect.element(chart).toBeVisible();
+  const labels = chart.element().getAttribute("aria-label")!.split(" tokens").slice(0, -1);
+  expect(labels).toHaveLength(24);
+  expect(labels.slice(1, -1).every((label) => label.endsWith(" · 0"))).toBe(true);
+  expect(labels[0]).toMatch(/Oct 3.* · 12$/);
+  expect(labels.at(-1)).toMatch(/Oct 4.* · 30$/);
+  scenario.partial = true;
+  await range.selectOptions("7");
+  await expect.element(screen.getByText("Loading usage…")).toBeVisible();
+  await expect.element(chart).not.toBeInTheDocument();
 });
 
 it("U2: refreshes the 24-hour window to the time the user presses Refresh", async () => {

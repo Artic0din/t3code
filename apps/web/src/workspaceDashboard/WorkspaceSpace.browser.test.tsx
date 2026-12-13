@@ -36,11 +36,13 @@ import { fixtureTime, local, project, remote, shell, summary } from "./fixtures.
 
 import { makeThreadProjectionFixture } from "../test-fixtures";
 
+const { WorkspaceSpaces } = await import("./WorkspaceSpaces");
+const { everyChatListKnownAtom } = await import("./everyChatListKnown");
 const { WorkspaceSpace } = await import("./WorkspaceSpace");
 const { LeadCatchUp } = await import("./spaceResources");
 const { environmentThreadShells, olderSettledThreads, threadEnvironment, threadFamilies } =
   await import("../state/threads");
-const { environmentShell } = await import("../state/shell");
+const { environmentShell, liveShellEnvironmentIdsAtom } = await import("../state/shell");
 const { environmentSession } = await import("../state/session");
 const { environmentCatalog } = await import("../connection/catalog");
 const { serverEnvironment } = await import("../state/server");
@@ -151,6 +153,89 @@ function boundedSnapshot(threadId: ThreadId, name: string, hasMoreHistory = true
     latestLocalTurnOrdinal: 11,
   });
 }
+
+const handoffPR = [
+  {
+    host: "github.com",
+    repository: "example/atlas",
+    url: "https://github.com/example/atlas/pull/1",
+    number: 1,
+    source: "manual",
+    linkedAt: fixtureTime,
+    stack: null,
+    snapshot: {
+      state: "open",
+      title: "Publish the handoff",
+      headBranch: GitRefName.make("handoff"),
+      baseBranch: GitRefName.make("main"),
+      isDraft: false,
+      updatedAt: fixtureTime,
+      syncedAt: fixtureTime,
+      checksState: "pending",
+    },
+  },
+] as const;
+
+it.each(["idle subagents omitted", "offline delegate"])(
+  "marks the lead's PR count as partial with no older chats but %s",
+  async (reason) => {
+    const owner = project("local-lead", local, "Atlas");
+    const other = project("delegate", remote, "Borealis");
+    const trimmed = reason === "idle subagents omitted";
+    const lead = shell("Atlas lead", owner, {
+      pinnedAt: DateTime.makeUnsafe(fixtureTime),
+      pullRequests: trimmed ? handoffPR : [],
+    });
+    const child = shell("Publish", other, {
+      delegatedFrom: { environmentId: local, threadId: lead.id, title: lead.title },
+      pullRequests: handoffPR,
+    });
+    const { detailSubscription } = setup(trimmed ? [lead] : [lead, child], [owner, other]);
+    using _detail = detailSubscription;
+    const registry = AtomRegistry.make({
+      initialValues: [
+        [liveShellEnvironmentIdsAtom, new Set([local]), { skipInitialRun: true }],
+        [
+          environmentPresentations.serverConfigsAtom,
+          new Map([[local, { shellThreadFamilies: trimmed }]]),
+          { skipInitialRun: true },
+        ],
+      ],
+    });
+    await using screen = await render(
+      <RegistryContext.Provider value={registry}>
+        <WorkspaceSpaces />
+      </RegistryContext.Provider>,
+    );
+    const row = screen.getByRole("link", { name: /Atlas/ });
+    await expect.element(row).toBeVisible();
+    expect(row.getByText("1+", { exact: true }).elements()).toHaveLength(1);
+  },
+);
+
+it("distinguishes incomplete Needs me results from loading, with and without matches", async () => {
+  const owner = project("waiting", local, "Atlas");
+  const waiting = shell("Can I continue?", owner, {
+    pendingRuntimeRequest: summary("ok", "command"),
+  });
+  const { detailSubscription } = setup([waiting], [owner]);
+  using _detail = detailSubscription;
+  const registry = AtomRegistry.make({
+    initialValues: [[everyChatListKnownAtom, false, { skipInitialRun: true }]],
+  });
+  await using screen = await render(
+    <RegistryContext.Provider value={registry}>
+      <WorkspaceSpaces />
+    </RegistryContext.Provider>,
+  );
+  await screen.getByRole("button", { name: /^Needs me/ }).click();
+  const warning = screen.getByText("Some sources haven’t been checked yet.");
+  await expect.element(screen.getByText("1 waiting")).toBeVisible();
+  await expect.element(warning).toBeVisible();
+  await screen.getByRole("searchbox").fill("Borealis");
+  await expect.element(warning).toBeVisible();
+  await expect.element(screen.getByText("Checking spaces…")).not.toBeInTheDocument();
+});
 
 it("S9: clears the prompt and file when navigating between Spaces with the same id on different machines", async () => {
   const first = project("shared", local);
@@ -459,27 +544,7 @@ it("S14: keeps a replaced lead's files, PRs and finished chats across a reload",
     id: ThreadId.make("retiring-lead"),
     pinnedAt: when,
     latestUserMessageAt: when,
-    pullRequests: [
-      {
-        host: "github.com",
-        repository: "example/atlas",
-        url: "https://github.com/example/atlas/pull/1",
-        number: 1,
-        source: "manual",
-        linkedAt: fixtureTime,
-        stack: null,
-        snapshot: {
-          state: "open",
-          title: "Publish the handoff",
-          headBranch: GitRefName.make("handoff"),
-          baseBranch: GitRefName.make("main"),
-          isDraft: false,
-          updatedAt: fixtureTime,
-          syncedAt: fixtureTime,
-          checksState: "pending",
-        },
-      },
-    ],
+    pullRequests: handoffPR,
   });
   {
     const { ui, detailSubscription } = connectedSpace(owner, [lead]);
