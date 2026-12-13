@@ -1,20 +1,20 @@
 import { part, plural, useGT } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { parseThreadKey, projectKey } from "@t3tools/client-runtime/state/entities";
 import { unloadedOlderSettledCount } from "@t3tools/client-runtime/state/threads";
 import { Link } from "@tanstack/react-router";
+import { Atom } from "effect/reactivity";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { ActivityIcon, ChevronDownIcon, ChevronRightIcon, ChevronUpIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
-import {
-  readLocalStorageValue,
-  subscribeLocalStorageKey,
-  writeLocalStorageValue,
-} from "../hooks/useLocalStorage";
+import { readLocalStorageValue, useLocalStorage } from "../hooks/useLocalStorage";
 import { useServerConfigs } from "../state/entities";
 import { liveShellEnvironmentIdsAtom } from "../state/shell";
-import { olderSettledThreads } from "../state/threads";
+import { environmentThreadShells, olderSettledThreads } from "../state/threads";
 import { useEnvironment, useEnvironments } from "../state/environments";
 import { CompactTime } from "./CompactTime";
 import { requestKey, type Space } from "./model";
@@ -42,6 +42,16 @@ const preferencesKey = "t3code:workspace-spaces:v1";
 const readPreferences = () =>
   readLocalStorageValue(preferencesKey, defaultPreferences, preferences);
 
+// Keep hidden chats out of the rows and counts. Only their owning projects need a warning.
+const filteredProjectsAtom = Atom.make((get) => {
+  const projects = new Set<string>();
+  for (const key of get(environmentThreadShells.hiddenThreadKeysAtom)) {
+    const thread = get(environmentThreadShells.quietThreadShellAtom(parseThreadKey(key)));
+    if (thread) projects.add(projectKey(scopeProjectRef(thread.environmentId, thread.projectId)));
+  }
+  return projects;
+});
+
 export function WorkspaceSpaces() {
   const gt = useGT();
   const scopeLabels = { All: gt`All`, "Needs me": gt`Needs me`, Running: gt`Running` };
@@ -56,20 +66,23 @@ export function WorkspaceSpaces() {
   const { environments } = useEnvironments();
   const { decisions, requests, complete } = useNeedsMe(workspace);
   const [query, setQuery] = useState("");
-  const [current, setCurrent] = useState(readPreferences);
-  const { scope, column: sortColumn, ascending } = current;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Follow changes from other windows while keeping local choices usable when storage is full.
-  useEffect(
-    () => subscribeLocalStorageKey(preferencesKey, () => setCurrent(readPreferences())),
-    [],
-  );
-  function setPreferences(next: typeof preferences.Type) {
-    setCurrent(next);
-    writeLocalStorageValue(preferencesKey, next, defaultPreferences, preferences);
+  const [stored, save] = useLocalStorage(preferencesKey, defaultPreferences, preferences);
+  const [unsaved, setUnsaved] = useState<Partial<typeof preferences.Type>>({});
+  const { scope, column: sortColumn, ascending } = { ...stored, ...unsaved };
+  function setPreferences(change: Partial<typeof preferences.Type>) {
+    // Preserve other windows’ edits and retry any local changes that did not fit last time.
+    const pending = { ...unsaved, ...change };
+    save((latest) => ({ ...latest, ...pending }));
+    const saved = readPreferences();
+    const persisted = Record.keys(saved).every(
+      (key) => !(key in pending) || saved[key] === pending[key],
+    );
+    setUnsaved(persisted ? {} : pending);
   }
   const partial = bootstrapped && scope === "Needs me" && !complete;
   const live = useAtomValue(liveShellEnvironmentIdsAtom);
   const configs = useServerConfigs();
+  const filteredProjects = useAtomValue(filteredProjectsAtom);
   // Only read counts already on the machine. Opening a Space loads its history.
   const shelf = useAtomValue(
     olderSettledThreads.shelfAtom(
@@ -88,10 +101,16 @@ export function WorkspaceSpaces() {
       space,
       machine: machines.get(space.latestMachine) ?? "",
       incompletePRs:
-        space.copies.some((copy) => !live.has(copy.environmentId)) ||
-        space.threads.some(({ ref }) => !live.has(ref.environmentId)) ||
-        // Idle children are omitted separately from settled chats. Only Space detail reads lead families.
-        space.leads.some(({ ref }) => configs.get(ref.environmentId)?.shellThreadFamilies) ||
+        space.copies.some(
+          ({ environmentId, id }) =>
+            !live.has(environmentId) ||
+            filteredProjects.has(projectKey(scopeProjectRef(environmentId, id))),
+        ) ||
+        // Servers can omit idle children of any chat, independently of older settled chats.
+        space.threads.some(
+          ({ ref }) =>
+            !live.has(ref.environmentId) || configs.get(ref.environmentId)?.shellThreadFamilies,
+        ) ||
         unloadedOlderSettledCount({
           scopes: space.copies.map(({ environmentId, id }) => ({
             environmentId,
@@ -151,7 +170,7 @@ export function WorkspaceSpaces() {
                 key={label}
                 type="button"
                 aria-pressed={scope === label}
-                onClick={() => setPreferences({ ...current, scope: label })}
+                onClick={() => setPreferences({ scope: label })}
               >
                 {scopeLabels[label]} <small>{groups[label].length}</small>
               </button>
@@ -174,7 +193,6 @@ export function WorkspaceSpaces() {
                 }
                 onClick={() =>
                   setPreferences({
-                    scope,
                     column,
                     ascending:
                       sortColumn === column
@@ -276,7 +294,7 @@ function SpaceRow({
           )}
         </span>
         {incompletePRs ? (
-          <SharedTooltipTrigger label={gt`Some chats haven’t been loaded yet.`} render={<span />}>
+          <SharedTooltipTrigger label={gt`This count may exclude some chats.`} render={<span />}>
             {prs ? prs + "+" : "?"}
           </SharedTooltipTrigger>
         ) : (

@@ -1,5 +1,6 @@
 import { setup } from "./workspaceDashboard.browser-fixtures";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import {
   AVAILABLE_CONNECTION_STATE,
   PrimaryConnectionTarget,
@@ -177,13 +178,14 @@ const handoffPR = [
 ] as const;
 
 it.each(["idle subagents omitted", "offline delegate"])(
-  "marks the lead's PR count as partial with no older chats but %s",
+  "marks the PR count as partial with no older chats but %s",
   async (reason) => {
     const owner = project("local-lead", local, "Atlas");
     const other = project("delegate", remote, "Borealis");
     const trimmed = reason === "idle subagents omitted";
-    const lead = shell("Atlas lead", owner, {
-      pinnedAt: DateTime.makeUnsafe(fixtureTime),
+    // An ordinary chat can also have an idle child missing from the snapshot.
+    const lead = shell(trimmed ? "Plan" : "Atlas lead", owner, {
+      pinnedAt: trimmed ? null : DateTime.makeUnsafe(fixtureTime),
       pullRequests: trimmed ? handoffPR : [],
     });
     const child = shell("Publish", other, {
@@ -212,6 +214,36 @@ it.each(["idle subagents omitted", "offline delegate"])(
     expect(row.getByText("1+", { exact: true }).elements()).toHaveLength(1);
   },
 );
+
+it("marks only the filtered Space as incomplete without revealing the hidden PR", async () => {
+  const owner = project("filtered", local, "Atlas");
+  const other = project("other", local, "Borealis");
+  const hidden = shell("Internal chat", owner, { tags: ["internal"], pullRequests: handoffPR });
+  const ref = { environmentId: local, threadId: hidden.id };
+  const { detailSubscription } = setup([], [owner, other]);
+  using _detail = detailSubscription;
+  const registry = AtomRegistry.make({
+    initialValues: [
+      [liveShellEnvironmentIdsAtom, new Set([local]), { skipInitialRun: true }],
+      [
+        environmentThreadShells.hiddenThreadKeysAtom,
+        new Set([threadKey(ref)]),
+        { skipInitialRun: true },
+      ],
+      [environmentThreadShells.quietThreadShellAtom(ref), hidden, { skipInitialRun: true }],
+    ],
+  });
+  await using screen = await render(
+    <RegistryContext.Provider value={registry}>
+      <WorkspaceSpaces />
+    </RegistryContext.Provider>,
+  );
+  const filtered = screen.getByRole("link", { name: /Atlas/ });
+  await expect.element(filtered).toBeVisible();
+  expect(filtered.getByText("?", { exact: true }).elements()).toHaveLength(1);
+  const unfiltered = screen.getByRole("link", { name: /Borealis/ });
+  expect(unfiltered.getByText("–", { exact: true }).elements()).toHaveLength(1);
+});
 
 it("distinguishes incomplete Needs me results from loading, with and without matches", async () => {
   const owner = project("waiting", local, "Atlas");

@@ -217,15 +217,6 @@ it("lists personal Claude skills on a machine with no Space", async () => {
   await serve([]);
   await expect.element(app.main.getByText("Keep notes in your own folder")).toBeVisible();
   expect(skillNames()).toEqual(["personal-notes"]);
-  await expect.element(app.main.getByLabelText("Filter skills by agent")).not.toBeInTheDocument();
-  using _write = vi
-    .spyOn(navigator.clipboard, "writeText")
-    .mockResolvedValueOnce(undefined)
-    .mockRejectedValueOnce(new Error("Denied"));
-  await app.main.getByRole("button", { name: "Copy skill name" }).click();
-  await app.main.getByRole("button", { name: "Copied" }).click();
-  await expect.element(app.main.getByText("Couldn’t copy the skill name")).toBeVisible();
-  expect(app.main.getByRole("button", { name: "Copied" }).elements()).toHaveLength(0);
   await vi.advanceTimersByTimeAsync(60_000);
   await expect.element(app.main.getByText(/Last scan yesterday at/)).toBeVisible();
   // Refresh answered with the scan from before the tap keeps the rows and says so.

@@ -20,6 +20,7 @@ import {
   type ServerProvider,
   type ThreadLinkedPullRequest,
   type UsageSummary,
+  type UsageSummaryInput,
 } from "@t3tools/contracts";
 import type { EnvironmentPresentation } from "../state/environments";
 import { serverEnvironment } from "../state/server";
@@ -123,7 +124,7 @@ vi.mock("../state/pullRequests", () => ({
   },
 }));
 vi.mock("../state/usage", () => ({
-  useUsage: () => ({
+  useUsage: (input: UsageSummaryInput) => ({
     selectedEnvironments: [
       {
         environmentId: "a",
@@ -148,7 +149,8 @@ vi.mock("../state/usage", () => ({
         error: scenario.error || null,
       },
     ],
-    isPending: false,
+    // Only the hourly request has answered. useUsage keeps the last chart while the new range loads.
+    isPending: scenario.trend && input.resolution === "day",
     isPartial: scenario.partial,
     shown: scenario.trend
       ? {
@@ -244,7 +246,6 @@ it("distinguishes Melbourne's two 9am endpoints and hides stale usage on a range
   expect(labels.slice(1, -1).every((label) => label.endsWith(" · 0"))).toBe(true);
   expect(labels[0]).toMatch(/Oct 3.* · 12$/);
   expect(labels.at(-1)).toMatch(/Oct 4.* · 30$/);
-  scenario.partial = true;
   await range.selectOptions("7");
   await expect.element(screen.getByText("Loading usage…")).toBeVisible();
   await expect.element(chart).not.toBeInTheDocument();
