@@ -2,6 +2,7 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { ScopedThreadRef } from "@t3tools/contracts";
+import { ChevronRightIcon } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
@@ -48,7 +49,7 @@ function useStockProjectItem() {
   return item;
 }
 
-/** Shows `Spaces · <Space> · title` in T3's chat header, in place of its New thread button. */
+/** Shows `Spaces › <Space> › title` in T3's chat header, in place of its New thread button. */
 export function WorkspaceChatBreadcrumb() {
   const { shownTarget } = useShownThreadRouteTarget();
   const threadRef = shownTarget?.kind === "server" ? shownTarget.threadRef : null;
@@ -117,7 +118,7 @@ function SpaceCrumbItems({
     <>
       <li ref={spacesRef} data-workspace-crumb="" className="shrink-0">
         <Link to="/spaces">Spaces</Link>
-        <span aria-hidden>·</span>
+        <ChevronRightIcon aria-hidden className="size-3 shrink-0" />
       </li>
       <li ref={spaceRef} data-workspace-crumb="" className="min-w-0">
         <Link
@@ -132,7 +133,7 @@ function SpaceCrumbItems({
             variant="cap-aligned"
           />
         </Link>
-        <span aria-hidden>·</span>
+        <ChevronRightIcon aria-hidden className="size-3 shrink-0" />
       </li>
     </>
   );

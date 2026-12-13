@@ -1,7 +1,8 @@
 .pulse-canvas {
-  --pulse-bg: light-dark(#f8f9fc, #18191d);
-  --pulse-surface: light-dark(#fff, #24262b);
-  --pulse-rule: light-dark(#dce1e9, #393c44);
+  container-type: inline-size;
+  --pulse-bg: var(--workspace-canvas);
+  --pulse-surface: var(--card);
+  --pulse-rule: var(--border);
   --pulse-soft: light-dark(#e6e9ef, #303238);
   --pulse-hairline: color-mix(in srgb, var(--pulse-rule) 70%, transparent);
   --pulse-ink: light-dark(#191c23, #f4f5f8);
@@ -24,6 +25,8 @@ header + .pulse-canvas > .pulse-content {
   margin-inline: auto;
 }
 .pulse-content h1 {
+  margin-inline-end: auto;
+  color: var(--pulse-ink);
   font-size: 28px;
   line-height: 1.16;
 }
@@ -38,11 +41,11 @@ header + .pulse-canvas > .pulse-content {
   align-items: center;
 }
 .pulse-intro {
-  justify-content: space-between;
-  gap: 12px;
-  min-height: 28px;
-  margin: 1px 0 13px;
-  font-size: 14.5px;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-height: 32px;
+  margin-bottom: 18px;
+  font-size: 12px;
   color: var(--pulse-muted);
 }
 .pulse-holder,
@@ -104,19 +107,54 @@ header + .pulse-canvas > .pulse-content {
   box-shadow: 0 1px 3px #0001;
 }
 .pulse-panel {
-  margin-top: 33px;
+  min-width: 0;
+  margin-top: 24px;
 }
 .pulse-panel h2 {
+  color: var(--pulse-ink);
   font-size: 16px;
   font-weight: 600;
 }
 .pulse-heading {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 8px;
-  font-size: 13px;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  min-height: 28px;
+  margin-bottom: 6px;
+  color: var(--pulse-muted);
+  font-size: 12px;
+}
+.pulse-heading > :last-child:not(:first-child) {
+  margin-inline-start: auto;
+}
+.pulse-overview {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 20px;
+}
+.pulse-overview :is(.pulse-row, .pulse-host-heading) {
+  flex-wrap: wrap;
+  min-height: 44px;
+}
+.pulse-overview .pulse-surface + .pulse-surface {
+  margin-top: 8px;
+}
+.pulse-overview .pulse-surface h3 {
+  padding-block: 8px;
+}
+.pulse-overview .pulse-row {
+  overflow-wrap: anywhere;
+}
+.pulse-row:has(select) {
+  flex-wrap: wrap;
+}
+.pulse-row select {
+  min-width: 0;
+  max-width: 100%;
+}
+.pulse-row select:first-child {
+  margin-inline-end: auto;
 }
 .pulse-heading .pulse-warning {
   font-size: 12px;
@@ -214,30 +252,30 @@ header + .pulse-canvas > .pulse-content {
   font-size: 13.5px;
 }
 .pulse-figures {
-  padding: 14px 4px 14px 16px;
+  gap: 32px;
+  padding: 12px 24px 16px;
+  border-top: 1px solid var(--pulse-hairline);
 }
-.pulse-row + .pulse-figures,
 .pulse-figures + * {
   border-top: 1px solid var(--pulse-hairline);
 }
-.pulse-figures > div {
-  flex: 1;
-  display: grid;
-  gap: 4px;
-  padding: 11px 18px;
-}
-.pulse-figures > div + div {
-  border-inline-start: 1px solid var(--pulse-hairline);
-}
 .pulse-figures strong {
-  font-family: var(--font-mono);
-  font-weight: 500;
-  font-size: 18px;
-  line-height: 22px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  font-size: 22px;
+  letter-spacing: -0.025em;
+  line-height: 26px;
+}
+.pulse-figures > div:first-child:only-child {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px 44px;
+}
+.pulse-figures > div:first-child > div:first-child strong {
+  font-size: 27px;
 }
 .pulse-intro time {
-  font-family: var(--font-mono);
-  font-size: 13px;
+  font: inherit;
 }
 .pulse-nav button i,
 .pulse-heading .pulse-warning::before,
@@ -390,7 +428,33 @@ header + .pulse-canvas > .pulse-content {
 }
 
 /* Last, so these win over the wide rules above. */
-@media (max-width: 700px) {
+@container (width < 860px) {
+  .pulse-overview {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container (width < 700px) {
+  .pulse-figures {
+    display: grid;
+    gap: 10px;
+    padding: 14px;
+  }
+  .pulse-figures > div:first-child {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px 24px;
+  }
+  .pulse-figures > div:last-child:not(:first-child) {
+    font-size: 10px;
+  }
+  .pulse-intro > div {
+    order: 2;
+    width: 100%;
+  }
+  .pulse-heading > span:has(time) {
+    order: 2;
+    width: 100%;
+  }
   .pulse-content {
     padding: 24px 16px 60px;
   }

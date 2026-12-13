@@ -21,7 +21,8 @@ import { projectKey } from "@t3tools/client-runtime/state/entities";
 import { Link, useLocation } from "@tanstack/react-router";
 
 import {
-  ArrowRightIcon,
+  ArrowUpRightIcon,
+  ChevronLeftIcon,
   ChevronRightIcon,
   CircleCheckIcon,
   CircleXIcon,
@@ -109,6 +110,9 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
   const group = space && groupOf(space, groups);
   const title = space?.project.title ?? "Space unavailable";
   const chats = space ? [...(lead ? [lead] : []), ...space.leadChildren, ...space.otherChats] : [];
+  const recentChats = chats
+    .toSorted((a, b) => b.thread.updatedAt.localeCompare(a.thread.updatedAt))
+    .slice(0, 3);
   const pullRequests = space?.openPullRequests ?? [];
   const openDecisions = decisions.filter((row) => row.card.status === "open").length;
   const counts: Readonly<Record<string, number | undefined>> = {
@@ -143,32 +147,41 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
       <div data-space-detail="">
         <header data-space-heading="">
           <div data-space-title="">
+            <Link
+              to="/spaces"
+              className="inline-flex items-center gap-1 text-sm text-(--workspace-blue) hover:underline"
+            >
+              <ChevronLeftIcon aria-hidden className="size-3.5" />
+              Spaces
+            </Link>
+            {space && <SpaceActions space={space} />}
+          </div>
+          <div data-space-title="">
             <h1>
               {space && <SpaceMark project={space.project} />}
               {title}
             </h1>
-            {space && <SpaceActions space={space} />}
+            {space && (
+              <p data-space-chips="">
+                {group && <small>{group.name}</small>}
+                {space.pinned && <small>Pinned</small>}
+                {machines.map((machine) => (
+                  <small key={machine.environmentId}>
+                    <EnvironmentMachineIcon
+                      kind={resolveEnvironmentMachineKind(machine.serverConfig)}
+                      aria-hidden
+                    />
+                    {machine.label}
+                  </small>
+                ))}
+                {history.ready && pullRequests.length > 0 && (
+                  <small>
+                    {pullRequests.length} {pullRequests.length === 1 ? "PR" : "PRs"}
+                  </small>
+                )}
+              </p>
+            )}
           </div>
-          {space && (
-            <p data-space-chips="">
-              {group && <small>{group.name}</small>}
-              {space.pinned && <small>Pinned</small>}
-              {machines.map((machine) => (
-                <small key={machine.environmentId}>
-                  <EnvironmentMachineIcon
-                    kind={resolveEnvironmentMachineKind(machine.serverConfig)}
-                    aria-hidden
-                  />
-                  {machine.label}
-                </small>
-              ))}
-              {history.ready && pullRequests.length > 0 && (
-                <small>
-                  {pullRequests.length} {pullRequests.length === 1 ? "PR" : "PRs"}
-                </small>
-              )}
-            </p>
-          )}
         </header>
         {space && (
           <nav data-space-tabs="" aria-label="Space sections">
@@ -181,9 +194,7 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
               >
                 {label}{" "}
                 {counts[id] !== undefined ? (
-                  <small className={id === "overview" || id === "files" ? "sr-only" : undefined}>
-                    {counts[id]}
-                  </small>
+                  <small className={id === "overview" ? "sr-only" : undefined}>{counts[id]}</small>
                 ) : null}
               </button>
             ))}
@@ -197,7 +208,7 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
             link={
               <Link to="/$environmentId/$threadId" params={buildThreadRouteParams(lead.ref)}>
                 Open lead chat
-                <ArrowRightIcon aria-hidden />
+                <ArrowUpRightIcon aria-hidden />
               </Link>
             }
           />
@@ -274,18 +285,18 @@ export function WorkspaceSpace({ projectRef }: { readonly projectRef: ScopedProj
         {(tab === "overview" || tab === "chats") && chats.length > 0 ? (
           <section>
             <SectionHeading count={history.ready ? chats.length : 0}>
-              Chats
+              {tab === "overview" ? "Recent chats" : "Chats"}
               {tab === "overview" ? (
                 <button
                   type="button"
                   data-space-view-all=""
                   onClick={() => setSelected({ key, hash: focusedRequest, tab: "chats" })}
                 >
-                  View all
+                  All chats <ChevronRightIcon aria-hidden className="size-3.5" />
                 </button>
               ) : null}
             </SectionHeading>
-            <ThreadRows rows={tab === "overview" ? chats.slice(0, 5) : chats} lead={lead} />
+            <ThreadRows rows={tab === "overview" ? recentChats : chats} lead={lead} />
           </section>
         ) : null}
         {tab === "chats" && space && space.retiredLeads.length > 0 ? (

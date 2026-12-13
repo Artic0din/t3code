@@ -397,6 +397,7 @@ it("lists every Space's skills, also those the agents' config holds back", async
     ],
   });
   const main = page.getByRole("main");
+  await main.getByRole("button", { name: "review", exact: true }).click();
   await expect.element(main.getByText("Review a diff")).toBeVisible();
   expect(skillNames()).toEqual(["frontend-design", "pdf", "review"]);
   expect(main.getByText("No skills found").query()).toBeNull();

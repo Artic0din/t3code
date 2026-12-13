@@ -7,7 +7,24 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
-import { useEffect, useSyncExternalStore } from "react";
+import {
+  BotIcon,
+  CheckIcon,
+  ChevronRightIcon,
+  CopyIcon,
+  PuzzleIcon,
+  SquareTerminalIcon,
+} from "lucide-react";
+import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "../components/ui/select";
+import { useFormattingLocale } from "../i18n/I18nProvider";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { Button } from "../components/ui/button";
 import { RefreshIcon } from "../components/ui/refresh-icon";
@@ -30,10 +47,11 @@ import {
   skillsView,
   type FolderReply,
   type SkillRoster,
+  type SkillRow,
   type SkillSource,
 } from "./skillsList";
 import { listPrefs, useListPrefs } from "./workspaceSync";
-import { DashboardPage } from "./WorkspaceSpaceLayout";
+import { DashboardPage, WorkspaceSearch } from "./WorkspaceSpaceLayout";
 
 const rosterAtom = Atom.make((get): SkillRoster => ({
   settled: get(allReachableShellsLiveAtom),
@@ -182,23 +200,41 @@ export function WorkspaceSkills() {
   ].toSorted(byAgent);
   const filter = skillFilterFor(filters.skills, agents);
   const shown = arrangeSkills(skills, sorts.skills, filter);
+  const [selected, setSelected] = useState<string | null>(null);
+  const current = shown.find((skill) => skill.name === selected) ?? shown[0];
+  const locale = useFormattingLocale();
+  const choices = [
+    { value: "all", label: "All agents" },
+    ...agents.map(({ key, label }) => ({ value: key, label })),
+  ];
   const empty =
-    loading || failed
-      ? null
-      : skills.length === 0
-        ? "No skills found"
-        : shown.length === 0
-          ? "No matching skills"
-          : null;
+    skills.length === 0
+      ? loading || failed
+        ? null
+        : "No skills found"
+      : shown.length === 0
+        ? loading || failed
+          ? "No matching skills in the results so far"
+          : "No matching skills"
+        : null;
   return (
     <DashboardPage title="Skills">
       <div data-spaces="">
         <div data-space-title="">
           <h1>Skills</h1>
           <span className="flex items-center gap-1">
+            {queued.lastScan !== undefined && (
+              <span className="me-2 text-xs text-muted-foreground">
+                Last scan{" "}
+                {new Date(queued.lastScan).toLocaleTimeString(locale, {
+                  hour: "numeric",
+                  minute: "2-digit",
+                })}
+              </span>
+            )}
             <Button
-              variant="ghost"
-              size="icon-xs"
+              variant="outline"
+              size="icon-sm"
               aria-label="Refresh skills"
               aria-busy={loading}
               onClick={skillQueue.refresh}
@@ -213,6 +249,35 @@ export function WorkspaceSkills() {
               sorts={[{ list: "skills", label: "Sort" }]}
             />
           </span>
+        </div>
+        <div className="mb-5 flex flex-wrap items-center gap-3">
+          <div className="min-w-0 flex-[1_1_12rem]">
+            <WorkspaceSearch
+              label="Search skills"
+              value={filter.text}
+              onChange={(text) => listPrefs.filter("skills", { ...filter, text })}
+            />
+          </div>
+          <div className="w-44 max-w-full">
+            <Select
+              items={choices}
+              value={filter.status}
+              onValueChange={(value) => {
+                if (value !== null) listPrefs.filter("skills", { ...filter, status: value });
+              }}
+            >
+              <SelectTrigger aria-label="Filter skills by agent">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectPopup>
+                {choices.map(({ value, label }) => (
+                  <SelectItem key={value} value={value}>
+                    {label}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          </div>
         </div>
         {/* Rows already showing stay while a rescan runs; Refresh shows it is busy. */}
         {loading && skills.length === 0 ? (
@@ -232,24 +297,90 @@ export function WorkspaceSkills() {
             {empty}
           </p>
         ) : null}
-        <ul data-space-rows="" data-skill-rows="">
-          {shown.map((skill) => (
-            <li key={skill.name}>
-              <span className="grid min-w-0 px-2 py-2">
-                <strong>
-                  {skill.name}
-                  {agents.length > 1 ? (
-                    <small>{skill.agents.map(({ label }) => label).join(", ")}</small>
-                  ) : null}
-                </strong>
-                {skill.description ? (
-                  <small data-skill-description="">{skill.description}</small>
-                ) : null}
-              </span>
-            </li>
-          ))}
-        </ul>
+        {current && (
+          <div className="grid min-w-0 overflow-hidden rounded-xl border bg-card @min-[42rem]:grid-cols-[36%_minmax(0,1fr)]">
+            <ul
+              data-skill-rows=""
+              aria-label="Skills"
+              className="max-h-[min(32dvh,20rem)] min-w-0 overflow-y-auto overscroll-contain border-b p-1.5 @min-[42rem]:max-h-[max(24rem,calc(100dvh-15rem))] @min-[42rem]:border-e @min-[42rem]:border-b-0"
+            >
+              {shown.map((skill) => (
+                <li key={skill.name}>
+                  <button
+                    type="button"
+                    aria-pressed={current.name === skill.name}
+                    onClick={() => setSelected(skill.name)}
+                    className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 py-2 text-start text-sm hover:bg-(--dashboard-band) focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring aria-pressed:bg-(--home-rail-active) aria-pressed:text-(--workspace-blue)"
+                  >
+                    <PuzzleIcon aria-hidden className="size-4 shrink-0" />
+                    <strong className="min-w-0 flex-1 wrap-anywhere font-medium">
+                      {skill.name}
+                    </strong>
+                    {current.name === skill.name && (
+                      <ChevronRightIcon aria-hidden className="size-3.5 shrink-0" />
+                    )}
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <SkillDetails key={current.name} skill={current} />
+          </div>
+        )}
       </div>
     </DashboardPage>
+  );
+}
+
+function SkillDetails({ skill }: { readonly skill: SkillRow }) {
+  const [failed, setFailed] = useState(false);
+  const { copyToClipboard, isCopied } = useCopyToClipboard({
+    onError: () => setFailed(true),
+    onCopy: () => setFailed(false),
+  });
+  return (
+    <section className="min-w-0 p-5 wrap-anywhere @min-[42rem]:p-8">
+      <div className="mb-4 grid size-12 place-items-center rounded-xl bg-(--home-rail-active) text-(--workspace-blue)">
+        <SquareTerminalIcon aria-hidden className="size-6" />
+      </div>
+      <h2 className="text-xl font-semibold tracking-tight">{skill.name}</h2>
+      {skill.description && (
+        <p className="mt-2 text-sm/6 whitespace-pre-wrap text-muted-foreground">
+          {skill.description}
+        </p>
+      )}
+      <div className="mt-7 mb-2 flex items-baseline justify-between gap-3">
+        <h3 className="text-sm font-semibold">Available to</h3>
+        <span className="text-xs text-muted-foreground">
+          {skill.agents.length} {skill.agents.length === 1 ? "agent" : "agents"}
+        </span>
+      </div>
+      <ul className="mb-6 divide-y rounded-lg border">
+        {skill.agents.map((agent) => (
+          <li key={agent.key} className="flex items-center gap-2.5 px-3 py-2.5 text-sm">
+            <BotIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+            {agent.label}
+            <CheckIcon aria-hidden className="ms-auto size-4 shrink-0 text-(--workspace-blue)" />
+          </li>
+        ))}
+      </ul>
+      <Button size="sm" variant="outline" onClick={() => copyToClipboard(skill.name)}>
+        {isCopied ? (
+          <>
+            <CheckIcon />
+            Copied
+          </>
+        ) : (
+          <>
+            <CopyIcon />
+            Copy skill name
+          </>
+        )}
+      </Button>
+      {failed && (
+        <p role="alert" className="mt-2 text-sm text-muted-foreground">
+          Couldn’t copy the skill name
+        </p>
+      )}
+    </section>
   );
 }

@@ -374,7 +374,9 @@ it("U22: shows live open pull requests and drops stale chat links after a comple
       environmentId,
       label: "Fixture machine",
       connection: { phase: "connected" },
-      serverConfig: {} as NonNullable<FixtureEnvironment["serverConfig"]>,
+      serverConfig: { environment: { platform: { machine: "server" } } } as NonNullable<
+        FixtureEnvironment["serverConfig"]
+      >,
     },
   ];
   const projectId = ProjectId.make("fixture-project");
@@ -852,7 +854,9 @@ it("warns about unread repositories after connection fails and clears the warnin
     environmentId: EnvironmentId.make(label),
     label,
     connection: { phase },
-    serverConfig: {} as NonNullable<FixtureEnvironment["serverConfig"]>,
+    serverConfig: { environment: { platform: { machine: "server" } } } as NonNullable<
+      FixtureEnvironment["serverConfig"]
+    >,
   });
   const first = machine("First machine", "connected");
   const second = machine("Second machine", "connecting");
@@ -914,7 +918,9 @@ it("links to Pull Requests when Shipping reaches the server limit", async () => 
       environmentId,
       label: "Fixture",
       connection: { phase: "connected" },
-      serverConfig: {} as NonNullable<FixtureEnvironment["serverConfig"]>,
+      serverConfig: { environment: { platform: { machine: "server" } } } as NonNullable<
+        FixtureEnvironment["serverConfig"]
+      >,
     },
   ];
   scenario.projects = [{ id: projectId, environmentId }];
