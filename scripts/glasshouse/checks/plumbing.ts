@@ -94,8 +94,8 @@ sourceCheck("plumbing/two-stock-files", () => {
   for (const change of changes) {
     const [kind, path = ""] = change.split("\t");
     assert(kind === "M", `unexpected stock change: ${change}`);
-    if (/\.test\.tsx?$/.test(path) || path === "apps/web/src/routeTree.gen.ts") continue;
-    if (/^apps\/web\/src\/i18n\/translations\/[^/]+\.json$/.test(path)) continue;
+    if (/\.test\.(tsx?|m?js)$/.test(path) || path === "apps/web/src/routeTree.gen.ts") continue;
+    if (/^apps\/(desktop|mobile|web)\/src\/i18n\/translations\/[^/]+\.json$/.test(path)) continue;
     assert(approved.has(path), `unexpected stock edit: ${path}`);
   }
 });
