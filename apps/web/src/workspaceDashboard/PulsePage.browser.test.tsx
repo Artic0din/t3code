@@ -1,4 +1,6 @@
 import { expect, it, vi } from "vite-plus/test";
+import { RegistryContext } from "@effect/atom-react";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { fakeTimers, render } from "../../test/render";
 import { PulsePage } from "./PulsePage";
 import { environmentCatalog } from "../connection/catalog";
@@ -7,7 +9,7 @@ import {
   ConnectionTransientError,
 } from "@t3tools/client-runtime/connection";
 import * as Effect from "effect/Effect";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import {
   EnvironmentId,
   ProjectId,
@@ -18,12 +20,12 @@ import {
   type DeviceServiceState,
   type HostResourcesSnapshot,
   type ServerProvider,
-  type ThreadLinkedPullRequest,
   type UsageSummary,
   type UsageSummaryInput,
 } from "@t3tools/contracts";
 import type { EnvironmentPresentation } from "../state/environments";
 import { serverEnvironment } from "../state/server";
+import { environmentThreadShells } from "../state/threads";
 import type { AssignableProject } from "../components/pullRequest/pullRequestProjectAssignment.logic";
 import type { PulseReport } from "./pulseFeed";
 
@@ -62,12 +64,6 @@ const scenario = vi.hoisted(() => ({
   invalidate: vi.fn(),
   retryNow: vi.fn(),
   projects: [] as AssignableProject[],
-  threads: [] as Array<{
-    environmentId: EnvironmentId;
-    projectId: ProjectId;
-    pullRequests: unknown[];
-    branchPullRequest?: ThreadLinkedPullRequest;
-  }>,
   list: vi.fn(),
 }));
 
@@ -92,7 +88,6 @@ vi.mock("../state/device", async () => {
 });
 vi.mock("../state/entities", () => ({
   useProjects: () => scenario.projects,
-  useThreadShells: () => scenario.threads,
   useThreadShell: () => null,
 }));
 vi.mock("../state/use-atom-command", async () => {
@@ -192,7 +187,6 @@ function setup() {
   scenario.report = null;
   scenario.loadingReport = false;
   scenario.projects = [];
-  scenario.threads = [];
   scenario.invalidate.mockReset();
   scenario.retryNow.mockReset();
   scenario.partial = false;
@@ -457,8 +451,10 @@ it("U22: shows live open pull requests and drops stale chat links after a comple
     state: "open",
     url: "https://example.test/example/demo/pull/23",
   };
-  scenario.threads = [
+  const hiddenId = ThreadId.make("hidden");
+  const threads = [
     {
+      id: hiddenId,
       environmentId: offlineId,
       projectId,
       branchPullRequest: {
@@ -476,9 +472,17 @@ it("U22: shows live open pull requests and drops stale chat links after a comple
           source: "agent",
           snapshot: { title: "Beta landing page", state: "open" },
         },
+        {
+          ...pull,
+          number: 26,
+          url: "https://example.test/example/demo/pull/26",
+          source: "agent",
+          snapshot: { title: "Closed change", state: "closed" },
+        },
       ],
     },
     {
+      id: ThreadId.make("visible"),
       environmentId,
       projectId: otherProjectId,
       pullRequests: [
@@ -517,7 +521,31 @@ it("U22: shows live open pull requests and drops stale chat links after a comple
     scenario.list.mockClear();
     return calls;
   };
-  await using screen = await render(<PulsePage />);
+  const registry = AtomRegistry.make({
+    initialValues: [
+      [
+        environmentCatalog.catalogAtom,
+        AsyncResult.success({ isReady: true, entries: new Map() }),
+        { skipInitialRun: true },
+      ],
+      [environmentThreadShells.threadShellsAtom, threads, { skipInitialRun: true }],
+      [
+        environmentThreadShells.hiddenThreadKeysAtom,
+        new Set([threadKey({ environmentId: offlineId, threadId: hiddenId })]),
+        { skipInitialRun: true },
+      ],
+    ],
+  });
+  using _visible = {
+    [Symbol.dispose]: registry.mount(environmentThreadShells.visibleThreadShellsAtom),
+  };
+  expect(registry.get(environmentThreadShells.visibleThreadShellsAtom)).toEqual([threads[1]]);
+  const ui = () => (
+    <RegistryContext.Provider value={registry}>
+      <PulsePage />
+    </RegistryContext.Provider>
+  );
+  await using screen = await render(ui());
   // All shows Shipping, so it asks for pull requests as it opens.
   const onAll = asked();
   expect(onAll.length).toBeGreaterThan(0);
@@ -529,8 +557,11 @@ it("U22: shows live open pull requests and drops stale chat links after a comple
   const onDevices = asked();
   expect(onDevices.length).toBeGreaterThan(0);
   expect(onDevices).toEqual(onDevices.map(() => []));
-  await screen.getByRole("button", { name: /^Shipping/ }).click();
+  const shipping = screen.getByRole("button", { name: /^Shipping/ });
+  await expect.element(shipping).toHaveAttribute("aria-description", "unavailable, 1 alert");
+  await shipping.click();
   await expect.element(screen.getByRole("link", { name: /Beta landing page/ })).toBeVisible();
+  await expect.element(screen.getByText("Closed change")).not.toBeInTheDocument();
   const onShipping = asked();
   expect(onShipping.length).toBeGreaterThan(0);
   expect(onShipping).toEqual(onShipping.map(() => requests));
@@ -543,7 +574,7 @@ it("U22: shows live open pull requests and drops stale chat links after a comple
   await screen.getByRole("button", { name: "Refresh Pulse" }).click();
   expect(scenario.invalidate).toHaveBeenCalledWith({ environmentId, input: {} });
   expect(refresh).toHaveBeenCalledWith(requests);
-  await screen.rerender(<PulsePage />);
+  await screen.rerender(ui());
   expect(screen.getByText("Beta landing page").query()).toBeNull();
   expect(screen.getByText("Unread forge change").query()).not.toBeNull();
 });
