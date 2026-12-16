@@ -102,17 +102,18 @@ appCheck("home/handled-is-struck-through", async (t) => {
 });
 
 appCheck("home/requests-and-shortcuts", async (t) => {
-  await t.open();
   const main = find.main(t.page);
   const { title } = t.world.threads.question;
   const card = find.card(t.page, title);
   const jump = shortcuts(t).getByRole("button", { name: title });
-  await t.see(card, "the pending question");
-  await t.see(jump, "its request shortcut");
   for (const viewport of [desktop, narrow]) {
+    await t.open();
     await t.page.setViewportSize(viewport);
+    await t.see(card, "the pending question");
+    await t.see(jump, "its request shortcut");
     const greeting = await box(main.getByRole("heading", { level: 1 }));
     const requests = await box(main.getByRole("region", { name: "Needs me" }));
+    const first = await box(cards(t));
     const list = await box(shortcuts(t));
     assert(
       [requests, list].every(({ x, width }) => x >= 0 && x + width <= viewport.width),
@@ -121,6 +122,10 @@ appCheck("home/requests-and-shortcuts", async (t) => {
     assert(
       requests.y >= greeting.y + greeting.height && requests.y < greeting.y + greeting.height + 100,
       "requests do not start just below the greeting",
+    );
+    assert(
+      first.y >= requests.y && first.y < requests.y + 100 && withinColumn(first, requests),
+      "the first card is not just below the Needs me heading",
     );
     if (viewport === desktop) {
       assert(
@@ -185,6 +190,7 @@ appCheck("home/running-chats", async (t) => {
 appCheck("home/composer-row", async (t) => {
   const composer = t.page.getByRole("textbox", { name: /^(New chat|Ask Friday)/ });
   const form = find.main(t.page).locator("form").filter({ has: composer });
+  const attach = form.getByRole("button", { name: "Attach files" });
   const remove = form.getByRole("button", { name: "Remove plan.txt" });
   const last = cards(t).last();
 
@@ -230,6 +236,8 @@ appCheck("home/composer-row", async (t) => {
     await t.open();
     await t.page.setViewportSize(viewport);
     await t.see(find.card(t.page, t.world.threads.question.title), "the pending question");
+    await t.see(attach, "the + button in the empty composer");
+    assert(await attach.isEnabled(), "cannot attach a file before typing");
     const empty = await scrollRequests(viewport);
     await t.page.mouse.wheel(0, -empty.area.scrollTop);
     await t.eventually(
@@ -239,7 +247,7 @@ appCheck("home/composer-row", async (t) => {
     await composer.fill("Plan my day");
     const [chooser] = await Promise.all([
       t.page.waitForEvent("filechooser"),
-      t.click(form.getByRole("button", { name: "Attach files" }), "the + button"),
+      t.click(attach, "the + button"),
     ]);
     await chooser.setFiles({
       name: "plan.txt",
