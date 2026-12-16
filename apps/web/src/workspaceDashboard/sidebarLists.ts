@@ -134,7 +134,9 @@ export function arrangeRecents<Row extends RecentRow>(
       (filter.status === "all" ||
         (thread !== null &&
           (filter.status === "needs"
-            ? thread.hasPendingApprovals || thread.hasPendingUserInput
+            ? thread.hasPendingApprovals ||
+              thread.hasPendingUserInput ||
+              thread.pendingSubagentRequest != null
             : isThreadWorking(thread)))),
   );
   return by === "name" ? rows.toSorted((a, b) => byName(a.title, b.title)) : rows;
