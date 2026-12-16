@@ -14,6 +14,7 @@ import {
   summary,
 } from "./fixtures.test-support";
 import { deriveWorkspace, requestKey, spaceHolds } from "./model";
+import { arrangeRecents } from "./sidebarLists";
 
 const date = DateTime.makeUnsafe(fixtureTime);
 const later = DateTime.makeUnsafe("2026-01-02T00:00:00.000Z");
@@ -449,6 +450,22 @@ it("keeps a replaced lead's work and requests", () => {
   const [space] = deriveWorkspace([owner], [old, child, next], now).spaces;
   expect(space?.leadChildren.map((row) => row.thread.id)).toEqual([child.id]);
   expect(space?.waiting.map((row) => row.thread.id)).toEqual([old.id]);
+});
+
+it("includes parents waiting on a child in filtered Recents without extra Home cards", () => {
+  const owner = project("one");
+  const threads = [
+    { ...shell("Design", owner), pendingSubagentRequest: "user_input" as const },
+    { ...shell("Build", owner), pendingSubagentRequest: "approval" as const },
+    shell("Other", owner),
+  ];
+  expect(deriveWorkspace([owner], threads, now).waiting).toEqual([]);
+  const rows = threads.map((thread) => ({ key: thread.id, title: thread.title, thread }));
+  const listed = arrangeRecents({ drafts: [], threads: rows, waiting: [] }, "activity", {
+    status: "needs",
+    text: "",
+  });
+  expect(listed.map((row) => row.title)).toEqual(["Design", "Build"]);
 });
 
 it("drops settled questions without hiding approvals and restores questions on reopen", () => {
