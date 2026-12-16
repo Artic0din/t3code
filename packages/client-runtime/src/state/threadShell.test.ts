@@ -810,6 +810,47 @@ describe("v2 thread shell lists", () => {
     expect(registry.get(threads.threadShellAtom(parentRef))?.pendingSubagentRequest).toBeNull();
     expect(registry.get(inputs).map((thread) => thread.id)).toEqual([helper.id]);
 
+    const stoppedTask = {
+      ...task,
+      status: "completed" as const,
+      activityRunStatus: null,
+      latestRunRequestedAt: v2Now,
+    };
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [{ ...parent, status: "queued", activityRunStatus: null }],
+    });
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [
+        stoppedTask,
+        { ...helper, pendingRuntimeRequest: { ...approval, kind: "user_input" } },
+      ],
+    });
+    expect(registry.get(threads.threadShellAtom(parentRef))?.pendingSubagentRequest).toBeNull();
+    const requests = threads.childRequestsAtom(environmentId);
+    const queued = registry.get(requests).get(parent.id);
+    registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [parent] });
+    expect(registry.get(threads.threadShellAtom(parentRef))?.pendingSubagentRequest).toBe(
+      "user_input",
+    );
+
+    const first = registry.get(requests).get(parent.id)?.visible;
+    expect(queued?.pendingChildren).toEqual(new Set([first?.childKey]));
+    const replacement = {
+      ...approval,
+      id: RuntimeRequestId.make("next"),
+      kind: "user_input" as const,
+    };
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [stoppedTask, { ...helper, pendingRuntimeRequest: replacement }],
+    });
+    const next = registry.get(requests).get(parent.id);
+    expect(next?.visible?.kind).toBe("user_input");
+    expect(next?.visible?.key).not.toBe(first?.key);
+    expect(next?.pendingChildren).toEqual(queued?.pendingChildren);
+
     // A secret card needs the user, so it still reaches the parent here.
     registry.set(snapshotAtom(remoteEnvironmentId), {
       ...v2ShellSnapshot,
@@ -833,10 +874,7 @@ describe("v2 thread shell lists", () => {
       ...v2ShellSnapshot,
       threads: [
         {
-          ...task,
-          status: "completed" as const,
-          activityRunStatus: null,
-          latestRunRequestedAt: v2Now,
+          ...stoppedTask,
           pendingBackgroundTasks: [
             { taskId: "login", kind: "command" as const, awaited: true, needsUserAction: true },
           ],

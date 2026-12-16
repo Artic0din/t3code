@@ -60,7 +60,7 @@ vi.mock(import("../state/threads"), async (original) => {
     ...actual,
     environmentThreadShells: {
       ...actual.environmentThreadShells,
-      pendingSubagentRequestsAtom: (() => noRequestsAtom) as never,
+      childRequestsAtom: ((id: string) => childRequestsAtom(id)) as never,
       get delegatedUnderParentAtom() {
         return noDelegatedAtom as never;
       },
@@ -105,7 +105,7 @@ import { startThreadNotifications } from "./ThreadNotificationCoordinator";
 let registry: AtomRegistry.AtomRegistry;
 const shellAtom = Atom.family((_id: string) => Atom.make<unknown>(null));
 const environmentIdsAtom = Atom.make<ReadonlyArray<string>>([]);
-const noRequestsAtom = Atom.make(new Map());
+const childRequestsAtom = Atom.family((_id: string) => Atom.make(new Map()));
 const noDelegatedAtom = Atom.make<ReadonlySet<string>>(new Set<string>());
 const projectsAtom = Atom.make(
   ["project", "other"].map((id) => ({
@@ -311,6 +311,20 @@ it.each(["hasPendingApprovals"] as const)(
     expect(TestNotification.sent.map(({ title }) => title)).toEqual([title, title]);
   },
 );
+
+it("announces a child question only when the parent's own approval clears", async () => {
+  await using app = setup();
+  app.start();
+  const visible = { kind: "user_input", key: "child-question", childKey: "child" };
+  const pendingChildren = new Set([visible.childKey]);
+  registry.set(childRequestsAtom("one"), new Map([["thread", { visible, pendingChildren }]]));
+  state.shells.set("one", shell({ hasPendingApprovals: true }));
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  expect(TestNotification.sent[0]?.title).toBe("Approval needed");
+  state.shells.set("one", shell());
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
+  expect(TestNotification.sent[1]?.title).toBe("Input needed");
+});
 
 it.each([false])(
   "presents one completion when a monitor ends with a final wake (disconnected: %s)",
