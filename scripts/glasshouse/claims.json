@@ -288,34 +288,34 @@
   {
     "id": "H4",
     "section": "Home",
-    "claim": "Two columns",
+    "claim": "Requests on the left with working shortcuts on the right, stacked in narrow windows",
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": false,
     "note": "Seen",
-    "check": "home/two-columns",
+    "check": "home/requests-and-shortcuts",
     "proof": "view"
   },
   {
     "id": "H5",
     "section": "Home",
-    "claim": "Running work below",
+    "claim": "Running chat links below shortcuts and active Spaces",
     "source": "plain",
     "baseline": "MATCH",
     "knownGap": false,
     "note": "\"Running chats\" seen",
-    "check": "home/running-below",
+    "check": "home/running-chats",
     "proof": "view"
   },
   {
     "id": "H6",
     "section": "Home",
-    "claim": "Floating composer with +",
+    "claim": "Composer and attachments stay in a separate row clear of requests",
     "source": "plain",
     "baseline": "MATCH",
     "knownGap": false,
     "note": "Seen",
-    "check": "home/floating-composer",
+    "check": "home/composer-row",
     "proof": "view"
   },
   {
@@ -343,12 +343,12 @@
   {
     "id": "H9",
     "section": "Home",
-    "claim": "Warm canvas, serif, inset",
+    "claim": "Compact system type and readable text on a full-height cool canvas in light and dark",
     "source": "plain",
     "baseline": "PARTIAL",
     "knownGap": false,
     "note": "Seen; CSS:1",
-    "check": "home/warm-serif-inset",
+    "check": "home/system-type-and-contrast",
     "proof": "view"
   },
   {

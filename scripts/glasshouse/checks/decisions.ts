@@ -101,22 +101,35 @@ recordCheck("decisions/tests-replay-real-data");
 feedCheck("decisions/identity-in-code", async (t) => {
   const { plain } = t.world.threads;
   const link = "https://example.com/pull/7";
-  serve(t, [
-    ask(plain, "Merge the fix", { threadAnchor: "message-1" }),
-    ask(plain, "Should the fix be merged?", { threadAnchor: "message-1", updatedAt: Date.now() }),
-    ask(plain, "Review pull 7", { links: [link] }),
-    ask(plain, "Have a look at pull seven", { links: [`${link}/`], updatedAt: Date.now() }),
-  ]);
+  const review = ask(plain, "Review pull 7", { id: "review-7", links: [link] });
+  const release = ask(plain, "Schedule the release", { id: "release-7", links: [link] });
+  const merge = ask(plain, "Should the fix be merged?", {
+    threadAnchor: "message-1",
+    updatedAt: Date.now(),
+  });
+  serve(t, [ask(plain, "Merge the fix", { threadAnchor: "message-1" }), merge, review, release]);
   await t.open();
-  const reworded = ["Should the fix be merged?", "Have a look at pull seven"];
-  await expectCards(t, reworded, ["Merge the fix", "Review pull 7"]);
-  await dismiss(t, reworded[0]!, "Already handled");
+  await expectCards(t, [merge.title, review.title, release.title], ["Merge the fix"]);
+
+  const reworded = {
+    ...review,
+    title: "Have a look at pull seven",
+    links: [`${link}/`],
+    updatedAt: Date.now(),
+  };
+  serve(t, [merge, reworded, release]);
+  await dismiss(t, merge.title, "Already handled");
+  await expectCards(t, [reworded.title, release.title], [review.title]);
+  await dismiss(t, reworded.title, "Already handled");
+
   serve(t, [
     ask(plain, "Renumbered: merge it", { threadAnchor: "message-1", updatedAt: Date.now() }),
+    { ...review, updatedAt: Date.now() },
+    release,
     ask(plain, "Something new"),
   ]);
   await t.open();
-  await expectCards(t, ["Something new"], ["Renumbered: merge it"]);
+  await expectCards(t, ["Something new", release.title], ["Renumbered: merge it", review.title]);
 });
 
 feedCheck("decisions/resolved-stays-gone", async (t) => {

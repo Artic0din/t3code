@@ -457,33 +457,41 @@ feedCheck("pulse/crashed-services", async (t) => {
 appCheck("pulse/one-fold-style", async (t) => {
   serve(t);
   await openPulse(t, "All");
-  const rows = [
-    ["1a2b3c4d", /\b40\s?(\/|of)\s?500\b/, false],
-    ["9f8e7d6c", /\b7\s?(\/|of)\s?100\b/, false],
-    ["fast-route", "swift-one", false],
-    ["deep-route", "deep-one", false],
-    [/subscriptions/i, "Example Suite", true],
-    [/^\s*recent/i, "Old onboarding run", false],
-  ] as const;
   await t.see(main(t).getByText(/subscriptions/i), "Pulse");
   await t.see(main(t).getByText("Example API"), "the feed");
-  for (const [name, inside, open] of rows) {
-    const toggle = main(t)
-      .locator("summary, button[aria-expanded]")
-      .filter({ hasText: name })
-      .first();
-    await t.see(toggle, `the collapsed row ${name}`);
-    const chevron = await toggle.evaluate((node) =>
-      [...node.querySelectorAll("svg")].some((icon) => icon.getBoundingClientRect().width > 0),
-    );
-    assert(chevron, `the collapsed row ${name} has no chevron of its own`);
+
+  async function checkRow(name: string | RegExp, inside: string | RegExp, defaultOpen = false) {
+    const toggle = main(t).getByRole("button", { name });
     const content = main(t).getByText(inside);
-    for (const [step, shown] of (open ? [true, false, true] : [false, true, false]).entries()) {
-      if (step > 0) await t.click(toggle, `the row ${name}`);
-      const what = `what the ${shown ? "opened" : "closed"} row ${name} holds`;
-      await (shown ? t.see(content, what) : t.gone(content, what));
+    const checkState = async (expanded: boolean) => {
+      const row = `the ${expanded ? "open" : "closed"} row ${name}`;
+      await t.see(main(t).getByRole("button", { name, expanded }), row);
+      await t.see(toggle.locator("svg"), `the chevron on ${row}`);
+      const what = `what ${row} holds`;
+      await (expanded ? t.see(content, what) : t.gone(content, what));
+    };
+    await checkState(defaultOpen);
+    for (const activate of [
+      () => t.click(toggle, `the row ${name}`),
+      () => toggle.press("Enter"),
+    ]) {
+      await activate();
+      await checkState(!defaultOpen);
+      await activate();
+      await checkState(defaultOpen);
     }
   }
+
+  await checkRow(/subscriptions/i, "Example Suite", true);
+
+  await t.click(find.pulseTab(t.page, "Usage"), "the Usage tab");
+  await checkRow("1a2b3c4d", /\b40\s?(\/|of)\s?500\b/);
+  await checkRow("9f8e7d6c", /\b7\s?(\/|of)\s?100\b/);
+  await checkRow("fast-route", "swift-one");
+  await checkRow("deep-route", "deep-one");
+
+  await t.click(find.pulseTab(t.page, "Devices"), "the Devices tab");
+  await checkRow(/^\s*recent/i, "Old onboarding run");
 });
 
 appCheck("pulse/machines", async (t) => {
