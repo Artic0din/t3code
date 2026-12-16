@@ -1,8 +1,7 @@
-import { msg } from "gt-react";
-import { m } from "../i18n/messages";
+import { getMessages, msg, mSource } from "gt-react";
+import type { MessageResolver } from "../i18n/messages";
 import {
   type EnvironmentThreadShell,
-  type PendingSubagentRequest,
   presentThreadShell,
 } from "@t3tools/client-runtime/state/models";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
@@ -57,7 +56,6 @@ import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 
 interface NotificationState extends ThreadNotificationObservation {
   readonly raw: OrchestrationV2ThreadShell;
-  readonly subagentRequest: PendingSubagentRequest | null;
   readonly thread: EnvironmentThreadShell;
   readonly status: ThreadListStatus;
 }
@@ -180,6 +178,7 @@ export function startThreadNotifications(
     environmentId: EnvironmentId,
     state: NotificationState,
     kind: ThreadNotificationKind,
+    m: MessageResolver,
   ) => {
     const { thread, status } = state;
     if (
@@ -299,9 +298,7 @@ export function startThreadNotifications(
     const previous = entry.previous;
     const next = new Map<ThreadId, NotificationState>();
     // A parent here also hears of what its tasks on linked environments ask.
-    const subagentRequests = registry.get(
-      environmentThreadShells.pendingSubagentRequestsAtom(environmentId),
-    );
+    const subagentRequests = registry.get(environmentThreadShells.childRequestsAtom(environmentId));
     const delegatedUnderParent = registry.get(environmentThreadShells.delegatedUnderParentAtom);
     const changed: Array<[NotificationState | undefined, NotificationState]> = [];
     for (const rawThread of threads) {
@@ -315,20 +312,17 @@ export function startThreadNotifications(
         continue;
       }
       const prior = previous.get(rawThread.id);
-      const subagentRequest = subagentRequests.get(rawThread.id) ?? null;
-      if (
-        !entry.reconnecting &&
-        prior?.raw === rawThread &&
-        prior.subagentRequest === subagentRequest
-      ) {
+      const children = subagentRequests.get(rawThread.id);
+      if (!entry.reconnecting && prior?.raw === rawThread && prior.childRequests === children) {
         next.set(rawThread.id, prior);
         continue;
       }
-      const thread = presentThreadShell(environmentId, rawThread, subagentRequest);
+      const thread = presentThreadShell(environmentId, rawThread, children?.visible?.kind ?? null);
       let status = resolveThreadListStatus(thread);
       if (status === "ready" && thread.latestRun?.status === "failed") status = "failed";
       const needsAttention =
         status === "input" ||
+        status === "action" ||
         status === "request" ||
         status === "approval" ||
         status === "failed" ||
@@ -347,7 +341,7 @@ export function startThreadNotifications(
       const completedAt = Number.isFinite(parsedCompletedAt) ? parsedCompletedAt : null;
       const state = {
         raw: rawThread,
-        subagentRequest,
+        childRequests: children,
         thread,
         status,
         attention,
@@ -368,7 +362,9 @@ export function startThreadNotifications(
       entry.gate.observe(state.thread.id, prior, state, {
         archived: state.thread.archivedAt !== null,
         quiet:
-          state.raw.latestRunStopRequested === true || !inProjectScope(environmentId, state.thread),
+          state.raw.latestRunStopRequested === true ||
+          state.raw.latestRunQuiet === true ||
+          !inProjectScope(environmentId, state.thread),
         snoozed: isSnoozedForNotification(state.thread, state.completedAt, now),
       });
     }
@@ -381,7 +377,14 @@ export function startThreadNotifications(
       unsubscribe: () => {},
       gate: createThreadNotificationGate<ThreadId>((threadId, kind) => {
         const state = entry.previous.get(threadId);
-        if (state) present(environmentId, state, kind);
+        if (!state) return;
+        void getMessages().then((m) => {
+          if (watched.get(environmentId) !== entry) return;
+          const current = entry.previous.get(threadId);
+          if (current && visitedAtMs(current.thread) <= visitedAtMs(state.thread)) {
+            present(environmentId, state, kind, m);
+          }
+        });
       }),
     };
     let threads: ReadonlyArray<OrchestrationV2ThreadShell> | null = null;
@@ -401,11 +404,16 @@ export function startThreadNotifications(
       },
       { immediate: true },
     );
+    // The child roll-up can publish before the live shell from the same snapshot.
     const reobserve = () => {
-      if (threads !== null) observeThreads(environmentId, entry, threads);
+      queueMicrotask(() => {
+        if (threads !== null && watched.get(environmentId) === entry) {
+          observeThreads(environmentId, entry, threads);
+        }
+      });
     };
     const unsubscribeRequests = registry.subscribe(
-      environmentThreadShells.pendingSubagentRequestsAtom(environmentId),
+      environmentThreadShells.childRequestsAtom(environmentId),
       reobserve,
     );
     const unsubscribeDelegated = registry.subscribe(
@@ -485,13 +493,16 @@ export function startThreadNotifications(
 
   const syncProjectScope = () => {
     const settings = selectProjectGroupingSettings(getClientSettings());
-    const groups = buildSidebarProjectSnapshots({
-      projects: registry.get(environmentProjects.projectsAtom),
-      settings,
-      groupScratchProjects: true,
-      primaryEnvironmentId: registry.get(primaryEnvironmentIdAtom),
-      resolveEnvironmentLabel: () => null,
-    });
+    const groups = buildSidebarProjectSnapshots(
+      {
+        projects: registry.get(environmentProjects.projectsAtom),
+        settings,
+        groupScratchProjects: true,
+        primaryEnvironmentId: registry.get(primaryEnvironmentIdAtom),
+        resolveEnvironmentLabel: () => null,
+      },
+      mSource,
+    );
     const scope = resolveSidebarProjectScope({
       groups,
       keys: useUiStateStore.getState().sidebarProjectScopeKeys,

@@ -1,3 +1,4 @@
+import type { ChildRequests } from "@t3tools/client-runtime/state/threads";
 import {
   effectiveSnoozed,
   type ThreadSnoozeShell,
@@ -10,6 +11,7 @@ export interface ThreadNotificationObservation {
   readonly attention: string | null;
   /** The pending request's id, when it has one; null whenever attention is. */
   readonly requestId: string | null;
+  readonly childRequests?: ChildRequests | undefined;
   /** The thread is idle and its latest run completed. */
   readonly settled: boolean;
   /** When the latest run completed, if it did. */
@@ -63,11 +65,28 @@ export function createThreadNotificationGate<Key>(
   };
   // Attention keys with a request id seen since the thread last stopped needing attention.
   const attended = new Map<Key, Set<string>>();
+  const attendedChildren = new Map<Key, Map<string, string>>();
   const attend = (
     key: Key,
     prior: ThreadNotificationObservation | undefined,
     next: ThreadNotificationObservation,
   ): boolean => {
+    const children = attendedChildren.get(key);
+    if (children && next.childRequests !== prior?.childRequests) {
+      for (const [id, childKey] of children) {
+        if (!next.childRequests?.pendingChildren.has(childKey)) children.delete(id);
+      }
+      if (children.size === 0) attendedChildren.delete(key);
+    }
+    const child = next.childRequests?.visible;
+    if (next.requestId === null && child) {
+      if (children?.has(child.key)) return false;
+      attendedChildren.set(
+        key,
+        (children ?? new Map<string, string>()).set(child.key, child.childKey),
+      );
+      return true;
+    }
     if (next.attention === null) {
       attended.delete(key);
       return false;
@@ -123,11 +142,13 @@ export function createThreadNotificationGate<Key>(
       for (const key of handled.keys()) if (!keys.has(key)) handled.delete(key);
       for (const key of releases.keys()) if (!keys.has(key)) cancel(key);
       for (const key of attended.keys()) if (!keys.has(key)) attended.delete(key);
+      for (const key of attendedChildren.keys()) if (!keys.has(key)) attendedChildren.delete(key);
     },
     clear(): void {
       for (const key of releases.keys()) cancel(key);
       handled.clear();
       attended.clear();
+      attendedChildren.clear();
     },
   };
 }

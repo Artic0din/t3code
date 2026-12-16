@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off -- Feed times are relative to the run.
+// oxlint-disable effecttsgo/global-date -- Feed times are relative to the run.
 // D11-D25: cards from the decision feed.
 import type { Thread } from "../backend.ts";
 import { candidate, decisionFeed, type Candidate } from "../feeds.ts";

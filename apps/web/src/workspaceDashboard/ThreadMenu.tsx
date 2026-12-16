@@ -12,6 +12,7 @@ import {
   type ContextMenuSource,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import { useMessages } from "gt-react";
 import {
   createContext,
   useContext,
@@ -26,7 +27,6 @@ import { canShareWithGuestAtom } from "../components/chat/guestShareAvailability
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { contextMenuSourceOf, openContextMenuFromKeyboard } from "../contextMenuSource";
 import { useThreadActionMenu } from "../hooks/useThreadActionMenu";
-import { m } from "../i18n/messages";
 import { readProject, readThreadShell } from "../state/entities";
 import { readEnvironmentScope } from "../state/session";
 import { threadEnvironment } from "../state/threads";
@@ -122,6 +122,7 @@ export function useThreadMenu(ref: ScopedThreadRef, onRename?: () => void) {
 }
 
 export function useRenameThread() {
+  const m = useMessages();
   const updateMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
   });

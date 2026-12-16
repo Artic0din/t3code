@@ -538,7 +538,7 @@ it("D8: an answered card shows Sent, the time and View, after the thread stops a
 it("D8: an answer T3 couldn't deliver says so instead of Sent", async () => {
   using test = one();
   const chat = Atom.make<EnvironmentThread | null>(null);
-  const details = vi.spyOn(environmentThreadDetails, "threadAtom").mockReturnValue(chat);
+  const details = vi.spyOn(environmentThreadDetails, "quietThreadAtom").mockReturnValue(chat);
   try {
     await using screen = await render(test.home);
     const card = screen.getByRole("article");

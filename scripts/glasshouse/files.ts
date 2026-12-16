@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Standalone Node tooling; no Effect runtime is involved.
+// oxlint-disable effecttsgo/node-builtin-import -- Standalone Node tooling; no Effect runtime is involved.
 // The committed files the score is made from.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

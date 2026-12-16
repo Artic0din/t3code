@@ -112,6 +112,40 @@ describe("createThreadNotificationGate", () => {
     ]);
   });
 
+  it("remembers unanswered child requests through a wake and an intervening approval", () => {
+    const { notify, observe } = harness();
+    const question = (key: string): ThreadNotificationObservation => ({
+      ...working,
+      attention: "run:input",
+      childRequests: {
+        visible: { kind: "user_input", key, childKey: "child" },
+        pendingChildren: new Set(["child"]),
+      },
+    });
+    observe(working);
+    observe(question("a"));
+    observe({ ...working, childRequests: { visible: null, pendingChildren: new Set(["child"]) } });
+    observe(question("a"));
+    observe({
+      ...working,
+      attention: "run:approval",
+      childRequests: {
+        visible: { kind: "approval", key: "b", childKey: "child" },
+        pendingChildren: new Set(["child"]),
+      },
+    });
+    observe(question("a"));
+    expect(notify.mock.calls).toEqual([
+      ["thread", "input"],
+      ["thread", "input"],
+    ]);
+    observe(question("c"));
+    expect(notify).toHaveBeenCalledTimes(3);
+    observe(working);
+    observe(question("c"));
+    expect(notify).toHaveBeenCalledTimes(4);
+  });
+
   it("never notifies existing, archived or stopped completions, including when unarchived", () => {
     const { notify, observe } = harness();
     observe(completed(1));

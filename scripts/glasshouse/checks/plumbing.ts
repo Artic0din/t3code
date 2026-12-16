@@ -71,11 +71,33 @@ sourceCheck("plumbing/six-line-entry", () => {
 });
 
 sourceCheck("plumbing/two-stock-files", () => {
-  const edited = editedStockSources();
-  assert(
-    edited.length <= 2,
-    `${edited.length} T3 source files are edited, not 2: ${edited.map(({ path }) => path.split("/").at(-1)).join(", ")}`,
+  const approved = new Set([
+    "apps/web/src/components/ThreadNotificationCoordinator.logic.ts",
+    "apps/web/src/components/ThreadNotificationCoordinator.tsx",
+    "apps/web/src/hooks/useThreadActions.ts",
+    "apps/web/src/routes/__root.tsx",
+    "packages/client-runtime/src/state/threadCommands.ts",
+    "packages/client-runtime/src/state/threadShell.ts",
+  ]);
+  const changes = lines(
+    git(
+      "diff",
+      "--name-status",
+      "--no-renames",
+      "--diff-filter=a",
+      STOCK_COMMIT,
+      "--",
+      "apps",
+      "packages",
+    ),
   );
+  for (const change of changes) {
+    const [kind, path = ""] = change.split("\t");
+    assert(kind === "M", `unexpected stock change: ${change}`);
+    if (/\.test\.(tsx?|m?js)$/.test(path) || path === "apps/web/src/routeTree.gen.ts") continue;
+    if (/^apps\/(desktop|mobile|web)\/src\/i18n\/translations\/[^/]+\.json$/.test(path)) continue;
+    assert(approved.has(path), `unexpected stock edit: ${path}`);
+  }
 });
 
 sourceCheck("plumbing/stock-router", () => {

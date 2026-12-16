@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off -- Fixture times are relative to the run.
+// oxlint-disable effecttsgo/global-date -- Fixture times are relative to the run.
 // Fixture feeds in exactly the shapes the dashboard decodes (decisionQueue/feed.ts,
 // spaceResources/model.ts, pulseFeed.ts, spaceGroups.ts). Every name in here is made up: the repo
 // is public.

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalFetch:off globalTimers:off extendsNativeError:off -- A process supervisor and proxy for one run.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console, effecttsgo/global-fetch, effecttsgo/global-timers, effecttsgo/extends-native-error -- A process supervisor and proxy for one run.
 // The isolated app: the stock T3 server on a throwaway home, and one web origin that serves a
 // built bundle, proxies the server, and answers the fixture feeds.
 import * as NodeChildProcess from "node:child_process";
@@ -21,8 +21,7 @@ import {
 } from "./feeds.ts";
 import { assertOutsideLiveInstall, IsolationWatch, REPO, STATE_DIR } from "./isolation.ts";
 
-/** The installed app's release. Its server and desktop shell are stock, so ours must be too. */
-export const STOCK_COMMIT = "55b977f806d2c55731f7b7b85b34e3b2659b7580";
+export const STOCK_COMMIT = "f85d80f8aef5ef4b7fc741dd0b34b1638911cafc";
 export const OWNER_NAME = "Alex";
 const MACHINE = { T3CODE_ENVIRONMENT_LABEL: "Scenario", T3CODE_ENVIRONMENT_MACHINE_KIND: "laptop" };
 export const AGENT_LOG = NodePath.join(STATE_DIR, "agent-log.jsonl");

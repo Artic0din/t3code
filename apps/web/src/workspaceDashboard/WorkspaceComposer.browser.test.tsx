@@ -18,6 +18,7 @@ import { act, render } from "../../test/render";
 import { project, remote, shell } from "./fixtures.test-support";
 
 const configured = vi.hoisted(() => ({ current: null as ScopedThreadRef | null }));
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- The configured Friday thread comes from a private feed.
 vi.mock("./workspaceSync", async (original) => ({
   ...(await original<typeof import("./workspaceSync")>()),
   useFriday: () => configured.current,

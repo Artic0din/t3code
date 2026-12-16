@@ -1,4 +1,5 @@
 import { createMemoryHistory } from "@tanstack/react-router";
+import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
@@ -21,8 +22,17 @@ import { render } from "../../test/render";
 
 vi.mock("~/environments/primary/auth", { spy: true });
 // The dashboard's own sidebar takes the place of the one tested here.
-vi.mock("~/workspaceDashboard/AppSidebarLayout", () => import("~/components/AppSidebarLayout"));
-vi.mock("~/components/ThreadRouteView", () => ({ ThreadRouteView: () => null }));
+vi.mock("~/workspaceDashboard/AppSidebarLayout", async () => {
+  const { AppSidebarLayout } = await import("~/components/AppSidebarLayout");
+  const { Outlet } = await import("@tanstack/react-router");
+  return {
+    AppSidebarLayout: ({ showSidebar }: { showSidebar: boolean }) => (
+      <AppSidebarLayout showSidebar={showSidebar}>
+        <Outlet />
+      </AppSidebarLayout>
+    ),
+  };
+});
 
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
   const [actual, { fakeDriver }, Layer] = await Promise.all([
@@ -37,9 +47,9 @@ const first = threadWithHistory("search-first", 1);
 const second = threadWithHistory("search-second", 1);
 const storageKey = "t3code:thread-search-history:v1";
 
-// Mounts the whole app on the second thread with `history` as the saved recent searches.
+// Mounts the whole app with `history` as the saved recent searches.
 // Each test mounts its own app: one long flow overran the per-test timeout on slow CI runners.
-async function openSearchApp(history: ReadonlyArray<string> = []) {
+async function openSearchApp(history: ReadonlyArray<string> = [], selected = second) {
   await using stack = new AsyncDisposableStack();
   const searchHistory = useSearchQueryHistoryStore.getState();
   searchHistory.clear();
@@ -56,13 +66,13 @@ async function openSearchApp(history: ReadonlyArray<string> = []) {
   );
   await page.viewport(1400, 900);
   const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${second.id}`] }),
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${selected.id}`] }),
   );
   await router.load();
   // AppRoot owns the application router.
   const screen = stack.use(await render(<AppRoot router={router} />, { router: false }));
   await vi.waitFor(() => {
-    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${second.id}`);
+    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${selected.id}`);
   });
   return {
     app: stack.move(),
@@ -172,4 +182,56 @@ it("widens the header icon buttons' touch targets without covering each other", 
   expect(hit(box.left + box.width / 2, box.bottom + 8)).toBe(newThread);
   const edge = projects.getBoundingClientRect();
   expect(hit(edge.right - 2, edge.top + edge.height / 2)).toBe(projects);
+});
+
+const secondKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, second.id));
+async function secondThreadRow() {
+  return page.elementLocator(
+    await vi.waitFor(() => {
+      const row = document.querySelector<HTMLElement>(
+        `[role="button"][data-sidebar-row="${secondKey}"]`,
+      );
+      expect(row).not.toBeNull();
+      return row!;
+    }),
+  );
+}
+
+// regression: #57058 clicking the open thread's sidebar row again left focus on the row
+it("clicking the open thread's sidebar row again keeps the composer ready to type", async () => {
+  const { app, router } = await openSearchApp([], first);
+  await using _app = app;
+  const secondRow = await secondThreadRow();
+  await expect.element(secondRow).toBeVisible();
+
+  await userEvent.click(secondRow);
+  await vi.waitFor(() => expect(router.state.location.pathname).toContain(second.id));
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toHaveFocus();
+
+  await userEvent.click(secondRow);
+  await expect.element(editor).toHaveFocus();
+});
+
+it("F2 right after clicking the open thread's sidebar row still starts its rename", async () => {
+  const { app } = await openSearchApp();
+  await using _app = app;
+  const secondRow = await secondThreadRow();
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toHaveFocus();
+
+  await userEvent.click(secondRow);
+  await expect.element(editor).toHaveFocus();
+  const focusedKeys: string[] = [];
+  const recordKey = (event: Event) => {
+    if (event instanceof KeyboardEvent) focusedKeys.push(event.key);
+  };
+  editor.element().addEventListener("keydown", recordKey);
+  await userEvent.keyboard("{F2}");
+  editor.element().removeEventListener("keydown", recordKey);
+  await vi.waitFor(() =>
+    expect(document.querySelector(`[data-sidebar-row="${secondKey}"] input`)).toHaveFocus(),
+  );
+  // The focused surface (a terminal, when one has focus) must not also receive the F2.
+  expect(focusedKeys).toEqual([]);
 });

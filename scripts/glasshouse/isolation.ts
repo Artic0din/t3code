@@ -1,5 +1,5 @@
 /* oxlint-disable t3code/no-global-process-runtime -- Runs before any Effect runtime exists. */
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalDate:off globalTimers:off extendsNativeError:off -- The isolation guard runs before any Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console, effecttsgo/global-timers, effecttsgo/extends-native-error -- The isolation guard runs before any Effect runtime.
 // Keeps every process the scorer starts out of the live T3 install (`~/.t3`).
 // The command runs itself again under a throwaway HOME, with no T3 variables, inside a kernel
 // sandbox (macOS) that kills any process that opens or changes a file in the live install.

@@ -10,6 +10,7 @@ import type { SpaceFile } from "./model";
 import { filesFromThread } from "./spaceInventory";
 
 const asset = vi.hoisted(() => ({ url: "" }));
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- Serve synthetic file URLs without signing a request against a real host.
 vi.mock("/src/assets/assetUrls.ts", () => ({
   useAssetUrlState: (_environmentId: unknown, resource: { readonly disposition?: string }) => ({
     _tag: "Success",

@@ -861,6 +861,7 @@ it("shows an automation count once the scoped task list is known", async () => {
     id: ScheduledTaskId.make("release-reminder"),
     title: "Release reminder",
     prompt: "Check the release calendar",
+    sendMode: "queue",
     enabled: true,
     schedule: { type: "interval", everyMs: 60_000 },
     projectId: owner.id,

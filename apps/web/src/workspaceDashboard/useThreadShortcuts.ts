@@ -9,6 +9,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { THREAD_JUMP_KEYBINDING_COMMANDS, type ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
+import { useMessages } from "gt-react";
 import { useEffect, useRef } from "react";
 
 import { registerAdvanceToNextThread } from "../advanceToNextThread";
@@ -24,7 +25,6 @@ import type { DraftId } from "../composerDraftStore";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { useThreadActions } from "../hooks/useThreadActions";
-import { m } from "../i18n/messages";
 import { isModelPickerOpen } from "../modelPickerVisibility";
 import { registerSettleAndAdvance, registerSnoozeAndAdvance } from "../settleAndAdvance";
 import { registerCommands } from "../shortcuts/dispatcher";
@@ -53,6 +53,7 @@ export function useThreadShortcuts(
   jumpRows: readonly SidebarRow[],
   open: ReturnType<typeof useOpenThread>,
 ) {
+  const m = useMessages();
   const navigate = useNavigate();
   const newThread = useNewThreadHandler();
   const { settleThread, snoozeThread } = useThreadActions();
