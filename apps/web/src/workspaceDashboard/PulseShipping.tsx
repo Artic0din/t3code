@@ -1,5 +1,7 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Workspace dashboard copy is English-only. */
+import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type {
   EnvironmentId,
   ProjectId,
@@ -8,6 +10,7 @@ import type {
   PullRequestState,
 } from "@t3tools/contracts";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
+import { Atom } from "effect/reactivity";
 import { ArrowUpRightIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -17,17 +20,19 @@ import {
   resetPullRequestHosts,
   type PullRequestHostRead,
 } from "../components/pullRequest/pullRequestProjectAssignment.logic";
-import { useProjects, useThreadShells } from "../state/entities";
+import { useProjects } from "../state/entities";
 import type { EnvironmentPresentation } from "../state/environments";
 import {
   pullRequestEnvironment,
   usePullRequestHostList,
   type EnvironmentQueryTarget,
 } from "../state/pullRequests";
+import { environmentThreadShells } from "../state/threads";
 import { useAtomCommand } from "../state/use-atom-command";
 import styles from "./pulse.module.css";
 
 const OPEN_PULL_REQUESTS = { state: "open", involvement: "all" } as const;
+const EMPTY_THREAD_SHELLS_ATOM = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([]);
 type Target = EnvironmentQueryTarget<PullRequestListInput>;
 
 type ShippingPull = {
@@ -48,7 +53,7 @@ function pullKey(pull: Pick<ShippingPull, "host" | "repository" | "number">) {
 
 function shippingEntries(
   listed: ReadonlyArray<ShippingPull>,
-  threads: ReturnType<typeof useThreadShells>,
+  threads: ReadonlyArray<EnvironmentThreadShell>,
   completeRepositories: ReadonlySet<string>,
 ) {
   const linked = new Map<string, { pull: ShippingPull; at: string }>();
@@ -93,7 +98,9 @@ export function usePulseShipping(
   unavailableMachines: ReadonlyArray<Pick<EnvironmentPresentation, "environmentId">>,
 ) {
   const projects = useProjects();
-  const threads = useThreadShells(visible);
+  const threads = useAtomValue(
+    visible ? environmentThreadShells.threadShellsAtom : EMPTY_THREAD_SHELLS_ATOM,
+  );
   const invalidate = useAtomCommand(pullRequestEnvironment.invalidate, { reportFailure: false });
   const environmentIds = environments
     .filter((env) => env.connection.phase === "connected" && env.serverConfig !== null)
