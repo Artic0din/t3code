@@ -41,6 +41,10 @@ const shortcuts = (t: Tools) => find.main(t.page).getByRole("list", { name: "Nee
 const desktop = { width: 1280, height: 640 };
 const narrow = { width: 390, height: 640 };
 
+type Bounds = Awaited<ReturnType<typeof box>>;
+const withinColumn = (item: Bounds, column: Bounds) =>
+  item.x >= column.x && item.x + item.width <= column.x + column.width;
+
 async function requestViewport(card: Locator) {
   const area = await card.evaluate((node) => {
     for (let at = node.parentElement; at; at = at.parentElement) {
@@ -49,7 +53,7 @@ async function requestViewport(card: Locator) {
         at.scrollHeight > at.clientHeight
       ) {
         const { top, bottom } = at.getBoundingClientRect();
-        return { top, bottom };
+        return { top, bottom, scrollTop: at.scrollTop };
       }
     }
     return null;
@@ -127,9 +131,7 @@ appCheck("home/requests-and-shortcuts", async (t) => {
       );
     } else {
       assert(
-        list.y >= requests.y + requests.height &&
-          list.x >= requests.x &&
-          list.x + list.width <= requests.x + requests.width,
+        list.y >= requests.y + requests.height && withinColumn(list, requests),
         "narrow Home does not stack shortcuts below requests",
       );
     }
@@ -140,6 +142,7 @@ appCheck("home/requests-and-shortcuts", async (t) => {
     );
     const target = await box(card);
     const area = await requestViewport(card);
+    assert(withinColumn(target, requests), "the focused request extends beyond its column");
     assert(
       target.y >= area.top && target.y + target.height <= area.bottom,
       "the shortcut left its request out of view",
@@ -148,20 +151,20 @@ appCheck("home/requests-and-shortcuts", async (t) => {
 });
 
 appCheck("home/running-chats", async (t) => {
-  await t.open();
   const main = find.main(t.page);
   const { working } = t.world.threads;
   const section = (name: string) =>
     main.locator("section").filter({ has: t.page.getByRole("heading", { name }) });
   const spaces = section("Active spaces");
   const running = section("Running chats").getByRole("link").filter({ hasText: working.title });
-  await t.see(
-    spaces.getByRole("link").filter({ hasText: t.world.projects.cobalt.title }),
-    "the running chat's Space",
-  );
-  await t.see(running, "the running chat");
   for (const viewport of [desktop, narrow]) {
+    await t.open();
     await t.page.setViewportSize(viewport);
+    await t.see(
+      spaces.getByRole("link").filter({ hasText: t.world.projects.cobalt.title }),
+      "the running chat's Space",
+    );
+    await t.see(running, "the running chat");
     const list = await box(shortcuts(t));
     const active = await box(spaces);
     const chat = await box(running);
@@ -170,26 +173,69 @@ appCheck("home/running-chats", async (t) => {
       "running chats do not follow shortcuts and active Spaces",
     );
     assert(
-      [active, chat].every(({ x, width }) => x >= list.x && x + width <= list.x + list.width),
+      withinColumn(active, list) && withinColumn(chat, list),
       "active Spaces or running chats are outside the shortcuts column",
     );
+    await t.click(running, "the running chat");
+    await t.page.waitForURL(`**${t.threadPath(working)}`);
+    await t.see(find.chatComposer(t.page), "the running conversation");
   }
-  await t.click(running, "the running chat");
-  await t.page.waitForURL(`**${t.threadPath(working)}`);
-  await t.see(find.chatComposer(t.page), "the running conversation");
 });
 
 appCheck("home/composer-row", async (t) => {
-  await t.open();
   const composer = t.page.getByRole("textbox", { name: /^(New chat|Ask Friday)/ });
   const form = find.main(t.page).locator("form").filter({ has: composer });
   const remove = form.getByRole("button", { name: "Remove plan.txt" });
   const last = cards(t).last();
-  await t.see(find.card(t.page, t.world.threads.question.title), "the pending question");
+
+  async function position(viewport: typeof desktop) {
+    const row = await box(form);
+    const input = await box(composer);
+    const area = await requestViewport(last);
+    assert(area.bottom <= row.y, "the composer overlaps requests");
+    assert(
+      row.y >= 0 &&
+        row.y + row.height <= viewport.height &&
+        row.x >= 0 &&
+        row.x + row.width <= viewport.width,
+      "the composer is off the screen",
+    );
+    assert(
+      withinColumn(input, row) && input.y >= row.y && input.y + input.height <= row.y + row.height,
+      "the textbox is outside the composer",
+    );
+    return { row, input, area };
+  }
+
+  async function scrollRequests(viewport: typeof desktop) {
+    const before = await position(viewport);
+    const { area } = before;
+    const start = await box(last);
+    const center = (area.top + area.bottom) / 2;
+    await t.page.mouse.move(start.x + start.width / 2, center);
+    await t.page.mouse.wheel(0, start.y + start.height / 2 - center);
+    await t.eventually(async () => {
+      const end = await box(last);
+      return end.y < start.y && end.y >= area.top && end.y + end.height <= area.bottom;
+    }, "cannot scroll the last request fully into view");
+    const after = await position(viewport);
+    assert(
+      Math.abs(after.row.y - before.row.y) < 2 && Math.abs(after.input.y - before.input.y) < 2,
+      "the composer scrolls away",
+    );
+    return after;
+  }
+
   for (const viewport of [desktop, narrow]) {
+    await t.open();
     await t.page.setViewportSize(viewport);
-    const empty = await box(form);
-    assert((await requestViewport(last)).bottom <= empty.y, "the empty composer overlaps requests");
+    await t.see(find.card(t.page, t.world.threads.question.title), "the pending question");
+    const empty = await scrollRequests(viewport);
+    await t.page.mouse.wheel(0, -empty.area.scrollTop);
+    await t.eventually(
+      async () => (await requestViewport(last)).scrollTop === 0,
+      "cannot scroll back to the first request",
+    );
     await composer.fill("Plan my day");
     const [chooser] = await Promise.all([
       t.page.waitForEvent("filechooser"),
@@ -201,34 +247,12 @@ appCheck("home/composer-row", async (t) => {
       buffer: Buffer.from("Plan"),
     });
     await t.see(remove, "the attached file");
-    const before = await box(form);
-    const area = await requestViewport(last);
-    assert(area.bottom <= before.y, "the composer with an attachment overlaps requests");
-    const start = await box(last);
-    const center = (area.top + area.bottom) / 2;
-    await t.page.mouse.move(start.x + start.width / 2, center);
-    await t.page.mouse.wheel(0, start.y + start.height / 2 - center);
-    await t.eventually(async () => {
-      const end = await box(last);
-      return end.y < start.y && end.y >= area.top && end.y + end.height <= area.bottom;
-    }, "cannot scroll the last request fully into view");
-    const after = await box(form);
-    assert(Math.abs(after.y - before.y) < 2, "the composer scrolls away");
-    assert(
-      after.y >= 0 &&
-        after.y + after.height <= viewport.height &&
-        after.x >= 0 &&
-        after.x + after.width <= viewport.width,
-      "the composer is off the screen",
-    );
+    const { row, input } = await scrollRequests(viewport);
     const attachment = await box(remove);
-    const input = await box(composer);
     assert(
-      input.y >= after.y &&
-        attachment.y >= input.y + input.height &&
-        attachment.x >= after.x &&
-        attachment.x + attachment.width <= after.x + after.width &&
-        attachment.y + attachment.height <= after.y + after.height,
+      attachment.y >= input.y + input.height &&
+        withinColumn(attachment, row) &&
+        attachment.y + attachment.height <= row.y + row.height,
       "the attachment overlaps the draft or escapes the composer",
     );
     await t.click(remove, "Remove plan.txt");
@@ -248,6 +272,9 @@ appCheck("home/open-chat", async (t) => {
 
 const lightness = ([red, green, blue]: [number, number, number]) =>
   (0.2126 * red + 0.7152 * green + 0.0722 * blue) / 255;
+
+const matchesScheme = (scheme: "light" | "dark", back: number) =>
+  scheme === "light" ? back > 0.85 : back < 0.2;
 
 async function textContrast(label: Locator, background: [number, number, number]) {
   const text = await label.evaluate((node, behind) => {
@@ -274,9 +301,10 @@ appCheck("home/light-and-dark", async (t) => {
       const heading = find.main(t.page).getByRole("heading", { level: 1 });
       await t.see(heading, "a heading");
       const background = await find.background(heading);
-      const back = lightness(background);
-      const isRight = colorScheme === "light" ? back > 0.85 : back < 0.2;
-      assert(isRight, `${path === "/" ? "Home" : "a Space"} is not ${colorScheme}`);
+      assert(
+        matchesScheme(colorScheme, lightness(background)),
+        `${path === "/" ? "Home" : "a Space"} is not ${colorScheme}`,
+      );
       assert(
         (await textContrast(heading, background)) > 0.5,
         `${colorScheme} text is hard to read`,
@@ -308,8 +336,7 @@ appCheck("home/system-type-and-contrast", async (t) => {
     for (const colorScheme of ["light", "dark"] as const) {
       await t.page.emulateMedia({ colorScheme });
       await t.eventually(async () => {
-        const back = lightness(await find.background(heading));
-        return colorScheme === "light" ? back > 0.85 : back < 0.2;
+        return matchesScheme(colorScheme, lightness(await find.background(heading)));
       }, `Home did not switch to ${colorScheme}`);
       await checkCanvas(main, heading, viewport);
       const [red, green, blue] = await find.background(heading);
