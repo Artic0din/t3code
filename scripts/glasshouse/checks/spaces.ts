@@ -146,7 +146,7 @@ appCheck("spaces/pull-request-rows", async (t) => {
 
 /** A 2 by 2 pixel picture. */
 const PNG =
-  "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGNkYPjPwMDAxAADMAAADQMBAzb5tmsAAAAASUVORK5CYII=";
+  "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGNkYPjPwMDAxAAGAAsfAQMU4wsAAAAAAElFTkSuQmCC";
 const picture = (name: string) => ({
   name,
   mimeType: "image/png",
