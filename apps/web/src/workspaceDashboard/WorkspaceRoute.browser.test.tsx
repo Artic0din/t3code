@@ -32,6 +32,7 @@ import {
 } from "../../test/fakeEnvironment";
 import { act, render } from "../../test/render";
 
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- The app root must connect to the in-memory driver before the router loads.
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
   const [actual, { fakeDriver }, Layer] = await Promise.all([
     importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
@@ -42,10 +43,12 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
 });
 
 const dictation = vi.hoisted(() => ({ transcript: Promise.withResolvers<string>() }));
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- The browser has no macOS speech service to probe.
 vi.mock(import("~/speech/appleSpeech"), async (original) => ({
   ...(await original()),
   useAppleSpeechLocales: () => ["en-US"],
 }));
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- Hold the transcript across navigation without opening a real microphone.
 vi.mock(import("~/speech/browserVoiceInput"), async (original) => ({
   ...(await original()),
   createAppleSpeechVoiceInputPlatform: () => ({
@@ -494,28 +497,36 @@ it.each(["recording", "transcribing"] as const)(
       router: false,
     });
     await userEvent.click(screen.getByRole("button", { name: "Start voice input" }));
-    // Strict, so each check also fails on a second pill.
-    const pill = screen.getByRole("status", {
-      name: phase === "recording" ? "Recording" : "Transcribing…",
-    });
-    const finish = screen.getByRole("button", { name: "Finish voice input" });
-    await expect.element(finish).toBeEnabled();
-    if (phase === "transcribing") await userEvent.click(finish);
-    await expect.element(pill).toBeVisible();
+    const stop = screen.getByRole("button", { name: "Stop voice input" });
+    const inChat =
+      phase === "recording" ? stop : screen.getByRole("button", { name: "Transcribing…" });
+    const onHome =
+      phase === "recording" ? stop : screen.getByRole("status", { name: "Transcribing…" });
+    const meters = () => screen.container.querySelectorAll("[data-chat-composer-dictation-pill]");
+    await expect.element(stop).toBeEnabled();
+    if (phase === "transcribing") await userEvent.click(stop);
+    await expect.element(inChat).toBeVisible();
+    expect(meters()).toHaveLength(1);
 
     await userEvent.click(screen.getByRole("link", { name: "Home", exact: true }));
     await expect.element(screen.getByRole("textbox", { name: /^New chat/ })).toBeVisible();
-    await expect.element(pill).toBeVisible();
+    await expect.element(onHome).toBeVisible();
+    expect(meters()).toHaveLength(0);
+    await expect
+      .element(screen.getByRole("button", { name: thread.title, exact: true }))
+      .toBeVisible();
 
     await userEvent.click(screen.getByRole("link", { name: thread.title, exact: true }));
     await expect.element(screen.getByTestId("composer-editor")).toBeVisible();
     expect(router.state.location.pathname).toBe(chatPath);
-    await expect.element(pill).toBeVisible();
+    await expect.element(inChat).toBeVisible();
+    expect(meters()).toHaveLength(1);
 
-    if (phase === "recording") await userEvent.click(finish);
+    if (phase === "recording") await userEvent.click(stop);
     await act(async () => speech.finish("dictated words"));
     await expect.element(screen.getByTestId("composer-editor")).toHaveTextContent("dictated words");
-    await expect.element(pill).not.toBeInTheDocument();
+    await expect.element(inChat).not.toBeInTheDocument();
+    expect(meters()).toHaveLength(0);
   },
 );
 

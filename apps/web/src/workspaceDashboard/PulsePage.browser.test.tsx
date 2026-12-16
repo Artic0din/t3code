@@ -67,10 +67,12 @@ const scenario = vi.hoisted(() => ({
   list: vi.fn(),
 }));
 
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- The scenario pairs hosts with different provider and connection states.
 vi.mock("../state/environments", () => ({
   useEnvironments: () => ({ environments: scenario.environments }),
   useEnvironmentProviders: () => scenario.providers,
 }));
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- Keep simulator and device probes off the test machine.
 vi.mock("../state/device", async () => {
   setup();
   const { AsyncResult, Atom } = await import("effect/reactivity");
@@ -86,10 +88,12 @@ vi.mock("../state/device", async () => {
     }),
   };
 });
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- The fixture controls which projects a pull request can join.
 vi.mock("../state/entities", () => ({
   useProjects: () => scenario.projects,
   useThreadShell: () => null,
 }));
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- Retry and refresh must stay on the fixture hosts.
 vi.mock("../state/use-atom-command", async () => {
   const { environmentCatalog } = await import("../connection/catalog");
   return {
@@ -97,6 +101,7 @@ vi.mock("../state/use-atom-command", async () => {
       command === environmentCatalog.retryNow ? scenario.retryNow : scenario.invalidate,
   };
 });
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- Exercise the report states without fetching the private feed.
 vi.mock("./pulseFeed", () => ({
   usePulseReport: () => ({
     report: scenario.report,
@@ -104,6 +109,7 @@ vi.mock("./pulseFeed", () => ({
     refreshReport: scenario.refreshReport,
   }),
 }));
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- The fixture returns independent results and failures per host.
 vi.mock("../state/pullRequests", () => ({
   pullRequestEnvironment: { invalidate: {} },
   usePullRequestHostList: (targets: unknown) => {
@@ -118,6 +124,7 @@ vi.mock("../state/pullRequests", () => ({
     return answer;
   },
 }));
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- The metered usage fixtures must never query local provider histories.
 vi.mock("../state/usage", () => ({
   useUsage: (input: UsageSummaryInput) => ({
     selectedEnvironments: [

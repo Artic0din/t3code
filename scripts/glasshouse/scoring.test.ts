@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Starts the commands, as a person does.
+// oxlint-disable effecttsgo/node-builtin-import -- Starts the commands, as a person does.
 // Ways to cheat the scorer, each of which has to fail.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";

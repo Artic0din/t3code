@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off -- Feed times are relative to the run.
+// oxlint-disable effecttsgo/global-date -- Feed times are relative to the run.
 // S: Spaces.
 import type { Project, Thread } from "../backend.ts";
 import { CHANGED_FILE, PROMPTS } from "../fake-agent.ts";

@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off -- Feed times are relative to the run.
+// oxlint-disable effecttsgo/global-date -- Feed times are relative to the run.
 // U: Pulse.
 import type { Project } from "../backend.ts";
 import { FIXTURE_FEED_ORIGIN, pulseFeed } from "../feeds.ts";

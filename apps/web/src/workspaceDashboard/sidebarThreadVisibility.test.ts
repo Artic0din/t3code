@@ -32,7 +32,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { RpcClientError } from "effect/rpc";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import { hidePendingSidebarRemovals } from "./sidebarThreadVisibility";
 
@@ -241,6 +241,8 @@ describe("thread visibility in the sidebar", () => {
         });
         const shells = createEnvironmentThreadShellAtoms({
           snapshotAtom: h.commands.snapshotAtom,
+          shellStateAtom: () => Atom.make({ status: "live" as const, removedAt: new Map() }),
+          threadFamilyAtom: () => Atom.make(AsyncResult.initial()),
           catalogValueAtom: Atom.make({
             isReady: true,
             entries: new Map(

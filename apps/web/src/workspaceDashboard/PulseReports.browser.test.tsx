@@ -1,12 +1,9 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
-import { render } from "../../test/render";
+import { fakeTimers, render } from "../../test/render";
 import { GatewayReport, LedgerReport, PhoneReport, WalletReport } from "./PulseReports";
 import { readPulseReport } from "./pulseFeed";
-import * as clock from "../hooks/useNowMinute";
-
-vi.mock("../hooks/useNowMinute", { spy: true });
 
 it("U20: opens a shared disclosure with the keyboard and exposes its expanded state", async () => {
   await using screen = await render(
@@ -108,7 +105,7 @@ it("U6: shows a ledger slot's age and links its title to the owner", async () =>
     },
     updatedAt: "2026-12-10T22:00:00.000Z",
   } as const;
-  using _now = vi.spyOn(clock, "useNowMinute").mockReturnValue("2026-12-10T22:05");
+  using _clock = fakeTimers({ now: Date.parse("2026-12-10T22:05:00Z") });
   await using screen = await render(<LedgerReport slots={[slot]} />);
   await expect.element(screen.getByRole("time")).toHaveTextContent("5 minutes ago");
   await expect

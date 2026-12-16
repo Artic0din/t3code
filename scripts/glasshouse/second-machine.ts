@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- A child process of one run.
+// oxlint-disable effecttsgo/node-builtin-import -- A child process of one run.
 // Another machine: a second T3 server that the page is paired with and that can go offline.
 import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";

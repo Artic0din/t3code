@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalFetch:off globalTimers:off -- A command-line script.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console, effecttsgo/global-fetch -- A command-line script.
 // Breaks a feature in a copy of the built app and expects the scorer to notice, and tries to make a
 // run leak requests or servers. About a minute:
 // `node scripts/glasshouse/self-test.ts`. scoring.test.ts covers the cheats that need no app.

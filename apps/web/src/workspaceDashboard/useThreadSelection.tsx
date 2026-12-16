@@ -13,6 +13,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
+import { useMessages } from "gt-react";
 import type { MouseEvent } from "react";
 
 import { deleteSelectedThreadEntries } from "../components/Sidebar.logic";
@@ -20,7 +21,6 @@ import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { useClientSettings } from "../hooks/useSettings";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { useThreadActions } from "../hooks/useThreadActions";
-import { m } from "../i18n/messages";
 import { isMacPlatform } from "../lib/utils";
 import { readLocalApi } from "../localApi";
 import { readThreadShell } from "../state/entities";
@@ -63,6 +63,7 @@ export function useThreadSelection(
   openKey: string | null,
   { settleQuietly }: ReturnType<typeof useThreadShortcuts>,
 ) {
+  const m = useMessages();
   const { archiveThread, deleteThread } = useThreadActions();
   const confirmArchive = useClientSettings((settings) => settings.confirmThreadArchive);
   const confirmDelete = useClientSettings((settings) => settings.confirmThreadDelete);

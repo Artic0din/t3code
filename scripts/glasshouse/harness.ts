@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off globalTimers:off extendsNativeError:off -- Time limits of a browser-driving script.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/extends-native-error -- Time limits of a browser-driving script.
 // Named checks and the tools they run with. A check that throws `Red`, or waits in vain for
 // something a person should see, is red; any other failure is an ERROR.
 import * as NodeTimersPromises from "node:timers/promises";

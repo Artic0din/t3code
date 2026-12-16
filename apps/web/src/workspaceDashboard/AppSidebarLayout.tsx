@@ -8,7 +8,6 @@ import {
   useState,
   useSyncExternalStore,
   type CSSProperties,
-  type ReactNode,
 } from "react";
 
 import { AppSidebarLayout as AppShell } from "../components/AppSidebarLayout";
@@ -50,32 +49,17 @@ const sidebarArea = workspaceAreaProps("sidebar", 0, "Threads");
 const BRAND_WIDTH = isElectron ? 240 : 0;
 
 /** T3's app shell, with the dashboard's sidebar in place of T3's. */
-export function AppSidebarLayout({
-  children,
-  showSidebar,
-}: {
-  readonly children: ReactNode;
-  readonly showSidebar: boolean;
-}) {
+export function AppSidebarLayout({ showSidebar }: { readonly showSidebar: boolean }) {
   return (
     <WorkspaceDecisionsProvider>
       <AppShell showSidebar={false}>
-        <WorkspaceShell showSidebar={showSidebar}>
-          <WorkspaceOutlet />
-          {children}
-        </WorkspaceShell>
+        <WorkspaceShell showSidebar={showSidebar} />
       </AppShell>
     </WorkspaceDecisionsProvider>
   );
 }
 
-function WorkspaceShell({
-  children,
-  showSidebar,
-}: {
-  readonly children: ReactNode;
-  readonly showSidebar: boolean;
-}) {
+function WorkspaceShell({ showSidebar }: { readonly showSidebar: boolean }) {
   const { state } = useSidebar();
   const { shownTarget } = useShownThreadRouteTarget();
   const [routeReveal] = useState<SidebarRouteReveal>(() => ({
@@ -105,7 +89,7 @@ function WorkspaceShell({
           <SidebarRail onDoubleClick={resetWidth} />
         </Sidebar>
       ) : null}
-      {children}
+      <WorkspaceOutlet />
       {showSidebar ? <SidebarToggle /> : null}
     </div>
   );

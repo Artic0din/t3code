@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off globalTimers:off -- A standalone ACP process; it loads no app code.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- A standalone ACP process; it loads no app code.
 // A free ACP agent whose prompts are its script. It records every message and answer it is sent
 // in the file named by its first argument, so a check can prove what really reached the agent.
 import * as NodeCrypto from "node:crypto";

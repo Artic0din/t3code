@@ -50,6 +50,7 @@ import { fixtureTime, project, shell, summary } from "./fixtures.test-support";
 import type { SpaceGroup } from "./spaceGroups";
 import { spaceGroups } from "./workspaceSync";
 
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- The app root must connect to the in-memory driver before the router loads.
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
   const [actual, { fakeDriver }, Layer] = await Promise.all([
     importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),

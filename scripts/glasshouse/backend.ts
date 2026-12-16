@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off globalFetch:off globalTimers:off runEffectInsideEffect:off -- Promise-side driver of one isolated server.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-fetch, effecttsgo/global-timers -- Promise-side driver of one isolated server.
 // State for the isolated app, made through the server's own commands: real events, never inserted
 // rows.
 import {

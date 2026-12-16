@@ -37,6 +37,7 @@ const pushedConfig = vi.hoisted(() => ({
   push: null as ((event: unknown) => void) | null,
 }));
 
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- The app root must connect to the in-memory driver before the router loads.
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
   const [actual, { fakeDriver }, Layer, Effect, Stream, Queue] = await Promise.all([
     importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
