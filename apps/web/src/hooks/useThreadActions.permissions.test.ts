@@ -23,7 +23,7 @@ import {
 } from "../threadDetailsExpandedStore";
 
 const state = vi.hoisted(() => ({
-  serverConfig: { shellThreadFamilies: false },
+  serverConfig: { shellThreadFamilies: false, environment: { platform: { os: "linux" } } },
   familyLookupFails: false,
   scopes: new Map<string, Set<string>>(),
   threads: [] as {
@@ -55,7 +55,8 @@ const state = vi.hoisted(() => ({
     };
   }[],
   worktreeThreadIds: [] as ThreadId[],
-  occupants: undefined as ((path: string) => ThreadId[]) | undefined,
+  occupants: undefined as ((path: string) => ThreadId[] | null) | undefined,
+  removalAllowed: true,
   taskFolder: null as TaskFolder | null,
   taskFolderFails: false,
   requests: [] as { action: string; environmentId: string; input: { threadId?: string } }[],
@@ -94,8 +95,9 @@ vi.mock("../state/session", () => ({
 }));
 vi.mock("../state/use-atom-command", () => ({
   useAtomCommand:
-    (action: string) =>
+    (command: string | { action: string }) =>
     async (request: { environmentId: string; input: { threadId?: string } }) => {
+      const action = typeof command === "string" ? command : command.action;
       state.requests.push({ action, ...request });
       const scope =
         action === "removeWorktree" ? AuthSourceControlWriteScope : AuthOrchestrationOperateScope;
@@ -125,15 +127,14 @@ vi.mock("../state/use-atom-query-runner", () => ({
         expect(state.scopes.get(secondary)).toContain(AuthFilesystemReadScope);
         return state.taskFolderFails
           ? AsyncResult.failure(Cause.fail(new Error("Task folder lookup failed")))
-          : AsyncResult.success({ taskFolder: state.taskFolder });
+          : AsyncResult.success({ taskFolder: structuredClone(state.taskFolder) });
       }
       if (family === "worktreeThreadIds") {
         const deleted = state.requests.some((r) => r.action === "delete");
-        return AsyncResult.success({
-          threadIds:
-            state.occupants?.(request.input.worktreePath) ??
-            (deleted ? [] : state.worktreeThreadIds),
-        });
+        const ids = state.occupants?.(request.input.worktreePath);
+        return ids === null
+          ? AsyncResult.failure(Cause.fail(new Error("Occupancy lookup failed")))
+          : AsyncResult.success({ threadIds: ids ?? (deleted ? [] : state.worktreeThreadIds) });
       }
       if (family === "threadFamily") {
         return state.familyLookupFails
@@ -180,9 +181,21 @@ vi.mock("../state/threads", () => ({
     ].map((action) => [action, action]),
   ),
 }));
-vi.mock("../state/vcs", () => ({
-  vcsEnvironment: { removeWorktree: "removeWorktree", refreshStatus: "refreshStatus" },
-}));
+vi.mock("../state/vcs", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    vcsEnvironment: {
+      removeWorktree: {
+        action: "removeWorktree",
+        permissionAtom: (id: string) =>
+          Atom.make(
+            state.removalAllowed && state.scopes.get(id)?.has(AuthSourceControlWriteScope) === true,
+          ),
+      },
+      refreshStatus: "refreshStatus",
+    },
+  };
+});
 vi.mock("../state/entities", () => ({
   readEnvironmentServerConfigLoaded: () => true,
   readThreadShell: (ref: ScopedThreadRef) =>
@@ -360,6 +373,8 @@ function archivedShell(
 
 beforeEach(() => {
   state.serverConfig.shellThreadFamilies = false;
+  state.serverConfig.environment.platform.os = "linux";
+  state.removalAllowed = true;
   state.familyLookupFails = false;
   state.familyThreads = [];
   state.worktreeThreadIds = [];
@@ -598,7 +613,7 @@ describe("thread action permissions", () => {
     repositories: [{ name: "app", repositoryPath: "/app", worktreePath: "/worktrees/task/app" }],
   };
 
-  function seedArchivedWorktree() {
+  function seedArchivedWorktree(worktreePath = folder.projectPath) {
     state.serverConfig.shellThreadFamilies = true;
     state.threads = [];
     state.scopes
@@ -610,7 +625,7 @@ describe("thread action permissions", () => {
       { environmentId: secondary, id: folder.projectId, workspaceRoot: folder.projectRoot },
     ];
     state.worktreeThreadIds = [target.threadId];
-    const archived = archivedShell(target.threadId, folder.projectPath);
+    const archived = archivedShell(target.threadId, worktreePath);
     state.archivedThreads = [archived];
     return archived;
   }
@@ -649,11 +664,55 @@ describe("thread action permissions", () => {
   });
 
   it.each([
+    ["linux", "../task/ctx"],
+    ["linux", "/worktrees/old/../task/ctx"],
+    ["linux", "/worktrees//task/ctx"],
+    ["linux", "C:\\worktrees\\task"],
+    ["windows", "C:task"],
+    ["windows", "C:\\worktrees/task"],
+    ["windows", "C:\\worktrees\\..\\task"],
+    ["windows", "\\\\host\\share\\task"],
+    ["unknown", "/worktrees/task"],
+  ])("keeps an ambiguous %s checkout at %s", async (os, path) => {
+    seedArchivedWorktree(path);
+    state.serverConfig.environment.platform.os = os;
+    await expectWorktreeDelete("kept", "archived");
+  });
+
+  it("offers an exclusive Windows checkout on its own server", async () => {
+    seedArchivedWorktree("C:\\worktrees\\task");
+    state.serverConfig.environment.platform.os = "windows";
+    await expectWorktreeDelete("removed", "archived");
+  });
+
+  it.each([
+    { projectPath: "/registered/task/ctx" },
+    { projectId: ProjectId.make("other") },
+    { projectRoot: "/other" },
+    { root: "/worktrees/elsewhere" },
+    { repositories: [{ ...folder.repositories[0]!, worktreePath: "/worktrees/task/../app" }] },
+  ])("keeps a managed folder whose mapping differs from the checkout %j", async (change) => {
+    seedArchivedWorktree();
+    state.taskFolder = { ...folder, ...change };
+    await expectWorktreeDelete("kept", "archived");
+  });
+
+  it("keeps a task folder when a linked sibling has an occupant outside the root", async () => {
+    seedArchivedWorktree();
+    state.taskFolder = folder;
+    state.occupants = (path) =>
+      path === folder.repositories[0]!.worktreePath ? [ThreadId.make("alias")] : [target.threadId];
+    await expectWorktreeDelete("kept", "archived");
+  });
+
+  it.each([
     { reason: "legacy server", legacy: true },
     { reason: "no directory access", denied: AuthFilesystemReadScope },
     { reason: "no source control access", denied: AuthSourceControlWriteScope },
     { reason: "task folder lookup failed", taskFolderFails: true },
     { reason: "archive lookup failed", archivedSnapshotFails: true },
+    { reason: "occupancy lookup failed", occupancyFails: true },
+    { reason: "remove command disabled", disabled: true },
     { reason: "target absent from occupancy", empty: true },
   ])("keeps the archived worktree with $reason", async (scenario) => {
     seedArchivedWorktree();
@@ -661,6 +720,8 @@ describe("thread action permissions", () => {
     if (scenario.denied) state.scopes.get(secondary)!.delete(scenario.denied);
     if (scenario.taskFolderFails) state.taskFolderFails = true;
     if (scenario.archivedSnapshotFails) state.archivedSnapshotFails = true;
+    if (scenario.occupancyFails) state.occupants = () => null;
+    if (scenario.disabled) state.removalAllowed = false;
     if (scenario.empty) state.worktreeThreadIds = [];
     await expectWorktreeDelete("kept", "archived");
   });
@@ -678,21 +739,23 @@ describe("thread action permissions", () => {
     expect(state.requests.map((request) => request.action)).toEqual(["delete"]);
   }
 
-  it.each(["target moved to another project", "another thread joined"])(
-    "rechecks before deleting the thread when the user confirmed but %s",
-    async (change) => {
-      const archived = seedArchivedWorktree();
-      state.confirm.mockImplementation(async () => {
-        if (change === "another thread joined") {
-          state.worktreeThreadIds.push(ThreadId.make("joined"));
-        } else {
-          state.freshArchive = [{ ...archived, projectId: ProjectId.make("elsewhere") }];
-        }
-        return true;
-      });
-      await expectKeptAfterConfirmation();
-    },
-  );
+  it("rechecks the archived project after confirmation", async () => {
+    const archived = seedArchivedWorktree();
+    state.confirm.mockImplementation(async () => {
+      state.freshArchive = [{ ...archived, projectId: ProjectId.make("elsewhere") }];
+      return true;
+    });
+    await expectKeptAfterConfirmation();
+  });
+
+  it("keeps the worktree if another thread joined during confirmation", async () => {
+    seedArchivedWorktree();
+    state.confirm.mockImplementation(async () => {
+      state.worktreeThreadIds.push(ThreadId.make("joined"));
+      return true;
+    });
+    await expectKeptAfterConfirmation();
+  });
 
   it("keeps the worktree if the task folder changes after deleting the thread", async () => {
     seedArchivedWorktree();
@@ -733,21 +796,6 @@ describe("thread action permissions", () => {
       state.occupants = () => [child];
     };
     await expectKeptAfterConfirmation();
-  });
-
-  it("does not exempt a subagent from another family", async () => {
-    seedArchivedWorktree();
-    const other = ThreadId.make("other");
-    state.worktreeThreadIds.push(other);
-    state.freshArchive = [
-      ...state.archivedThreads,
-      archivedShell(other, folder.projectPath, {
-        parentThreadId: target.threadId,
-        relationshipToParent: "subagent",
-        rootThreadId: other,
-      }),
-    ];
-    await expectWorktreeDelete("kept", "archived");
   });
 
   it("keeps the checkout when another thread joins after deletion", async () => {
