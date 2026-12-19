@@ -18,6 +18,7 @@ import {
   collectLimitPools,
   elapsedShare,
   exhaustedUsageWindow,
+  selectQuotaTarget,
   paceOf,
   paceRemainingPercent,
   usageLimitDisplayPercent,
@@ -57,6 +58,7 @@ describe("new thread model fallback", () => {
   const selection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" };
   const fallback = { instanceId: ProviderInstanceId.make("claude"), model: "claude-fable-5-1" };
   const limited = provider({
+    auth: { status: "authenticated", email: "quota@example.com", workspaceId: "workspace_a" },
     usageLimits: {
       checkedAt: "2026-09-03T11:00:00.000Z",
       windows: [{ ...window, usedPercent: 100 }],
@@ -64,9 +66,31 @@ describe("new thread model fallback", () => {
   });
   const available = provider({
     instanceId: fallback.instanceId,
+    auth: { status: "authenticated", email: "b@example.com" },
     driver: ProviderDriverKind.make("claudeAgent"),
+    usageLimits: { checkedAt: limited.checkedAt, windows: [window] },
   });
 
+  it("queues exactly five minutes and never treats an estimate as a reset", () => {
+    const decide = (resetsAt?: string) =>
+      selectQuotaTarget({
+        selection,
+        now,
+        providers: [
+          {
+            ...limited,
+            usageLimits: {
+              checkedAt: "2026-09-03T11:59:00Z",
+              windows: [{ ...window, usedPercent: 100, resetsAt }],
+            },
+          },
+        ],
+      });
+    expect(decide("2026-09-03T12:05:00Z")).toMatchObject({ kind: "hold", resetAt: now + 300000 });
+    expect(decide("2026-09-03T12:05:00.001Z").kind).toBe("refuse");
+    expect(decide()).toEqual({ kind: "refuse", selection, estimatedRetryAt: now + 840000 });
+    expect(decide("2026-09-03T12:00:00Z").kind).toBe("use");
+  });
   const defaults = {
     defaultSelection: selection,
     fallbackSelection: fallback,
@@ -132,11 +156,14 @@ describe("new thread model fallback", () => {
     ],
     ["with only a monthly spend cap", [monthlySpend], monthlySpend, null],
   ] as const)("resolves a Claude default %s", (_name, windows, expectedWindow, resetsAt) => {
-    const claude = { ...available, usageLimits: { checkedAt: available.checkedAt, windows } };
+    const claude = { ...available, usageLimits: { checkedAt: "2026-09-03T11:59:00Z", windows } };
     const result = resolveNewThreadModelSelection({
       defaultSelection: fallback,
       fallbackSelection: selection,
-      providers: [claude, provider({})],
+      providers: [
+        claude,
+        provider({ usageLimits: { checkedAt: limited.checkedAt, windows: [window] } }),
+      ],
       now,
     });
     expect(result).toEqual(
@@ -145,6 +172,97 @@ describe("new thread model fallback", () => {
         : { selection: fallback, fallback: null },
     );
     expect(exhaustedUsageWindow(claude, now)).toEqual(expectedWindow);
+  });
+  describe("without a usable configured fallback", () => {
+    const model = (slug: string, isDefault = false) => ({
+      slug,
+      name: slug,
+      isCustom: false,
+      isDefault,
+      capabilities: null,
+    });
+    const codexAccount = (id: string, usedPercent: number) =>
+      provider({
+        instanceId: ProviderInstanceId.make(id),
+        auth: { status: "authenticated", email: id + "@example.com" },
+        models: [model("gpt-6.1-luna", true), model(selection.model)],
+        usageLimits: { checkedAt: limited.checkedAt, windows: [{ ...window, usedPercent }] },
+      });
+    const claude = {
+      ...available,
+      models: [model("claude-sonnet-5-5"), model("claude-opus-5-5", true)],
+      usageLimits: { checkedAt: limited.checkedAt, windows: [{ ...window, usedPercent: 0 }] },
+    };
+    const resolve = (providers: ServerProvider[], fallbackToAvailableAccounts = true) =>
+      resolveNewThreadModelSelection({
+        defaultSelection: { ...selection, options: [{ id: "reasoningEffort", value: "high" }] },
+        fallbackSelection: null,
+        providers: [limited, ...providers],
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          fallbackToAvailableAccounts,
+          providerInstances: Object.fromEntries(
+            providers.map((entry) => [
+              entry.instanceId,
+              { driver: entry.driver, enabled: true, config: {} },
+            ]),
+          ),
+        },
+        now,
+      }).selection;
+
+    it.each([
+      [
+        "another account of the same provider with the most headroom, keeping model and options",
+        [claude, codexAccount("codex_a", 90), codexAccount("codex_b", 20)],
+        {
+          instanceId: ProviderInstanceId.make("codex_b"),
+          model: selection.model,
+          options: [{ id: "reasoningEffort", value: "high" }],
+        },
+      ],
+      [
+        "a distinct login instead of another instance sharing the exhausted account",
+        [
+          {
+            ...codexAccount("codex_duplicate", 0),
+            auth: {
+              status: "authenticated",
+              email: "QUOTA@example.com",
+              workspaceId: "workspace_a",
+            },
+          },
+          codexAccount("codex_other", 20),
+        ],
+        { instanceId: ProviderInstanceId.make("codex_other"), model: selection.model },
+      ],
+      [
+        "the requested model before a same-provider default with more headroom",
+        [
+          { ...codexAccount("codex_other", 0), models: [model("gpt-6.1-luna", true)] },
+          codexAccount("codex_same", 80),
+        ],
+        {
+          instanceId: ProviderInstanceId.make("codex_same"),
+          model: selection.model,
+          options: [{ id: "reasoningEffort", value: "high" }],
+        },
+      ],
+      ["no arbitrary provider default", [codexAccount("codex_a", 100), claude], selection],
+      [
+        "no ambiguous account",
+        [{ ...codexAccount("unknown", 5), auth: { status: "authenticated" } }],
+        selection,
+      ],
+      [
+        "no unrelated model",
+        [{ ...codexAccount("codex_other", 0), models: [model("gpt-6.1-luna", true)] }],
+        selection,
+      ],
+      ["nothing while the setting is off", [codexAccount("codex_a", 0), claude], selection, false],
+    ] as const)("switches to %s", (_name, providers, expected, enabled: boolean = true) => {
+      expect(resolve([...providers], enabled)).toMatchObject(expected);
+    });
   });
   it.each([undefined])("treats an unknown reset as exhausted: %s", (resetsAt) => {
     expect(
@@ -163,6 +281,8 @@ describe("new thread model fallback", () => {
     ["cursor", ["autoPercentUsed"], "claude-opus-5-5", false, undefined, undefined],
     ["cursor", ["autoPercentUsed"], "composer-2.5", false, undefined, undefined],
     ["cursor", ["autoPercentUsed", "apiPercentUsed"], "composer-2.5", true, undefined, undefined],
+    ["cursor", ["totalPercentUsed"], "auto", true, undefined, undefined],
+    ["cursor", ["apiPercentUsed"], "claude-opus-5-5", true, undefined, undefined],
     ["codex", ["individual"], "gpt-5.5", true, undefined, undefined],
     ["antigravity", ["3p-5h"], "gemini-4-carbon", false, undefined, undefined],
     ["antigravity", ["3p-5h"], "claude-opus-5-5", true, undefined, undefined],
@@ -191,6 +311,7 @@ describe("new thread model fallback", () => {
           defaultSelection,
           providers: [
             provider({
+              auth: { status: "authenticated", email: "a@example.com" },
               driver: ProviderDriverKind.make(driver),
               // Antigravity's saved default is an alias of the model the instance advertises.
               models: [
