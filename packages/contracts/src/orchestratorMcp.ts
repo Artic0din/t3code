@@ -173,6 +173,8 @@ export const OrchestratorMcpTaskRole = Schema.Literals([
 ]);
 export type OrchestratorMcpTaskRole = typeof OrchestratorMcpTaskRole.Type;
 
+const MAX_QUOTA_INTENT_BYTES = 64 * 1024;
+
 // Reject oversized collections before the codecs walk options or individual exclusions.
 export function withinQuotaBudget(input: unknown) {
   if (
@@ -187,7 +189,11 @@ export function withinQuotaBudget(input: unknown) {
   )
     return false;
   try {
-    return JSON.stringify(input).length <= 65_536;
+    const json = JSON.stringify(input);
+    return (
+      json.length <= MAX_QUOTA_INTENT_BYTES &&
+      new TextEncoder().encode(json).byteLength <= MAX_QUOTA_INTENT_BYTES
+    );
   } catch {
     return false;
   }

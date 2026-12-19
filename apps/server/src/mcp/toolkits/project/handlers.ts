@@ -39,9 +39,12 @@ import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as DateTime from "effect/DateTime";
-import { selectQuotaTarget, quotaModel } from "@t3tools/shared/usageLimits";
-import { modelSelectionsEqual } from "@t3tools/shared/model";
-import { linkedEvidence, coalesceExclusions } from "../../../peer/quotaRouting.ts";
+import {
+  quotaCandidate,
+  selectLaunchQuota,
+  withWorkspaceModels,
+} from "../../../orchestration-v2/launchQuota.ts";
+import { linkedEvidence, coalesceQuotaIntent } from "../../../peer/quotaRouting.ts";
 import { DelegateLaunches } from "../../../orchestration-v2/DelegateLaunches.ts";
 import {
   resolveProjectFileBackedSetting,
@@ -330,7 +333,7 @@ const launchesThread = McpToolAccess.startsThreads(
       const context = yield* readCaller();
       const { caller } = context;
       const policy = input.delegatedFrom?.quotaIntent;
-      const intent = policy && { ...policy, exclusions: coalesceExclusions(policy.exclusions) };
+      const intent = policy && coalesceQuotaIntent(policy);
       const sender = scope.client?.senderThread;
       if (
         intent &&
@@ -522,7 +525,7 @@ const launchesThread = McpToolAccess.startsThreads(
           const chosen =
             matching.find((p) => p.instanceId === picked.instanceId) ??
             (intent.driver && !intent.instance
-              ? matching.find((p) => OrchestrationMcp.quotaCandidate(p, picked))
+              ? matching.find((p) => quotaCandidate(p, picked))
               : undefined);
           if (
             !chosen ||
@@ -548,7 +551,7 @@ const launchesThread = McpToolAccess.startsThreads(
         const validateSelection = Effect.fn("mcp.validateLaunchModelSelection")(function* (
           providers: ReadonlyArray<ServerProvider>,
         ): Effect.fn.Return<ModelSelection, OrchestratorMcpFailure> {
-          const provider = OrchestrationMcp.withWorkspaceModels(providers, cwd).find(
+          const provider = withWorkspaceModels(providers, cwd).find(
             (candidate) => candidate.instanceId === instanceId,
           );
           // Checked with the same provider snapshot that validates the options below.
@@ -626,53 +629,24 @@ const launchesThread = McpToolAccess.startsThreads(
         projectSettings &&
         (input.message?.trim() || attachments.length || !input.modelSelection)
       ) {
-        const providers = OrchestrationMcp.withWorkspaceModels(
+        const providers = withWorkspaceModels(
           yield* (yield* ProviderRegistry.ProviderRegistry).getProviders,
           workspaceStrategy?.type === "existing_worktree"
             ? workspaceStrategy.worktreePath
             : project?.workspaceRoot,
         );
         const launches = Option.getOrUndefined(yield* Effect.serviceOption(DelegateLaunches));
-        const local = launches && (yield* launches.observations(providers));
-        const fallback = projectSettings.fallbackModelSelection;
-        const implicit = intent
-          ? !intent.instance && !intent.driver && !intent.model
-          : !input.modelSelection;
         const legacy = scope.client?.linked === true && !intent;
-        const configured =
-          implicit &&
-          !legacy &&
-          fallback &&
-          (!intent || (intent.configured && modelSelectionsEqual(fallback, intent.configured)))
-            ? fallback
-            : null;
-        const alternatives = intent?.role
-          ? projectSettings.delegateRoleAlternatives[intent.role]?.filter((alt) =>
-              intent.alternatives.some((p) => modelSelectionsEqual(alt, p)),
-            )
-          : undefined;
-        const decision = selectQuotaTarget({
+        const decision = selectLaunchQuota({
           selection: original,
+          implicit: !input.modelSelection,
           providers,
           settings: projectSettings,
           projectId,
           now: DateTime.toEpochMillis(yield* DateTime.now),
-          observed:
-            intent && sender ? linkedEvidence(intent.exclusions, sender.threadId, local) : local,
-          configured,
-          alternatives,
-          equivalent:
-            !legacy && projectSettings.fallbackToAvailableAccounts && (intent?.equivalent ?? true),
-          eligible: (p, s) =>
-            OrchestrationMcp.quotaCandidate(p, s) &&
-            (!intent ||
-              (!intent.independent && intent.role !== "review") ||
-              OrchestrationMcp.independentReviewer(
-                intent.parentDriver,
-                intent.parentFamily,
-                p.driver,
-                quotaModel(p, s.model),
-              )),
+          observed: launches && (yield* launches.observations(providers)),
+          legacy,
+          ...(intent && sender && { peer: { intent, threadId: sender.threadId } }),
         });
         if (decision.kind === "refuse")
           return yield* OrchestrationMcp.quotaRefusal(decision, legacy);
@@ -961,7 +935,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           const scanCwd = yield* projects.workspaceScanDirectory(cwd);
           providers = yield* registry.refreshWorkspaceSnapshot({ instanceId, cwd, scanCwd });
         }
-        const provider = OrchestrationMcp.withWorkspaceModels(providers, cwd).find(
+        const provider = withWorkspaceModels(providers, cwd).find(
           (candidate) => candidate.instanceId === instanceId,
         );
         yield* refuseAgentModePick({

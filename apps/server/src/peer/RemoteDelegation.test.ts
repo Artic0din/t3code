@@ -1,4 +1,5 @@
-import { exhaustedPools, linkedEvidence } from "./quotaRouting.ts";
+import { applyUsageLimitsUpdate } from "@t3tools/provider-core/server/usageLimits";
+import { coalesceQuotaIntent, exhaustedPools, linkedEvidence } from "./quotaRouting.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -1521,6 +1522,16 @@ it("rejects unbounded peer policy before a launch can retain it", () => {
     exclusions: [exclusion],
   };
   expect(Option.isSome(decode(intent))).toBe(true);
+  const repeated = Option.getOrThrow(
+    decode({
+      ...intent,
+      alternatives: [pick, pick],
+      exclusions: [exclusion, { ...exclusion, resetAt: 2 }],
+    }),
+  );
+  const distinct = coalesceQuotaIntent(repeated);
+  expect(distinct.alternatives).toEqual([pick]);
+  expect(distinct.exclusions).toMatchObject([{ ...exclusion, resetAt: 2 }]);
   for (const input of [
     { alternatives: Array.from({ length: 17 }, () => pick) },
     { exclusions: Array.from({ length: 129 }, () => exclusion) },
@@ -1529,6 +1540,7 @@ it("rejects unbounded peer policy before a launch can retain it", () => {
     { exclusions: [{ ...exclusion, pool: "short" }] },
     { exclusions: [{ ...exclusion, subscription: "guessable" }] },
     { configured: { ...pick, options: { data: "a".repeat(65536) } } },
+    { configured: { ...pick, model: "界".repeat(24_000) } },
   ])
     expect(Option.isNone(decode({ ...intent, ...input }))).toBe(true);
 });
@@ -1591,6 +1603,27 @@ it("excludes a shared or ambiguous subscription only in its spent pool without f
     },
   };
   expect(check(refreshed, model, now + 2000)?.resetAt).toBe(0);
+  const previous = { ...refreshed.usageLimits, checkedAt: "2026-01-01T01:00:00Z" };
+  const earlierRefresh = { ...refreshed, usageLimits: previous };
+  expect(check(earlierRefresh, model, now)?.resetAt).toBe(0);
+  const stale = { ...previous, checkedAt: "2025-12-31T23:59:59Z" };
+  const other = { ...previous.windows[0]!, id: "five_hour", resetsAt: "2026-01-02T03:00:00Z" };
+  const partial = applyUsageLimitsUpdate({
+    previous: stale,
+    checkedAt: refreshed.usageLimits.checkedAt,
+    update: { windows: [other] },
+  });
+  expect(check({ ...refreshed, usageLimits: partial }, model, now + 2000)?.resetAt).toBe(reset);
+  expect(
+    check(
+      { ...refreshed, usageLimits: { ...refreshed.usageLimits, windows: [other] } },
+      model,
+      now + 2000,
+    )?.resetAt,
+  ).toBe(reset);
+  const observed = exhaustedPools([identified], "task", now, () => ({ resetAt: reset }))!;
+  expect(linkedEvidence(observed, "task")(earlierRefresh, model, now)?.resetAt).toBe(reset);
+
   expect(check(refreshed, model, reset)?.resetAt).toBe(reset);
   expect(
     check(

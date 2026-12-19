@@ -31,7 +31,12 @@ import { derive } from "@t3tools/provider-core/server/IdAllocator";
 import { quotaModel } from "@t3tools/shared/usageLimits";
 import { DelegateLaunches } from "../orchestration-v2/DelegateLaunches.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
-import { exhaustedPools, modelFamily, legacyTargetBlocked } from "./quotaRouting.ts";
+import {
+  coalesceQuotaIntent,
+  exhaustedPools,
+  modelFamily,
+  legacyTargetBlocked,
+} from "./quotaRouting.ts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -502,7 +507,7 @@ const make = Effect.gen(function* () {
           clientRequestId: `delegate:${scope.thread.threadId}:${key}`,
           // The thread there shows it is this thread's subagent, with a way back.
           delegatedFrom: {
-            ...(negotiated && { quotaIntent }),
+            ...(negotiated && { quotaIntent: coalesceQuotaIntent(quotaIntent) }),
             environmentId: hereId,
             threadId: parent.thread.id,
             title: parent.thread.title,

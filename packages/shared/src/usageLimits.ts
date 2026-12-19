@@ -237,10 +237,20 @@ export type QuotaObservation = (
   now?: number,
 ) => QuotaEvidence | undefined;
 
-export function quotaHeadroom(provider: ServerProvider, model: string, now: number) {
+export function quotaHeadroom(
+  provider: ServerProvider,
+  model: string,
+  now: number,
+  requiredReset?: number,
+) {
   const active = modelUsageWindows(provider, model).filter(
     (window) => (resetMillis(window) ?? Infinity) > now,
   );
+  if (
+    requiredReset !== undefined &&
+    !active.some((window) => resetMillis(window) === requiredReset)
+  )
+    return 0;
   if (!active.length || provider.usageLimits?.unavailable || provider.usageLimits?.needsUsageAccess)
     return 0;
   const left = Math.min(...active.map((window) => 100 - window.usedPercent));

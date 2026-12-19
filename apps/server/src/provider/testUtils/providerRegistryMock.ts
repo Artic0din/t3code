@@ -1,5 +1,5 @@
 import * as ProviderRegistry from "../ProviderRegistry.ts";
-import type { ServerProvider } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -31,3 +31,21 @@ const makeProviderRegistryMock = (
 
 export const layer = (providers: ReadonlyArray<ServerProvider> = []) =>
   Layer.succeed(ProviderRegistry.ProviderRegistry, makeProviderRegistryMock(providers));
+
+export const limitedCodex = (resetsAt = "2099-01-01T00:00:00Z"): ServerProvider => ({
+  instanceId: ProviderInstanceId.make("codex"),
+  driver: ProviderDriverKind.make("codex"),
+  enabled: true,
+  installed: true,
+  version: null,
+  status: "ready",
+  auth: { status: "authenticated" },
+  models: [],
+  slashCommands: [],
+  skills: [],
+  checkedAt: "1970-01-01T00:00:00Z",
+  usageLimits: {
+    checkedAt: "1970-01-01T00:00:00Z",
+    windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 100, resetsAt }],
+  },
+});

@@ -1,3 +1,5 @@
+import { selectLaunchQuota, withWorkspaceModels } from "./launchQuota.ts";
+import { DelegateLaunches } from "./DelegateLaunches.ts";
 import type { ResolvedTarget } from "../pullRequest/pullRequestTarget.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
@@ -121,6 +123,7 @@ export interface ThreadLaunchInput {
   /** The caller chose `title`, so a first message keeps it. */
   readonly titleRenamed?: boolean;
   readonly modelSelection: ModelSelection;
+  readonly implicitModel?: boolean;
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
   readonly toolOverrides?: ThreadToolOverrides;
@@ -179,6 +182,7 @@ export class ThreadLaunchError extends Schema.TaggedError<ThreadLaunchError>()(
   {
     operation: Schema.Literals([
       "resolve-project",
+      "usage-limit",
       "read-receipt",
       "generate-metadata",
       "provision-worktree",
@@ -196,6 +200,7 @@ export class ThreadLaunchError extends Schema.TaggedError<ThreadLaunchError>()(
   },
 ) {
   override get message(): string {
+    if (this.operation === "usage-limit" && typeof this.cause === "string") return this.cause;
     return `Thread launch ${this.commandId} failed during ${this.operation}.`;
   }
 }
@@ -354,6 +359,7 @@ const make = Effect.gen(function* () {
   const checkpointStore = yield* CheckpointStore.CheckpointStore;
   const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
+  const launches = Option.getOrUndefined(yield* Effect.serviceOption(DelegateLaunches));
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const textGeneration = yield* TextGeneration.TextGeneration;
   const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
@@ -1556,7 +1562,7 @@ const make = Effect.gen(function* () {
     function* (request) {
       // Scratch has no Git repository. Normalize before folder allocation so
       // durable preparation and retries use the thread's own Scratch folder.
-      const input: ThreadLaunchInput =
+      let input: ThreadLaunchInput =
         request.workspaceStrategy.type === "worktree" &&
         (yield* managedFolders.isScratchProject(request.projectId))
           ? { ...request, workspaceStrategy: { type: "root" } }
@@ -1587,6 +1593,46 @@ const make = Effect.gen(function* () {
         commandId: input.commandId,
         instanceId: input.modelSelection.instanceId,
       });
+      // A linked workflow already passed the receiving MCP handler's preflight.
+      if (
+        Option.isNone(launchReceipt) &&
+        input.initialMessage &&
+        ((input.workflowRun && !input.linkOrigin) || input.initialMessage.scheduledTaskId)
+      ) {
+        const settings = resolveProjectSettings(
+          yield* serverSettings.getSettings.pipe(
+            Effect.mapError(mapError(input, "resolve-project")),
+          ),
+          input.projectId,
+          project,
+        ).settings;
+        const providers = withWorkspaceModels(
+          yield* providerRegistry.getProviders,
+          input.workspaceStrategy.type === "existing_worktree"
+            ? input.workspaceStrategy.worktreePath
+            : project.workspaceRoot,
+        );
+        const decision = selectLaunchQuota({
+          selection: input.modelSelection,
+          implicit: input.implicitModel === true,
+          runtimeMode: input.runtimeMode,
+          providers,
+          settings,
+          projectId: input.projectId,
+          now: yield* Clock.currentTimeMillis,
+          observed: launches && (yield* launches.observations(providers)),
+        });
+        if (decision.kind === "refuse")
+          return yield* mapError(
+            input,
+            "usage-limit",
+          )(
+            decision.resetAt
+              ? `The selected model has reached its usage limit until ${DateTime.formatIso(DateTime.makeUnsafe(decision.resetAt))}.`
+              : "The selected model has reached its usage limit. The reset time is unknown.",
+          );
+        if (decision.kind === "replace") input = { ...input, modelSelection: decision.selection };
+      }
       // Recover ids from accepted launch receipts before allocating; retries have no client id and new ids collide with receipts.
       const reusableLaunchReceipt =
         input.threadId === undefined &&

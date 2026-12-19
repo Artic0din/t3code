@@ -8,6 +8,7 @@ import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
+import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as SecretResolver from "../secrets/SecretResolver.ts";
@@ -4454,32 +4455,34 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
   );
 });
 
-const layerWorkflowAgentThreadsDependencies = Layer.mergeAll(
-  layerThreadLaunchBase,
-  ThreadIssueService.layer,
-  PeerMcpClient.layer.pipe(Layer.provideMerge(PeerLinks.layer)),
-).pipe(
-  Layer.provideMerge(
-    Layer.mergeAll(
-      ProviderRegistry.layerEmpty,
-      layerTerminalManagerTest,
-      TextGeneration.layer.pipe(Layer.provide(ProviderInstallationGate.layer)),
-      ServerSecretStore.layer,
-      layerServerEnvironmentTest,
-      layerCheckpointStoreTest,
-      layerGitWorkflowTest,
+const workflowDependencies = (registry = ProviderRegistry.layerEmpty) =>
+  Layer.mergeAll(
+    layerThreadLaunchBase,
+    ThreadIssueService.layer,
+    PeerMcpClient.layer.pipe(Layer.provideMerge(PeerLinks.layer)),
+  ).pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        registry,
+        layerTerminalManagerTest,
+        TextGeneration.layer.pipe(Layer.provide(ProviderInstallationGate.layer)),
+        ServerSecretStore.layer,
+        layerServerEnvironmentTest,
+        layerCheckpointStoreTest,
+        layerGitWorkflowTest,
+      ),
     ),
-  ),
-  Layer.provideMerge(
-    Layer.mergeAll(
-      ServerSettings.layerTest(),
-      layerTestProviderInstanceRegistry,
-      layerPlatformTest,
+    Layer.provideMerge(
+      Layer.mergeAll(
+        ServerSettings.layerTest(),
+        layerTestProviderInstanceRegistry,
+        layerPlatformTest,
+      ),
     ),
-  ),
-  Layer.provide(Layer.mergeAll(NodeCrypto.layer, NodeServices.layer, layerServerConfig)),
-);
+    Layer.provide(Layer.mergeAll(NodeCrypto.layer, NodeServices.layer, layerServerConfig)),
+  );
 
+const layerWorkflowAgentThreadsDependencies = workflowDependencies();
 const layerWorkflowAgentThreads = WorkflowAgentThreads.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -4490,6 +4493,49 @@ const layerWorkflowAgentThreads = WorkflowAgentThreads.layer.pipe(
 );
 
 it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => {
+  it.effect("a pinned workflow step refuses an exhausted model before launch", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const projectId = ProjectId.make("workflow-spent");
+      yield* projects.create({
+        commandId: CommandId.make("workflow-spent:create"),
+        projectId,
+        title: "Spent",
+        workspaceRoot: process.cwd(),
+      });
+      const failure = yield* Effect.gen(function* () {
+        const agents = yield* WorkflowAgents;
+        return yield* agents
+          .start({
+            key: "run/quota/0",
+            origin: { runId: "run", workflow: "quota", step: "fix" },
+            title: "quota: fix",
+            prompt: "Fix",
+            outputSchema: undefined,
+            model: modelSelection,
+            project: projectId,
+            environment: undefined,
+            thread: undefined,
+            issue: undefined,
+          })
+          .pipe(Effect.flip);
+      }).pipe(
+        Effect.provide(
+          WorkflowAgentThreads.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                workflowDependencies(
+                  ProviderRegistryMock.layer([ProviderRegistryMock.limitedCodex()]),
+                ),
+                Layer.succeed(WorkflowForge, unavailableForge),
+              ),
+            ),
+          ),
+        ),
+      );
+      assert.match(failure.reason, /usage limit/);
+    }),
+  );
   it.effect("collects a step's reply without reading the rest of its thread", () =>
     Effect.gen(function* () {
       const projects = yield* ProjectService.ProjectService;

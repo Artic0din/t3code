@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { usageProbeTime, usageReports } from "@t3tools/provider-core/server/usageLimits";
 import {
   MAX_QUOTA_EXCLUSIONS,
   type OrchestratorMcpQuotaIntent,
@@ -11,6 +12,7 @@ import {
   quotaPool,
   type QuotaObservation,
 } from "@t3tools/shared/usageLimits";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { linkedSnapshotHash } from "./linkedSnapshotHash.ts";
 
 type Exclusion = OrchestratorMcpQuotaIntent["exclusions"][number];
@@ -72,10 +74,18 @@ function addExclusion(pools: Map<string, Exclusion>, entry: Exclusion) {
   });
 }
 
-export function coalesceExclusions(exclusions: readonly Exclusion[]) {
+export function coalesceQuotaIntent(
+  intent: OrchestratorMcpQuotaIntent,
+): OrchestratorMcpQuotaIntent {
   const pools = new Map<string, Exclusion>();
-  for (const entry of exclusions) addExclusion(pools, entry);
-  return [...pools.values()];
+  for (const entry of intent.exclusions) addExclusion(pools, entry);
+  return {
+    ...intent,
+    exclusions: [...pools.values()],
+    alternatives: intent.alternatives.filter(
+      (pick, index, all) => all.findIndex((other) => modelSelectionsEqual(other, pick)) === index,
+    ),
+  };
 }
 
 export function exhaustedPools(
@@ -87,15 +97,12 @@ export function exhaustedPools(
   const exclusions = new Map<string, Exclusion>();
   for (const provider of providers) {
     const subscription = peerSubscription(provider, scope);
-    const account = quotaEvidence(
-      provider,
-      null,
-      now,
-      provider.driver === "opencode" ? undefined : observed?.(provider, null),
-    );
+    const accountHold = provider.driver === "opencode" ? undefined : observed?.(provider, null);
+    const account = quotaEvidence(provider, null, now, accountHold);
+    const checkedAt = Date.parse(provider.usageLimits?.checkedAt ?? "");
     for (const model of [null, ...scopes(provider)]) {
-      const evidence =
-        model === null ? account : quotaEvidence(provider, model, now, observed?.(provider, model));
+      const hold = model === null ? accountHold : observed?.(provider, model);
+      const evidence = model === null ? account : quotaEvidence(provider, model, now, hold);
       if (!evidence.resetAt && !evidence.estimatedRetryAt) continue;
       if (
         model !== null &&
@@ -106,7 +113,13 @@ export function exhaustedPools(
       addExclusion(exclusions, {
         driver: provider.driver,
         ...(subscription && { subscription }),
-        observedAt: now,
+        // A live refusal can be newer than the last usage probe.
+        observedAt:
+          (hold?.resetAt ?? 0) > now ||
+          (hold?.estimatedRetryAt ?? 0) > now ||
+          !(checkedAt >= 0 && checkedAt <= now)
+            ? now
+            : checkedAt,
         ...(model !== null && {
           pool: opaque(
             scope,
@@ -120,6 +133,20 @@ export function exhaustedPools(
     }
   }
   return [...exclusions.values()];
+}
+
+function confirmsRefill(
+  provider: ServerProvider,
+  model: string,
+  now: number,
+  exclusion: Exclusion,
+) {
+  if (exclusion.observedAt === undefined) return false;
+  // A token tick can advance checkedAt for the whole snapshot, including stale windows.
+  const checkedAt = Date.parse(usageProbeTime(provider, "workspace") ?? "");
+  if (!(checkedAt > exclusion.observedAt && checkedAt <= now)) return false;
+  const probe = usageReports(provider).find((report) => !report.partial);
+  return !!probe && quotaHeadroom(probe, model, now, exclusion.resetAt) > 0;
 }
 
 export function linkedEvidence(
@@ -148,12 +175,7 @@ export function linkedEvidence(
         subscription &&
         exclusion.subscription &&
         (exclusion.subscription !== subscription ||
-          (model !== null &&
-            now !== undefined &&
-            exclusion.observedAt !== undefined &&
-            Date.parse(provider.usageLimits?.checkedAt ?? "") > exclusion.observedAt &&
-            Date.parse(provider.usageLimits?.checkedAt ?? "") <= now &&
-            quotaHeadroom(provider, model, now) > 0))
+          (model !== null && now !== undefined && confirmsRefill(provider, model, now, exclusion)))
       )
         continue;
       resetAt = Math.max(resetAt, exclusion.resetAt ?? 0);

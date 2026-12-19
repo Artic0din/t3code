@@ -3602,50 +3602,50 @@ export const layer: Layer.Layer<
         return yield* Effect.gen(function* () {
           // Storage cleanup removes worktrees under the same lease. Only startup
           // holds it; the provider turn runs after it is released.
-          const { thread } = yield* projectionStore.getThreadRecords(input.threadId, []);
+          const { thread, runs, messages } = yield* projectionStore.getThreadRecords(
+            input.threadId,
+            input.launchSlot ? ["runs", "messages"] : [],
+            {
+              runIds: [input.runId],
+              messageRunIds: [input.runId],
+              messageRoles: ["user"],
+            },
+          );
           let admission;
-          if (input.launchSlot && isDelegatedAppThread(thread)) {
-            const { runs, messages } = yield* projectionStore.getThreadRecords(
-              input.threadId,
-              ["runs", "messages"],
-              {
-                runIds: [input.runId],
-                messageRunIds: [input.runId],
-                messageRoles: ["user"],
-              },
-            );
-            const run = runs[0];
-            if (
-              run?.status === "starting" &&
-              run.activeAttemptId !== null &&
-              messages.some(
-                (message) => message.id === run.userMessageId && message.createdBy === "agent",
-              )
-            ) {
-              admission = {
-                run,
-                ...(yield* launches.acquire(
-                  run.providerInstanceId,
-                  thread.delegatedFrom?.threadId ?? thread.lineage.parentThreadId ?? thread.id,
-                  run.activeAttemptId,
-                  input.launchSlot,
-                  run.modelSelection.model,
-                  thread.worktreePath === null ? undefined : path.resolve(thread.worktreePath),
-                  run.ordinal === 1 && thread.delegatedFrom?.quotaRoute?.sourceResetAt
-                    ? Date.parse(thread.delegatedFrom.quotaRoute.sourceResetAt)
-                    : undefined,
-                  thread.delegatedFrom?.quotaPolicy?.exclusions.length
-                    ? linkedEvidence(
-                        thread.delegatedFrom.quotaPolicy.exclusions,
-                        thread.delegatedFrom.threadId,
-                      )
-                    : undefined,
-                )),
-              };
-              if (admission.limitedUntil !== undefined) {
-                captureStartingRun(run);
-                return yield* failLimitedStart(run, admission.limitedUntil);
-              }
+          const run = runs?.[0];
+          const message = messages?.find((candidate) => candidate.id === run?.userMessageId);
+          if (
+            input.launchSlot &&
+            run?.status === "starting" &&
+            run.activeAttemptId !== null &&
+            message &&
+            ((message.createdBy === "agent" &&
+              (isDelegatedAppThread(thread) || run.ordinal === 1)) ||
+              (run.ordinal === 1 && (thread.workflowRun || message.scheduledTaskId)))
+          ) {
+            admission = {
+              run,
+              ...(yield* launches.acquire(
+                run.providerInstanceId,
+                thread.delegatedFrom?.threadId ?? thread.lineage.parentThreadId ?? thread.id,
+                run.activeAttemptId,
+                input.launchSlot,
+                run.modelSelection.model,
+                thread.worktreePath === null ? undefined : path.resolve(thread.worktreePath),
+                run.ordinal === 1 && thread.delegatedFrom?.quotaRoute?.sourceResetAt
+                  ? Date.parse(thread.delegatedFrom.quotaRoute.sourceResetAt)
+                  : undefined,
+                thread.delegatedFrom?.quotaPolicy?.exclusions.length
+                  ? linkedEvidence(
+                      thread.delegatedFrom.quotaPolicy.exclusions,
+                      thread.delegatedFrom.threadId,
+                    )
+                  : undefined,
+              )),
+            };
+            if (admission.limitedUntil !== undefined) {
+              captureStartingRun(run);
+              return yield* failLimitedStart(run, admission.limitedUntil);
             }
           }
           const cwd =
