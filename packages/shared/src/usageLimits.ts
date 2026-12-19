@@ -234,7 +234,18 @@ export function quotaEvidence(
 export type QuotaObservation = (
   provider: ServerProvider,
   model: string | null,
+  now?: number,
 ) => QuotaEvidence | undefined;
+
+export function quotaHeadroom(provider: ServerProvider, model: string, now: number) {
+  const active = modelUsageWindows(provider, model).filter(
+    (window) => (resetMillis(window) ?? Infinity) > now,
+  );
+  if (!active.length || provider.usageLimits?.unavailable || provider.usageLimits?.needsUsageAccess)
+    return 0;
+  const left = Math.min(...active.map((window) => 100 - window.usedPercent));
+  return Number.isFinite(left) && left > 0 && left <= 100 ? left : 0;
+}
 
 export function selectQuotaTarget(
   input: AccountChoiceInput & {
@@ -255,7 +266,7 @@ export function selectQuotaTarget(
     source,
     selection.model,
     now,
-    input.failure ?? observed?.(source, selection.model),
+    input.failure ?? observed?.(source, selection.model, now),
   );
   if (!evidence.resetAt && !evidence.estimatedRetryAt && !input.failure)
     return { kind: "use", selection };
@@ -273,9 +284,9 @@ export function selectQuotaTarget(
       input.excludedInstances?.has(entry.instanceId) ||
       !entry.enabled ||
       !entry.installed ||
-      entry.auth.status !== "authenticated" ||
+      entry.auth.status === "unauthenticated" ||
+      (reason === "equivalent" && entry.auth.status !== "authenticated") ||
       !isProviderAvailable(entry) ||
-      entry.usageLimits?.unavailable ||
       (settings &&
         !resolveProjectProviderInstanceEnabled(
           settings,
@@ -300,16 +311,11 @@ export function selectQuotaTarget(
       })
     )
       return;
-    const windows = modelUsageWindows(entry, model);
-    if (
-      !windows.length ||
-      windows.some((w) => !Number.isFinite(w.usedPercent) || (resetMillis(w) ?? Infinity) <= now)
-    )
-      return;
-    const blocked = quotaEvidence(entry, model, now, observed?.(entry, model));
+    const left = quotaHeadroom(entry, model, now);
+    if (reason === "equivalent" && !left) return;
+    const blocked = quotaEvidence(entry, model, now, observed?.(entry, model, now));
     if (blocked.resetAt || blocked.estimatedRetryAt || exhaustedUsageWindow(entry, now, model))
       return;
-    const left = Math.min(...windows.map(remainingPercent));
     candidates.push({ selection: candidate, reason, left });
   };
   if (input.configured) consider(input.configured, "configured");

@@ -43,6 +43,7 @@ import {
   OrchestrationV2CreationSource,
   OrchestrationV2DelegatedFrom,
   QuotaRoute,
+  MAX_QUOTA_EXCLUSIONS,
   QuotaExclusions,
   OrchestrationV2FileOperation,
   OrchestrationV2RunStatus,
@@ -54,7 +55,7 @@ import {
   ProviderOptionSelections,
   ProviderOptionSelectionValue,
 } from "./model.ts";
-import { ModelSelection } from "./modelSelection.ts";
+import { ModelSelection, MAX_QUOTA_ALTERNATIVES, QuotaAlternatives } from "./modelSelection.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 
 const OrchestratorMcpPrompt = TrimmedNonEmptyString.check(Schema.isMaxLength(120_000));
@@ -172,19 +173,44 @@ export const OrchestratorMcpTaskRole = Schema.Literals([
 ]);
 export type OrchestratorMcpTaskRole = typeof OrchestratorMcpTaskRole.Type;
 
-export const OrchestratorMcpQuotaIntent = Schema.Struct({
-  instance: Schema.optional(ProviderInstanceId),
-  driver: Schema.optional(ProviderDriverKind),
-  model: Schema.optional(TrimmedNonEmptyString),
-  role: Schema.optional(OrchestratorMcpTaskRole),
-  parentDriver: Schema.optional(ProviderDriverKind),
-  parentFamily: Schema.String,
-  independent: Schema.Boolean,
-  equivalent: Schema.Boolean,
-  configured: Schema.optional(ModelSelection),
-  alternatives: Schema.Array(ModelSelection),
-  exclusions: QuotaExclusions,
-});
+// Reject oversized collections before the codecs walk options or individual exclusions.
+export function withinQuotaBudget(input: unknown) {
+  if (
+    !input ||
+    typeof input !== "object" ||
+    !("alternatives" in input) ||
+    !Array.isArray(input.alternatives) ||
+    input.alternatives.length > MAX_QUOTA_ALTERNATIVES ||
+    !("exclusions" in input) ||
+    !Array.isArray(input.exclusions) ||
+    input.exclusions.length > MAX_QUOTA_EXCLUSIONS
+  )
+    return false;
+  try {
+    return JSON.stringify(input).length <= 65_536;
+  } catch {
+    return false;
+  }
+}
+export const OrchestratorMcpQuotaIntent = Schema.Unknown.check(
+  Schema.makeFilter(withinQuotaBudget),
+).pipe(
+  Schema.decodeTo(
+    Schema.Struct({
+      instance: Schema.optional(ProviderInstanceId),
+      driver: Schema.optional(ProviderDriverKind),
+      model: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(512))),
+      role: Schema.optional(OrchestratorMcpTaskRole),
+      parentDriver: Schema.optional(ProviderDriverKind),
+      parentFamily: Schema.String.check(Schema.isMaxLength(128)),
+      independent: Schema.Boolean,
+      equivalent: Schema.Boolean,
+      configured: Schema.optional(ModelSelection),
+      alternatives: QuotaAlternatives,
+      exclusions: QuotaExclusions,
+    }),
+  ),
+);
 export type OrchestratorMcpQuotaIntent = typeof OrchestratorMcpQuotaIntent.Type;
 
 export const OrchestratorMcpDelegatedTaskStatus = Schema.Literals([

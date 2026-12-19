@@ -10,7 +10,9 @@ import {
   OrchestratorMcpCapabilitiesInput,
   OrchestratorMcpCapabilitiesResult,
   OrchestratorMcpFailure,
-  type OrchestratorMcpQuotaIntent,
+  OrchestratorMcpQuotaIntent,
+  MAX_QUOTA_ALTERNATIVES,
+  withinQuotaBudget,
   type OrchestratorMcpDelegateTaskInput,
   type OrchestratorMcpTaskCancelResult,
   type OrchestratorMcpThreadRun,
@@ -29,7 +31,7 @@ import { derive } from "@t3tools/provider-core/server/IdAllocator";
 import { quotaModel } from "@t3tools/shared/usageLimits";
 import { DelegateLaunches } from "../orchestration-v2/DelegateLaunches.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
-import { exhaustedPools, modelFamily } from "./quotaRouting.ts";
+import { exhaustedPools, modelFamily, legacyTargetBlocked } from "./quotaRouting.ts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -38,6 +40,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -167,6 +170,8 @@ const isFinal = (error: OrchestratorMcpFailure) =>
   error.code === "capability_denied" ||
   error.code === "thread_not_found" ||
   error.code === "run_not_found";
+
+const isQuotaIntent = Schema.is(OrchestratorMcpQuotaIntent);
 
 const make = Effect.gen(function* () {
   const followRetry = yield* FollowRetrySchedule;
@@ -360,6 +365,20 @@ const make = Effect.gen(function* () {
         );
       const configured = settings?.fallbackModelSelection;
       const alternatives = input.role ? (settings?.delegateRoleAlternatives[input.role] ?? []) : [];
+      const invalidQuota = new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: "The delegation quota policy exceeds the supported limits.",
+      });
+      if (!excluded || alternatives.length > MAX_QUOTA_ALTERNATIVES) return yield* invalidQuota;
+      if (
+        target.model === undefined &&
+        target.driverKind &&
+        target.driverKind !== parentProvider?.driver
+      )
+        return yield* new OrchestratorMcpFailure({
+          code: "target_required",
+          message: "Pass target.model from orchestrator_capabilities with this environmentId.",
+        });
       const quotaIntent = {
         instance: target.providerInstanceId,
         driver: target.driverKind,
@@ -375,7 +394,31 @@ const make = Effect.gen(function* () {
         alternatives: alternatives.filter(allowed),
         exclusions: excluded,
       } satisfies OrchestratorMcpQuotaIntent;
-      if (!negotiated && (excluded.length > 0 || quotaIntent.independent))
+      if (negotiated && (!withinQuotaBudget(quotaIntent) || !isQuotaIntent(quotaIntent)))
+        return yield* invalidQuota;
+      // Instance IDs belong to the destination. A matching local name is not proof of its driver.
+      const requestedDriver =
+        !negotiated && excluded.length && !target.driverKind
+          ? (yield* forwarding.call(
+              scope,
+              RemoteCapabilitiesTool,
+              target.environmentId,
+              {},
+            )).providers.find(
+              (p) => p.providerInstanceId === (target.providerInstanceId ?? inherited.instanceId),
+            )?.driverKind
+          : target.driverKind;
+      if (
+        !negotiated &&
+        (quotaIntent.independent ||
+          legacyTargetBlocked(
+            excluded,
+            providers,
+            scope.thread.threadId,
+            requestedDriver,
+            target.model ?? inherited.model,
+          ))
+      )
         return yield* new OrchestratorMcpFailure({
           code: "provider_unavailable",
           message:

@@ -495,6 +495,16 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const target = PeerForwarding.remoteTarget(scope, environmentId);
         if (target === undefined) return yield* here(params);
+        // Only RemoteDelegation may attach a policy to a call leaving this server.
+        if (
+          name === "t3_thread_launch" &&
+          Predicate.hasProperty(params, "delegatedFrom") &&
+          Predicate.hasProperty(params.delegatedFrom, "quotaIntent")
+        )
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "Quota routing requires a matching linked delegation.",
+          });
         if (scope.linkedEnvironments === false) return yield* PeerForwarding.linkedEnvironmentsOff;
         yield* (remote as RemoteCheck<typeof params>)(params);
         if (Option.isNone(forwarding)) return yield* linksUnavailable;

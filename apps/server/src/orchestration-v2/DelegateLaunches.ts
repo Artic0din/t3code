@@ -395,7 +395,7 @@ function observedQuota(account: Account, model: string | undefined): QuotaEviden
 
 function jobQuota(job: Job, now: number) {
   const here = observedQuota(job.account, job.model);
-  const remote = job.provider && job.sourceQuota?.(job.provider, job.model ?? null);
+  const remote = job.provider && job.sourceQuota?.(job.provider, job.model ?? null, now);
   const evidence = remote
     ? {
         resetAt: Math.max(here.resetAt ?? 0, remote.resetAt ?? 0),

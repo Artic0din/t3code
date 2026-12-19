@@ -1,7 +1,12 @@
-import type { OrchestratorMcpQuotaIntent, ServerProvider } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import {
+  MAX_QUOTA_EXCLUSIONS,
+  type OrchestratorMcpQuotaIntent,
+  type ServerProvider,
+} from "@t3tools/contracts";
 import {
   quotaEvidence,
-  quotaIdentity,
+  quotaHeadroom,
   quotaModel,
   quotaPool,
   type QuotaObservation,
@@ -36,16 +41,52 @@ function opaque(scope: string, ...parts: unknown[]) {
   return linkedSnapshotHash(JSON.stringify(["quota-v1", scope, ...parts]));
 }
 
+const opaqueWorkspaceId = Schema.is(Schema.String.check(Schema.isUUID(4)));
+
+// Codex account IDs and Claude organization IDs identify subscription workspaces.
+// A profile, email or API key fingerprint cannot prove two subscriptions differ.
+function peerSubscription(provider: ServerProvider, scope: string) {
+  const { workspaceId } = provider.auth;
+  if (
+    (provider.driver === "codex" || provider.driver === "claudeAgent") &&
+    opaqueWorkspaceId(workspaceId)
+  )
+    return opaque(scope, provider.driver, "workspace", workspaceId.toLowerCase());
+  return undefined;
+}
+
+function addExclusion(pools: Map<string, Exclusion>, entry: Exclusion) {
+  const key = [entry.driver, entry.pool, entry.subscription].join(":");
+  const previous = pools.get(key);
+  if (!previous) {
+    pools.set(key, entry);
+    return;
+  }
+  pools.set(key, {
+    ...entry,
+    ...((previous.resetAt ?? 0) > (entry.resetAt ?? 0) && { resetAt: previous.resetAt }),
+    ...((previous.estimatedRetryAt ?? 0) > (entry.estimatedRetryAt ?? 0) && {
+      estimatedRetryAt: previous.estimatedRetryAt,
+    }),
+    observedAt: Math.max(previous.observedAt ?? 0, entry.observedAt ?? 0),
+  });
+}
+
+export function coalesceExclusions(exclusions: readonly Exclusion[]) {
+  const pools = new Map<string, Exclusion>();
+  for (const entry of exclusions) addExclusion(pools, entry);
+  return [...pools.values()];
+}
+
 export function exhaustedPools(
   providers: readonly ServerProvider[],
   scope: string,
   now: number,
   observed?: QuotaObservation,
 ) {
-  const exclusions: Exclusion[] = [];
+  const exclusions = new Map<string, Exclusion>();
   for (const provider of providers) {
-    const identity = quotaIdentity(provider);
-    const subscription = identity && opaque(scope, provider.driver, identity);
+    const subscription = peerSubscription(provider, scope);
     const account = quotaEvidence(
       provider,
       null,
@@ -62,9 +103,10 @@ export function exhaustedPools(
         (account.estimatedRetryAt ?? 0) >= (evidence.estimatedRetryAt ?? 0)
       )
         continue;
-      exclusions.push({
+      addExclusion(exclusions, {
         driver: provider.driver,
-        ...(identity && subscription && { identity: identity[0], subscription }),
+        ...(subscription && { subscription }),
+        observedAt: now,
         ...(model !== null && {
           pool: opaque(
             scope,
@@ -74,9 +116,10 @@ export function exhaustedPools(
         }),
         ...evidence,
       });
+      if (exclusions.size > MAX_QUOTA_EXCLUSIONS) return undefined;
     }
   }
-  return exclusions;
+  return [...exclusions.values()];
 }
 
 export function linkedEvidence(
@@ -84,9 +127,8 @@ export function linkedEvidence(
   scope: string,
   local?: QuotaObservation,
 ): QuotaObservation {
-  return (provider, model) => {
-    const identity = quotaIdentity(provider);
-    const subscription = identity && opaque(scope, provider.driver, identity);
+  return (provider, model, now) => {
+    const subscription = peerSubscription(provider, scope);
     const here = local?.(provider, model);
     let resetAt = here?.resetAt ?? 0;
     let estimatedRetryAt = here?.estimatedRetryAt ?? 0;
@@ -103,10 +145,15 @@ export function linkedEvidence(
       )
         continue;
       if (
-        identity &&
-        exclusion.identity === identity[0] &&
+        subscription &&
         exclusion.subscription &&
-        exclusion.subscription !== subscription
+        (exclusion.subscription !== subscription ||
+          (model !== null &&
+            now !== undefined &&
+            exclusion.observedAt !== undefined &&
+            Date.parse(provider.usageLimits?.checkedAt ?? "") > exclusion.observedAt &&
+            Date.parse(provider.usageLimits?.checkedAt ?? "") <= now &&
+            quotaHeadroom(provider, model, now) > 0))
       )
         continue;
       resetAt = Math.max(resetAt, exclusion.resetAt ?? 0);
@@ -114,4 +161,26 @@ export function linkedEvidence(
     }
     return { resetAt, estimatedRetryAt };
   };
+}
+
+export function legacyTargetBlocked(
+  exclusions: readonly Exclusion[],
+  providers: readonly ServerProvider[],
+  scope: string,
+  driver: string | undefined,
+  model: string,
+) {
+  if (!driver) return exclusions.length > 0;
+  const matching = providers.filter((p) => p.driver === driver);
+  return exclusions.some(
+    (entry) =>
+      entry.driver === driver &&
+      (!entry.pool ||
+        matching.some(
+          (provider) =>
+            entry.pool === opaque(scope, driver, quotaPool(provider, model)) ||
+            (driver === "opencode" &&
+              entry.pool === opaque(scope, driver, quotaModel(provider, model))),
+        )),
+  );
 }

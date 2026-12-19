@@ -41,7 +41,7 @@ import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as DateTime from "effect/DateTime";
 import { selectQuotaTarget, quotaModel } from "@t3tools/shared/usageLimits";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
-import { linkedEvidence } from "../../../peer/quotaRouting.ts";
+import { linkedEvidence, coalesceExclusions } from "../../../peer/quotaRouting.ts";
 import { DelegateLaunches } from "../../../orchestration-v2/DelegateLaunches.ts";
 import {
   resolveProjectFileBackedSetting,
@@ -329,7 +329,8 @@ const launchesThread = McpToolAccess.startsThreads(
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const context = yield* readCaller();
       const { caller } = context;
-      const intent = input.delegatedFrom?.quotaIntent;
+      const policy = input.delegatedFrom?.quotaIntent;
+      const intent = policy && { ...policy, exclusions: coalesceExclusions(policy.exclusions) };
       const sender = scope.client?.senderThread;
       if (
         intent &&

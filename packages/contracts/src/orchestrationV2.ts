@@ -145,16 +145,19 @@ export const linkOriginIsFenced = (origin: OrchestrationV2LinkOrigin) =>
 /** Whether a thread arrived here through a move from a linked environment. */
 export const isMovedThreadId = (threadId: string) => threadId.startsWith("thread:import:");
 
+export const MAX_QUOTA_EXCLUSIONS = 128;
+const QuotaDigest = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/));
+const QuotaTimestamp = NonNegativeInt.check(Schema.isLessThanOrEqualTo(253402300799999));
 export const QuotaExclusions = Schema.Array(
   Schema.Struct({
     driver: ProviderDriverKind,
-    identity: Schema.optional(Schema.Literals(["email", "profile", "credential"])),
-    subscription: Schema.optional(Schema.String),
-    pool: Schema.optional(Schema.String),
-    resetAt: Schema.optional(NonNegativeInt),
-    estimatedRetryAt: Schema.optional(NonNegativeInt),
+    subscription: Schema.optional(QuotaDigest),
+    pool: Schema.optional(QuotaDigest),
+    observedAt: Schema.optional(QuotaTimestamp),
+    resetAt: Schema.optional(QuotaTimestamp),
+    estimatedRetryAt: Schema.optional(QuotaTimestamp),
   }),
-);
+).check(Schema.isMaxLength(MAX_QUOTA_EXCLUSIONS));
 export const QuotaRoute = Schema.Struct({
   reason: Schema.Literals(["configured", "role", "equivalent", "usage_limit"]),
   sourceResetAt: Schema.optional(IsoDateTime),

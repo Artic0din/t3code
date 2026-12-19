@@ -43,7 +43,7 @@ import {
   DEFAULT_TEXT_GENERATION_REASONING_EFFORT,
   ProviderOptionSelections,
 } from "./model.ts";
-import { ModelSelection } from "./modelSelection.ts";
+import { ModelSelection, QuotaAlternatives } from "./modelSelection.ts";
 import { ProjectScript, type ProjectMutation } from "./project.ts";
 import { DEFAULT_RUNTIME_MODE, RuntimeMode } from "./providerPolicy.ts";
 import { BrowserProfile, BrowserProfileId, DEFAULT_BROWSER_PROFILE_ID } from "./browserProfile.ts";
@@ -1552,7 +1552,7 @@ export const ServerSettings = Schema.Struct({
   fallbackModelSelection: Schema.NullOr(ModelSelection).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
-  delegateRoleAlternatives: Schema.Record(Schema.String, Schema.Array(ModelSelection)).pipe(
+  delegateRoleAlternatives: Schema.Record(Schema.String, QuotaAlternatives).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
   fallbackToAvailableAccounts: Schema.Boolean.pipe(
@@ -2359,9 +2359,7 @@ export const ServerSettingsPatch = Schema.Struct({
   defaultModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   defaultRuntimeMode: Schema.optionalKey(RuntimeMode),
   fallbackModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
-  delegateRoleAlternatives: Schema.optionalKey(
-    Schema.Record(Schema.String, Schema.Array(ModelSelection)),
-  ),
+  delegateRoleAlternatives: Schema.optionalKey(Schema.Record(Schema.String, QuotaAlternatives)),
   fallbackToAvailableAccounts: Schema.optionalKey(Schema.Boolean),
   /** Replaces each project's override set; null removes it. Omitted providerInstances retains its stored value. */
   projectSettingsOverrides: Schema.optionalKey(

@@ -93,23 +93,52 @@ describe("new thread model fallback", () => {
   });
   it("ranks active headroom without treating expired or unknown windows as capacity", () => {
     const expired = { ...window, usedPercent: 100, resetsAt: "2026-09-03T12:00:00Z" };
+    const spare = { instanceId: fallback.instanceId, model: selection.model };
     const decide = (windows: NonNullable<ServerProvider["usageLimits"]>["windows"]) =>
       selectQuotaTarget({
         now,
         selection,
-        configured: fallback,
+        equivalent: true,
         providers: [
           limited,
-          { ...available, usageLimits: { checkedAt: limited.checkedAt, windows } },
+          {
+            ...available,
+            driver: limited.driver,
+            models: [{ slug: selection.model, name: "GPT", isCustom: false, capabilities: null }],
+            usageLimits: { checkedAt: limited.checkedAt, windows },
+          },
         ],
       });
     expect(decide([expired, { ...window, id: "seven_day" }])).toMatchObject({
       kind: "replace",
-      selection: fallback,
+      selection: spare,
     });
     expect(decide([expired]).kind).toBe("refuse");
     expect(decide([{ ...expired, usedPercent: 0 }]).kind).toBe("refuse");
     expect(decide([{ ...window, usedPercent: Number.NaN }]).kind).toBe("refuse");
+  });
+  it("keeps an approved fallback without a current usage report", () => {
+    for (const usageLimits of [
+      undefined,
+      {
+        checkedAt: limited.checkedAt,
+        windows: [],
+        unavailable: { reason: "unsupported" as const },
+      },
+      {
+        checkedAt: limited.checkedAt,
+        windows: [{ ...window, usedPercent: 100, resetsAt: limited.checkedAt }],
+      },
+    ]) {
+      expect(
+        selectQuotaTarget({
+          selection,
+          now,
+          configured: fallback,
+          providers: [limited, { ...available, auth: { status: "unknown" }, usageLimits }],
+        }),
+      ).toEqual({ kind: "replace", reason: "configured", selection: fallback });
+    }
   });
   it("keeps a confirmed block after a different window's estimate expires", () => {
     const choice = selectQuotaTarget({

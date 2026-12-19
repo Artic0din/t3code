@@ -237,8 +237,8 @@ const boxProjects: ReadonlyArray<Project> = [
   },
 ];
 
-const serveBox = (thread: BoxThread) => {
-  return servePeer(box, boxToolkitLayer(thread));
+const serveBox = (thread: BoxThread, withCodex = false) => {
+  return servePeer(box, boxToolkitLayer(thread, withCodex));
 };
 
 const boxRunId = RunId.make("run:box");
@@ -247,7 +247,7 @@ const boxQueuedRunId = RunId.make("run:box-queued");
 const boxWakeRunId = RunId.make("run:box-wake");
 const continuationOf = (runId: RunId) => RunId.make(`${runId}:restarted`);
 
-const boxToolkitLayer = (thread: BoxThread) => {
+const boxToolkitLayer = (thread: BoxThread, withCodex: boolean) => {
   const runId = boxRunId;
   const interrupts = new Set<string>();
   const shellOf = (threadId: ThreadId) =>
@@ -790,8 +790,16 @@ const boxToolkitLayer = (thread: BoxThread) => {
         ),
       ),
     ),
-    Layer.provide(ProviderRegistryMock.layer([boxClaude])),
-    Layer.provide(ProviderAdapterRegistry.layerFromAdapters([boxClaudeAdapter])),
+    Layer.provide(
+      ProviderRegistryMock.layer(
+        withCodex ? [boxClaude, { ...boxClaude, driver, instanceId, models: [] }] : [boxClaude],
+      ),
+    ),
+    Layer.provide(
+      ProviderAdapterRegistry.layerFromAdapters(
+        withCodex ? [boxClaudeAdapter, adapter] : [boxClaudeAdapter],
+      ),
+    ),
     Layer.provide(
       Layer.effect(
         ProjectService.ProjectService,
@@ -871,6 +879,7 @@ const makeLaptop = (
   kept?: Context.Context<Layer.Success<ReturnType<typeof layerLinkingEnvironment>>>,
   /** Runs as each follow attempt here starts, on its follower's fiber. */
   beforeFollow: Effect.Effect<void, Orchestrator.OrchestratorV2Error> = Effect.void,
+  providers: readonly ServerProvider[] = [],
 ) =>
   Effect.gen(function* () {
     const linking = kept ?? (yield* layerLinkingEnvironment(laptop).pipe(Layer.build));
@@ -935,6 +944,7 @@ const makeLaptop = (
               }),
             ),
           ),
+          Layer.provide(ProviderRegistryMock.layer(providers)),
           Layer.provideMerge(PeerForwarding.layer),
           Layer.provide(
             Layer.effect(
@@ -1193,18 +1203,20 @@ const captureThreadReads = (
 };
 
 const setupDelegation = (options?: {
+  readonly withCodex?: boolean;
+  readonly providers?: readonly ServerProvider[];
   readonly access?: AuthMcpClientAccess;
   readonly parentModelSelection?: ModelSelection;
   readonly startRemote?: boolean;
 }) =>
   Effect.gen(function* () {
     const thread = yield* makeBoxThread;
-    const b = yield* serveBox(thread);
+    const b = yield* serveBox(thread, options?.withCodex);
     const offers = yield* SubscriptionRef.make<
       ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
     >([]);
     const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
-    const a = yield* makeLaptop(database, offers);
+    const a = yield* makeLaptop(database, offers, undefined, Effect.void, options?.providers);
     if (options?.startRemote) yield* a.remote.start();
     yield* linkTo(a.links, b, options?.access ?? "full-access");
     yield* seedParent(a, options?.parentModelSelection);
@@ -1489,6 +1501,15 @@ it.effect("an older peer cannot substitute an independent reviewer", () =>
 );
 
 it("rejects unbounded peer policy before a launch can retain it", () => {
+  const ids = Array.from({ length: 129 }, (_, i) => "provider-" + i + "/model");
+  const crowded = {
+    ...boxClaude,
+    driver: ProviderDriverKind.make("opencode"),
+    models: ids.map((slug) => ({ ...boxClaude.models[0]!, slug })),
+  };
+  expect(
+    exhaustedPools([crowded], "task", 0, (_, model) => (model ? { resetAt: 1 } : undefined)),
+  ).toBeUndefined();
   const decode = Schema.decodeUnknownOption(OrchestratorMcpQuotaIntent);
   const exclusion = { driver: "codex", resetAt: 1, pool: "a".repeat(64) };
   const pick = { instanceId: "codex", model: "model" };
@@ -1529,7 +1550,7 @@ it("excludes a shared or ambiguous subscription only in its spent pool without f
       ],
     },
   };
-  const exclusions = exhaustedPools([source], "task", Date.parse("2026-01-02T00:00:00Z"));
+  const exclusions = exhaustedPools([source], "task", Date.parse("2026-01-02T00:00:00Z"))!;
   expect(exclusions).toHaveLength(1);
   expect(exclusions[0]).not.toHaveProperty("subscription");
   const now = Date.parse("2026-01-02T00:00:00Z");
@@ -1556,12 +1577,32 @@ it("excludes a shared or ambiguous subscription only in its spent pool without f
     ...source,
     auth: { ...source.auth, workspaceId: "df52619c-931b-4761-aeff-3195138a2156" },
   };
-  const pools = exhaustedPools([identified], "task", now);
+  const pools = exhaustedPools([identified], "task", now)!;
   expect(JSON.stringify(pools)).not.toContain(identified.auth.workspaceId);
   const check = linkedEvidence(pools, "task");
   expect(check(identified, model)?.resetAt).toBe(reset);
   expect(check(ambiguous, model)?.resetAt).toBe(reset);
   expect(check(separate, model)?.resetAt).toBe(0);
+  const refreshed = {
+    ...identified,
+    usageLimits: {
+      checkedAt: "2026-01-02T00:00:01Z",
+      windows: [{ ...identified.usageLimits.windows[0]!, usedPercent: 15 }],
+    },
+  };
+  expect(check(refreshed, model, now + 2000)?.resetAt).toBe(0);
+  expect(check(refreshed, model, reset)?.resetAt).toBe(reset);
+  expect(
+    check(
+      {
+        ...refreshed,
+        usageLimits: { ...refreshed.usageLimits, unavailable: { reason: "probeFailed" } },
+      },
+      model,
+      now + 2000,
+    )?.resetAt,
+  ).toBe(reset);
+  expect(read(refreshed, model, now + 2000)?.resetAt).toBe(reset);
 });
 
 it("keeps linked Go, provider and per-model budgets separate across different catalogues", () => {
@@ -1585,12 +1626,63 @@ it("keeps linked Go, provider and per-model budgets separate across different ca
       ],
     },
   };
-  const read = linkedEvidence(exhaustedPools([source], "task", Date.parse(checkedAt)), "task");
+  const read = linkedEvidence(exhaustedPools([source], "task", Date.parse(checkedAt))!, "task");
   for (const model of ["opencode-go/other", "opencode/limited", "custom/other"])
     expect(read(source, model)?.resetAt, model).toBe(Date.parse(window.resetsAt));
   for (const model of ["opencode/other", "anthropic/claude"])
     expect(read(source, model)?.resetAt, model).toBe(0);
 });
+
+it.effect(
+  "legacy links refuse only affected targets and negotiated driver changes need a model",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { a, b, thread } = yield* setupDelegation({
+          withCodex: true,
+          providers: [
+            { ...boxClaude, driver: ProviderDriverKind.make("codex"), instanceId },
+            {
+              ...boxClaude,
+              usageLimits: {
+                checkedAt: "2026-01-01T00:00:00Z",
+                windows: [
+                  {
+                    id: "five_hour",
+                    label: "Session",
+                    kind: "session",
+                    usedPercent: 100,
+                    resetsAt: "2099-01-01T00:00:00Z",
+                  },
+                ],
+              },
+            },
+          ],
+        });
+        const delegate = (target: Record<string, unknown>) =>
+          a.call("delegate_task", {
+            task: "Run the suite.",
+            target: { environmentId: box.environmentId, ...target },
+          });
+        expect(
+          (yield* delegate({ driverKind: "claudeAgent", model: "claude-sonnet-4-6" })).isError,
+        ).toBe(true);
+        expect(
+          (yield* delegate({ providerInstanceId: "ambiguous", model: "gpt-5.4" })).isError,
+        ).toBe(true);
+        expect(
+          (yield* delegate({ providerInstanceId: instanceId, model: "gpt-5.4" })).isError,
+        ).toBe(false);
+        yield* Ref.set(
+          b.descriptor,
+          descriptorOf("environment-box", "Box", { delegateQuotaRouting: true }),
+        );
+        const missing = yield* delegate({ driverKind: "claudeAgent" });
+        expect(JSON.stringify(missing.content)).toContain("target_required");
+        expect((yield* Ref.get(thread.launchedWith))?.modelSelection.instanceId).toBe(instanceId);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
 
 it.effect("a task naming another driver there never runs its model on the parent's instance", () =>
   Effect.scoped(
