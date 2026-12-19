@@ -5575,10 +5575,26 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
     "settled",
     "replacement",
     "account-switch",
+    "expired-switch",
   ] as const)("guards a scheduled usage-limit continuation against %s", (scenario) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const events = yield* EventSink.EventSinkV2;
+      const switching = [
+        "stop",
+        "settled",
+        "archive",
+        "replacement",
+        "account-switch",
+        "expired-switch",
+      ].includes(scenario);
+      if (switching) {
+        const settings = yield* ServerSettings.ServerSettingsService;
+        yield* settings.updateSettings({ fallbackToAvailableAccounts: true });
+        yield* Effect.addFinalizer(() =>
+          settings.updateSettings({ fallbackToAvailableAccounts: false }).pipe(Effect.ignore),
+        );
+      }
       const threadId = ThreadId.make(`recovery:${scenario}`);
       const projectId = ProjectId.make(`recovery:project:${scenario}`);
       yield* seedProject({
@@ -5625,7 +5641,12 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
             type: "run.updated",
             threadId,
             occurredAt: now,
-            payload: { ...run, status: "failed", completedAt: now },
+            payload: {
+              ...run,
+              status: "failed",
+              completedAt: now,
+              ...(switching && { quotaRecoveryPending: true }),
+            },
           },
           {
             id: EventId.make(`recovery:error:${scenario}`),
@@ -5780,13 +5801,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           Date.parse(resetAt),
         );
       }
-      yield* TestClock.adjust("1 minute");
-      const resume = limitRecoveryCommand(
-        armedShell,
-        true,
-        DateTime.toEpochMillis(yield* DateTime.now),
-      );
-      assert.isNotNull(resume);
+      if (scenario === "expired-switch") yield* TestClock.adjust("1 minute");
       if (scenario === "archive") {
         yield* orchestrator.dispatch({
           type: "thread.archive",
@@ -5808,7 +5823,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           threadId,
         });
       }
-      if (["stop", "settled", "archive", "replacement", "account-switch"].includes(scenario)) {
+      if (switching) {
         const switchId = CommandId.make(`account-switch:${scenario}`);
         const result = yield* orchestrator
           .dispatch({
@@ -5839,11 +5854,18 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         assert.equal(result._tag, switched ? "Success" : "Failure");
         assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, switched ? 2 : 1);
       }
+      if (scenario !== "expired-switch") yield* TestClock.adjust("1 minute");
+      const resume = limitRecoveryCommand(
+        armedShell,
+        true,
+        DateTime.toEpochMillis(yield* DateTime.now),
+      );
+      assert.isNotNull(resume);
       const before = yield* orchestrator.getThreadProjection(threadId);
       yield* orchestrator.dispatch(resume!);
       yield* orchestrator.dispatch(resume!);
       const after = yield* orchestrator.getThreadProjection(threadId);
-      const resumes = ["resume", "auto-settle", "replacement"].includes(scenario);
+      const resumes = ["resume", "auto-settle", "replacement", "expired-switch"].includes(scenario);
       assert.lengthOf(after.runs, before.runs.length + (resumes ? 1 : 0));
       if (resumes) {
         assert.equal(after.runs.at(-1)?.status, "starting");

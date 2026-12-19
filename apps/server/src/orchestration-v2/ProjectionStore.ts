@@ -932,6 +932,10 @@ export interface ProjectionStoreV2Shape {
     /** Also returns limits hit since then whose window has not reset, to move to another account. */
     readonly switchAccountsSince?: DateTime.Utc;
   }) => Effect.Effect<ReadonlyArray<LimitRecoveryRow>, ProjectionStoreV2Error>;
+  readonly getPendingQuotaRecoveries: () => Effect.Effect<
+    ReadonlyArray<{ readonly threadId: ThreadId; readonly runId: RunId }>,
+    ProjectionStoreV2Error
+  >;
   /** Epoch ms of the next armed reset or snooze end after `now`, when a waiting thread becomes a candidate. */
   readonly getLimitRecoveryWakeAt: (
     now: DateTime.Utc,
@@ -6833,6 +6837,27 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           });
         }
         return candidates;
+      },
+      Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+    );
+
+    // A stop, edit or replacement can remove a claim from the candidate set before a restart.
+    const getPendingQuotaRecoveries = Effect.fn("ProjectionStore.getPendingQuotaRecoveries")(
+      function* () {
+        const rows = yield* sql<{ readonly thread_id: string; readonly run_id: string }>`
+          SELECT DISTINCT r.thread_id, r.run_id
+          FROM orchestration_v2_projection_turn_items failure
+          CROSS JOIN orchestration_v2_projection_runs r ON r.run_id = failure.run_id
+          WHERE failure.type = 'error' AND failure.status = 'failed'
+            AND CASE WHEN json_valid(failure.payload_json) THEN
+              json_extract(failure.payload_json, '$.failure.class') = 'usage_limit'
+              ELSE 0 END
+            AND r.status = 'failed' AND json_extract(r.payload_json, '$.quotaRecoveryPending') = 1
+        `;
+        return rows.map((row) => ({
+          threadId: ThreadId.make(row.thread_id),
+          runId: RunId.make(row.run_id),
+        }));
       },
       Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
     );
@@ -13596,6 +13621,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getPlan: readOnReader(getPlan),
       getProviderControlContext: readOnReader(getProviderControlContext),
       getLimitRecoveryCandidates: readOnReader(getLimitRecoveryCandidates),
+      getPendingQuotaRecoveries: readOnReader(getPendingQuotaRecoveries),
       getLimitRecoveryWakeAt: readOnReader(getLimitRecoveryWakeAt),
       getRecoveryThreadIds: readOnReader(getRecoveryThreadIds),
       getUnreadableThreadIds: readOnReader(getUnreadableThreadIds),

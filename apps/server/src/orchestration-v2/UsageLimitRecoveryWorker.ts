@@ -19,6 +19,7 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { AccountFallback } from "./CommandPolicy.ts";
+import { DelegateLaunches } from "./DelegateLaunches.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
@@ -106,10 +107,7 @@ const makeSweep = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const settings = yield* ServerSettings.ServerSettingsService;
   const registry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
-  // A stale snapshot must not bounce a continuation straight back to the failed login.
-  const limited = new Map<ProviderInstanceId, number>();
-  // A rejected switch is not retried every tick; the thread falls back to waiting for the reset.
-  const attemptedSwitches = new Map<string, number>();
+  const launches = Option.getOrUndefined(yield* Effect.serviceOption(DelegateLaunches));
   const due = DueHint.make();
   yield* forkParked(
     Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
@@ -124,72 +122,62 @@ const makeSweep = Effect.gen(function* () {
     const readVersion = yield* due.version;
     const preferences = yield* settings.getSettings;
     const switchAccounts = preferences.fallbackToAvailableAccounts && Option.isSome(registry);
+    // Read claims first: a failure committed during this sweep belongs to the next one.
+    const claims = yield* projections.getPendingQuotaRecoveries();
+    const pending = new Set(claims.map((claim) => claim.runId));
     const candidates = yield* projections.getLimitRecoveryCandidates({
       now,
       autoResume: preferences.autoResumeLimitedThreads,
       snooze: preferences.snoozeLimitedThreads,
-      ...(switchAccounts
+      ...(switchAccounts && claims.length > 0
         ? { switchAccountsSince: DateTime.makeUnsafe(nowMs - ACCOUNT_SWITCH_WINDOW_MS) }
         : {}),
     });
     const providers =
-      switchAccounts && candidates.length > 0 ? yield* registry.value.getProviders : [];
-    for (const map of [attemptedSwitches, limited]) {
-      for (const [id, expiry] of map) if (expiry <= nowMs) map.delete(id);
-    }
+      switchAccounts && claims.length && candidates.length
+        ? yield* registry.value.getProviders
+        : [];
+    const observed =
+      launches && providers.length ? yield* launches.observations(providers) : undefined;
     // A sweep shares one usage snapshot. Give each login at most one continuation
     // before reading usage again, even if several instances share that login.
-    const excludedInstances = new Set(limited.keys());
+    const excludedInstances = new Set<ProviderInstanceId>();
     // Another candidate's account just ran out too, even if the snapshot has not caught up.
     for (const thread of switchAccounts ? candidates : []) {
       if (justRanOut(thread, nowMs)) excludedInstances.add(thread.modelSelection.instanceId);
     }
     let acted = false;
     for (const thread of candidates) {
-      const switchCommand = switchAccounts
-        ? limitSwitchCommand(thread, { providers, settings: preferences, nowMs, excludedInstances })
-        : null;
+      const switchCommand =
+        switchAccounts && thread.latestRunId && pending.has(thread.latestRunId)
+          ? limitSwitchCommand(thread, {
+              providers,
+              observed,
+              settings: preferences,
+              nowMs,
+              excludedInstances,
+            })
+          : null;
       if (
         switchCommand !== null &&
-        !attemptedSwitches.has(switchCommand.commandId) &&
-        // An earlier dispatch in this sweep can outlast the window or the reset.
         canSwitchAccount(thread, DateTime.toEpochMillis(yield* DateTime.now))
       ) {
-        attemptedSwitches.set(switchCommand.commandId, nowMs + ACCOUNT_SWITCH_WINDOW_MS);
         excludedInstances.add(switchCommand.modelSelection.instanceId);
-        acted = true;
-        const resetMs = Date.parse(thread.usageLimitResetAt ?? "");
-        yield* threads.dispatch(switchCommand).pipe(
+        const switched = yield* threads.dispatch(switchCommand).pipe(
           Effect.provideService(AccountFallback, {
             commandId: switchCommand.commandId,
             threadSelection: thread.modelSelection,
             requestedSelection: undefined,
           }),
-          Effect.tap(() =>
-            Effect.sync(() => {
-              limited.set(
-                thread.modelSelection.instanceId,
-                resetMs > nowMs
-                  ? resetMs
-                  : DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt) +
-                      ACCOUNT_SWITCH_WINDOW_MS,
-              );
-            }),
-          ),
+          Effect.as(true),
           Effect.catchCause((cause) =>
             Effect.logWarning("orchestration-v2.limit-recovery.account-switch-failed", {
               threadId: thread.id,
               cause,
-            }),
+            }).pipe(Effect.as(false)),
           ),
         );
-        continue;
-      }
-      // A busy login or a missing usage report can clear on the next sweep. Arming
-      // now could snooze the thread past its entire switching window.
-      if (switchAccounts && switchCommand === null && canSwitchAccount(thread, nowMs)) {
-        acted = true;
-        continue;
+        if (switched) continue;
       }
       const command = limitRecoveryCommand(
         thread,
@@ -218,6 +206,8 @@ const makeSweep = Effect.gen(function* () {
         ),
       );
     }
+    for (const claim of claims)
+      yield* orchestrator.releaseQuotaRecovery(claim.threadId, claim.runId);
     // A sweep that acted, or failed to, re-checks on the next tick.
     if (acted) return;
     const wakeAt = yield* projections.getLimitRecoveryWakeAt(now);

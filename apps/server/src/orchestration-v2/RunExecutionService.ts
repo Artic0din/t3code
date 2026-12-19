@@ -968,7 +968,16 @@ export const layer: Layer.Layer<
         // Omit delegatedCompletion; the startup snapshot must not overwrite newer acknowledgements, successors, or Stop barriers.
         const { delegatedCompletion: _delegatedCompletion, ...runWithoutDelegatedCompletion } =
           input.run;
+        const claimRecovery =
+          input.terminal.status === "failed" &&
+          input.terminal.failure.class === "usage_limit" &&
+          input.terminal.failure.code !== "quota_start_refused" &&
+          (yield* serverSettings.getSettings.pipe(
+            Effect.map((settings) => settings.fallbackToAvailableAccounts),
+            Effect.orElseSucceed(() => false),
+          ));
         const finalizedRun: OrchestrationV2Run = {
+          ...(claimRecovery && { quotaRecoveryPending: true }),
           ...runWithoutDelegatedCompletion,
           status: persistedStatus,
           completedAt,
