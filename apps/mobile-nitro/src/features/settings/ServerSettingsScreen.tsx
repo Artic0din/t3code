@@ -727,6 +727,11 @@ export function ServerSettingsScreen() {
             {!projectSelected && autoSettleRef !== null ? (
               <GroupedSection title={m(msg("Usage limits"))}>
                 {toggle(
+                  "fallbackToAvailableAccounts",
+                  m(msg("Switch to an account with usage left")),
+                  m(msg("When usage runs out, try the same model on another account.")),
+                )}
+                {toggle(
                   "autoResumeLimitedThreads",
                   m(msg("Resume after usage limits")),
                   m(

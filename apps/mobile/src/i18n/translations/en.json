@@ -2806,6 +2806,8 @@
   "cc274ca68179cb42": "Agent browser access",
   "f10b70ce3d236ea6": "Allow agents to use the in-app preview browser.",
   "053874d81eaeaa89": "Usage limits",
+  "d92184121a0077d9": "Switch to an account with usage left",
+  "ed6eb4d8d6823d02": "When usage runs out, try the same model on another account.",
   "0b9bf3c26e587da8": "Resume after usage limits",
   "537b13fd9a0e132a": "Automatically resume threads when their usage limits reset. You can cancel auto-resume in each thread.",
   "f969738f6417c716": "Snooze until limits reset",
