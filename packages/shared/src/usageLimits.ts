@@ -199,7 +199,7 @@ export function quotaPool(provider: ServerProvider, model: string) {
   }
 }
 
-export function quotaIdentity(provider: ServerProvider) {
+function quotaIdentity(provider: ServerProvider) {
   const { auth, usageLimits } = provider;
   const email = auth.email?.trim().toLowerCase();
   if (email) return ["email", email] as const;
