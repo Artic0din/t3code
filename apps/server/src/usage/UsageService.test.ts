@@ -1403,6 +1403,67 @@ describe("UsageService", () => {
       }),
   );
 
+  it.effect("waits out the retry cooldown after a slow Cursor read fails", () =>
+    Effect.gen(function* () {
+      const { settings, home } = yield* setup;
+      let reads = 0;
+      const started = yield* Deferred.make<void>();
+      yield* Effect.gen(function* () {
+        const context = yield* Layer.build(
+          layerCursorUsageAccounts(
+            Layer.succeed(CursorAccountReader.CursorAccountReader, {
+              read: () =>
+                Effect.gen(function* () {
+                  reads++;
+                  if (reads === 1) {
+                    yield* Deferred.succeed(started, undefined);
+                    yield* Effect.sleep(Duration.minutes(2));
+                  }
+                  return {
+                    accountKey: null,
+                    records: [],
+                    missing: false,
+                    error: "Cursor account usage could not be read.",
+                  };
+                }),
+            }),
+          ),
+        );
+        const accounts = Context.get(context, CursorUsageAccounts.CursorUsageAccounts);
+        const scan = accounts.scan({
+          instances: [
+            {
+              instanceId: ProviderInstanceId.make("cursor"),
+              environment: { CURSOR_API_KEY: "slow-key" },
+            },
+          ],
+          windowStartMs: 0,
+          retentionCutoffMs: 0,
+          awaitRefresh: true,
+        });
+        const first = yield* Effect.forkChild(scan);
+        yield* Deferred.await(started);
+        yield* TestClock.adjust(Duration.minutes(2));
+        yield* Fiber.join(first);
+        yield* scan;
+        assert.strictEqual(reads, 1);
+        yield* TestClock.adjust(Duration.seconds(61));
+        yield* scan;
+        assert.strictEqual(reads, 2);
+      }).pipe(
+        Effect.provide(
+          layerService({
+            prefix: "usage-service-cursor-slow-failure",
+            home,
+            settings,
+            platform: "linux",
+            environment: {},
+          }),
+        ),
+      );
+    }),
+  );
+
   it.effect("reads the Cursor account of an API key or T3 sign-in instead of a CLI login", () =>
     Effect.gen(function* () {
       const { settings, home } = yield* setup;
@@ -1797,6 +1858,43 @@ describe("UsageService", () => {
       assert.strictEqual(
         sources.filter((source) => source.fingerprint.provider === "codex").length,
         1,
+      );
+    }),
+  );
+
+  it.effect("keeps Command Code history private when only another ACP agent has access", () =>
+    Effect.gen(function* () {
+      const { settings, home } = yield* setup;
+      const command = ProviderInstanceId.make("command");
+      const driver = ProviderDriverKind.make("acpRegistry");
+      const agent = (commandPath: string) => ({
+        driver,
+        enabled: true,
+        config: { source: "local", commandPath },
+      });
+      yield* Effect.gen(function* () {
+        const prefs = yield* ServerSettings.ServerSettingsService;
+        const current = yield* prefs.getSettings;
+        yield* prefs.updateSettings({
+          providerInstances: {
+            ...current.providerInstances,
+            [command]: agent("command-code"),
+            [ProviderInstanceId.make("unrelated")]: agent("other"),
+            [ProviderInstanceId.make("allowed")]: { ...agent("other"), usageAccess: "allowed" },
+          },
+        });
+        const service = yield* UsageService.make;
+        const summary = yield* service.readSummary(WINDOW);
+        assert.deepStrictEqual(
+          summary.accessRequests?.map((request) => request.instanceId),
+          [command],
+        );
+        assert.isFalse(
+          summary.sources.some((source) => source.fingerprint.provider === "commandcode"),
+        );
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(layerService({ prefix: "usage-command-code", home, settings })),
       );
     }),
   );

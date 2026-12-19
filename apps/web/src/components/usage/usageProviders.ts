@@ -1,3 +1,4 @@
+import { COMMAND_CODE_DISPLAY_NAME } from "@t3tools/shared/commandCode";
 import type { UsageProviderKind } from "@t3tools/contracts";
 
 import { PROVIDER_DISPLAY_NAMES, ProviderDriverKind } from "@t3tools/contracts";
@@ -50,6 +51,11 @@ export const PROVIDER_PRESENTATION = {
     label: "Muse Code",
     color: "#0866ff",
     driverKind: ProviderDriverKind.make("muse"),
+  },
+  commandcode: {
+    label: COMMAND_CODE_DISPLAY_NAME,
+    color: "#e5484d",
+    driverKind: ProviderDriverKind.make("acpRegistry"),
   },
 } satisfies Record<UsageProviderKind, UsageProviderPresentation>;
 

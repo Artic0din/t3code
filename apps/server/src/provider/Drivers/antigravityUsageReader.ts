@@ -925,6 +925,7 @@ async function statDatabases(discovered: readonly DiscoveredDb[]): Promise<reado
           // Our own read-only open creates an empty WAL; it holds no commits, so match a missing one.
           if (wal.size > 0) walPart = `${wal.size}:${wal.mtimeMs}:${wal.ctimeMs}`;
         } catch {}
+        if (stat.size === 0 && walPart === "-") continue;
         results[index] = {
           ...item,
           fingerprint: `${mainPart}/${walPart}`,
@@ -936,7 +937,7 @@ async function statDatabases(discovered: readonly DiscoveredDb[]): Promise<reado
     }
   };
   await Promise.all(Array.from({ length: Math.min(STAT_CONCURRENCY, discovered.length) }, worker));
-  return results as readonly StattedDb[];
+  return results.filter((item) => item !== undefined);
 }
 
 export const readAntigravityUsageFromCache = Effect.fn("readAntigravityUsageFromCache")(function* (

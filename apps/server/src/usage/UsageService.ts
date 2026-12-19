@@ -16,6 +16,7 @@ import {
   type UsageSummaryInput,
   UsageReadError,
 } from "@t3tools/contracts";
+import { isCommandCodeConfig } from "@t3tools/shared/commandCode";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -738,7 +739,9 @@ export const make = Effect.gen(function* () {
     access: "allowed" | "unasked" = "allowed",
   ) {
     const entries = Object.entries(settings.providerInstances).filter(
-      ([, instance]) => instance.driver === driver.driverKind,
+      ([, instance]) =>
+        instance.driver === driver.driverKind &&
+        (driver.usage?.provider !== "commandcode" || isCommandCodeConfig(instance.config)),
     );
     const defaultId = defaultInstanceIdForDriver(driver.driverKind);
     if (

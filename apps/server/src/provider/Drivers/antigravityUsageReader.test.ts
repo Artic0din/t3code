@@ -289,6 +289,7 @@ describe("readAntigravityUsage", () => {
           }),
         );
         yield* fileSystem.writeFileString(path.join(dir, "broken.db"), "not a sqlite database");
+        yield* fileSystem.writeFileString(path.join(dir, "empty.db"), "");
         // Integer 1 must stay rejected as non-blob rather than colliding with the oversized sentinel.
         yield* seedDatabase(path.join(dir, "non-blob.db"), (db) =>
           Effect.gen(function* () {

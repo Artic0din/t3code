@@ -1,3 +1,4 @@
+import { COMMAND_CODE_DISPLAY_NAME } from "@t3tools/shared/commandCode";
 import {
   PROVIDER_DISPLAY_NAMES,
   ProviderDriverKind,
@@ -13,6 +14,7 @@ export const PROVIDER_ORDER: readonly UsageProviderKind[] = [
   "antigravity",
   "pi",
   "muse",
+  "commandcode",
 ];
 
 export function usageProviderKind(driver: string): UsageProviderKind | null {
@@ -29,4 +31,5 @@ export const PROVIDER_LABEL: Record<UsageProviderKind, string> = {
   antigravity: "Antigravity",
   pi: "Pi",
   muse: "Muse Code",
+  commandcode: COMMAND_CODE_DISPLAY_NAME,
 };

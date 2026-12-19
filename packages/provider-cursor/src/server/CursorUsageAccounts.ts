@@ -146,7 +146,7 @@ const make = Effect.gen(function* () {
           continue;
         }
         failures.set(credentialKey, {
-          atMs: nowMs,
+          atMs: yield* Clock.currentTimeMillis,
           error: result.missing || result.error !== null ? result.error : CURSOR_ACCOUNT_READ_ERROR,
         });
         yield* schedulePersist;
