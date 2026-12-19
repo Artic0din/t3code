@@ -91,6 +91,26 @@ describe("new thread model fallback", () => {
     expect(decide()).toEqual({ kind: "refuse", selection, estimatedRetryAt: now + 840000 });
     expect(decide("2026-09-03T12:00:00Z").kind).toBe("use");
   });
+  it("ranks active headroom without treating expired or unknown windows as capacity", () => {
+    const expired = { ...window, usedPercent: 100, resetsAt: "2026-09-03T12:00:00Z" };
+    const decide = (windows: NonNullable<ServerProvider["usageLimits"]>["windows"]) =>
+      selectQuotaTarget({
+        now,
+        selection,
+        configured: fallback,
+        providers: [
+          limited,
+          { ...available, usageLimits: { checkedAt: limited.checkedAt, windows } },
+        ],
+      });
+    expect(decide([expired, { ...window, id: "seven_day" }])).toMatchObject({
+      kind: "replace",
+      selection: fallback,
+    });
+    expect(decide([expired]).kind).toBe("refuse");
+    expect(decide([{ ...expired, usedPercent: 0 }]).kind).toBe("refuse");
+    expect(decide([{ ...window, usedPercent: Number.NaN }]).kind).toBe("refuse");
+  });
   it("keeps a confirmed block after a different window's estimate expires", () => {
     const choice = selectQuotaTarget({
       selection,

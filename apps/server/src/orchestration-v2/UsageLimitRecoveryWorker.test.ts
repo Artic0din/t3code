@@ -228,6 +228,8 @@ describe("limitRecoveryCommand arming", () => {
       resumed: false,
     },
     { cancel: "never", reset: "1 minute", cancelStatus: null, resumed: true },
+    { cancel: "refused", reset: "3 days", cancelStatus: null, resumed: false },
+    { cancel: "unavailable", reset: "3 days", cancelStatus: null, resumed: false },
     { cancel: "switch", reset: "3 days", cancelStatus: null, resumed: true },
     { cancel: "never", reset: "3 days", cancelStatus: null, resumed: true },
   ] as const)(
@@ -274,7 +276,8 @@ describe("limitRecoveryCommand arming", () => {
           driverKind: driver,
           snapshot: { getSnapshot: Effect.succeed(provider) },
         } as unknown as ProviderInstance;
-        const switching = cancel === "switch";
+        const switching = cancel === "switch" || cancel === "refused" || cancel === "unavailable";
+        const attempts: CommandId[] = [];
         const spare = ProviderInstanceId.make("claude_spare");
         const other: ServerProvider = {
           ...provider,
@@ -323,6 +326,29 @@ describe("limitRecoveryCommand arming", () => {
         const layerTest = Layer.merge(
           OrchestratorMcpService.layer,
           UsageLimitRecoveryWorker.layer.pipe(
+            Layer.updateService(ThreadManagement.ThreadManagementService, (threads) => ({
+              ...threads,
+              dispatch: (command) => {
+                if (command.type === "message.dispatch" && command.manualContinuationOfRunId) {
+                  attempts.push(command.commandId);
+                  if (cancel === "refused")
+                    return Effect.fail(
+                      new Orchestrator.OrchestratorCommandRejectedError({
+                        commandId: command.commandId,
+                        commandType: command.type,
+                      }),
+                    );
+                  if (attempts.length === 1 || cancel === "unavailable")
+                    return Effect.fail(
+                      new Orchestrator.OrchestratorProjectionError({
+                        threadId: command.threadId,
+                        cause: new Error("temporarily unavailable"),
+                      }),
+                    );
+                }
+                return threads.dispatch(command);
+              },
+            })),
             Layer.provide(
               Layer.succeed(Scheduler.Scheduler, {
                 register: <E, R>(name: string, work: Effect.Effect<void, E, R>) =>
@@ -512,6 +538,24 @@ describe("limitRecoveryCommand arming", () => {
             assert.isTrue((yield* Fiber.join(waiting)).timedOut);
             const replacementRunning = yield* turnRunning();
             yield* sweep;
+            const key = CommandId.make(`limit-switch:${childThreadId}:${original.id}`);
+            assert.deepEqual(attempts, cancel === "refused" ? [key] : [key, key]);
+            if (cancel !== "switch") {
+              yield* worker.drain();
+              yield* sweep;
+              yield* orchestrator.recoverDelegatedTask(childThreadId);
+              yield* orchestrator.recoverDelegatedTask(childThreadId);
+              const failed = yield* orchestrator.getThreadProjection(childThreadId);
+              assert.isFalse(failed.runs[0]?.quotaRecoveryPending);
+              assert.lengthOf(failed.runs, 1);
+              const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+              assert.deepEqual(
+                parent.subagents.map((task) => task.status),
+                ["failed"],
+              );
+              assert.lengthOf(attempts, cancel === "refused" ? 1 : 2);
+              return;
+            }
             yield* Fiber.join(replacementRunning);
             yield* sweep;
             const switched = yield* orchestrator.getThreadProjection(childThreadId);

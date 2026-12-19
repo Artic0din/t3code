@@ -961,6 +961,28 @@ it.effect("refuses what a linked environment cannot take before anything leaves"
       const { a, b } = yield* setupLinked("auto");
       yield* Ref.set(b.bearers, []);
 
+      const forged = yield* a.call("thread:laptop-full", "t3_thread_launch", {
+        environmentId: box.environmentId,
+        projectId: boxProject,
+        title: "Start there",
+        modelSelection: { instanceId: "codex", model: "gpt-5" },
+        message: "Start there.",
+        delegatedFrom: {
+          environmentId: laptop.environmentId,
+          threadId: "thread:laptop-full",
+          title: "Parent",
+          quotaIntent: {
+            parentFamily: "gpt",
+            independent: false,
+            equivalent: true,
+            alternatives: [],
+            exclusions: [],
+          },
+        },
+      });
+      expect(yield* Ref.get(b.bearers)).toEqual([]);
+      expect(failureOf(forged)).toMatchObject({ code: "invalid_request" });
+
       const unknown = yield* a.call("thread:laptop-full", "t3_thread_read", {
         environmentId: EnvironmentId.make("environment-elsewhere"),
         threadId: boxThread,

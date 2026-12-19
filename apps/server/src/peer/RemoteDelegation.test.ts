@@ -4,6 +4,7 @@ import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  OrchestratorMcpQuotaIntent,
   type AuthMcpClientAccess,
   CommandId,
   EventId,
@@ -39,6 +40,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -1486,6 +1488,30 @@ it.effect("an older peer cannot substitute an independent reviewer", () =>
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it("rejects unbounded peer policy before a launch can retain it", () => {
+  const decode = Schema.decodeUnknownOption(OrchestratorMcpQuotaIntent);
+  const exclusion = { driver: "codex", resetAt: 1, pool: "a".repeat(64) };
+  const pick = { instanceId: "codex", model: "model" };
+  const intent = {
+    parentFamily: "gpt",
+    independent: false,
+    equivalent: true,
+    alternatives: [pick],
+    exclusions: [exclusion],
+  };
+  expect(Option.isSome(decode(intent))).toBe(true);
+  for (const input of [
+    { alternatives: Array.from({ length: 17 }, () => pick) },
+    { exclusions: Array.from({ length: 129 }, () => exclusion) },
+    { exclusions: [{ ...exclusion, resetAt: Number.MAX_SAFE_INTEGER }] },
+    { exclusions: [{ ...exclusion, estimatedRetryAt: -1 }] },
+    { exclusions: [{ ...exclusion, pool: "short" }] },
+    { exclusions: [{ ...exclusion, subscription: "guessable" }] },
+    { configured: { ...pick, options: { data: "a".repeat(65536) } } },
+  ])
+    expect(Option.isNone(decode({ ...intent, ...input }))).toBe(true);
+});
+
 it("excludes a shared or ambiguous subscription only in its spent pool without forwarding its login", () => {
   const source = {
     ...boxClaude,
@@ -1504,7 +1530,14 @@ it("excludes a shared or ambiguous subscription only in its spent pool without f
     },
   };
   const exclusions = exhaustedPools([source], "task", Date.parse("2026-01-02T00:00:00Z"));
-  expect(JSON.stringify(exclusions)).not.toContain("one@example.com");
+  expect(exclusions).toHaveLength(1);
+  expect(exclusions[0]).not.toHaveProperty("subscription");
+  const now = Date.parse("2026-01-02T00:00:00Z");
+  const ambiguous = {
+    ...source,
+    auth: { ...source.auth, email: "other@example.com", profileId: "work", workspaceId: "abc" },
+  };
+  expect(exhaustedPools([source, ambiguous], "task", now)).toEqual(exclusions);
   const read = linkedEvidence(exclusions, "task");
   const model = "claude-sonnet-4-6";
   const reset = Date.parse("2026-01-03T00:00:00Z");
@@ -1514,7 +1547,21 @@ it("excludes a shared or ambiguous subscription only in its spent pool without f
   expect(
     read({ ...boxClaude, auth: { status: "authenticated", email: "two@example.com" } }, model)
       ?.resetAt,
-  ).toBe(0);
+  ).toBe(reset);
+  const identified = {
+    ...source,
+    auth: { ...source.auth, workspaceId: "d86b242c-c395-4ff2-b1a5-202fa62e2278" },
+  };
+  const separate = {
+    ...source,
+    auth: { ...source.auth, workspaceId: "df52619c-931b-4761-aeff-3195138a2156" },
+  };
+  const pools = exhaustedPools([identified], "task", now);
+  expect(JSON.stringify(pools)).not.toContain(identified.auth.workspaceId);
+  const check = linkedEvidence(pools, "task");
+  expect(check(identified, model)?.resetAt).toBe(reset);
+  expect(check(ambiguous, model)?.resetAt).toBe(reset);
+  expect(check(separate, model)?.resetAt).toBe(0);
 });
 
 it("keeps linked Go, provider and per-model budgets separate across different catalogues", () => {
@@ -1675,6 +1722,10 @@ it.effect("a task's result is its own run's whole last reply, not a later run's"
         clientRequestId: "review-on-box",
       });
       expect(result.isError, JSON.stringify(result.content)).toBe(false);
+      expect((yield* Ref.get(thread.delegatedFrom))?.quotaPolicy).toEqual({
+        equivalent: false,
+        exclusions: [],
+      });
       const { taskId } = result.structuredContent as { taskId: NodeId };
       // The role reaches the thread there, as it does a child here.
       expect(yield* Ref.get(thread.message)).toBe(

@@ -2,6 +2,9 @@ import { assert, it } from "@effect/vitest";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {
   CommandId,
+  EnvironmentId,
+  ScheduledTaskId,
+  type ServerProvider,
   MessageId,
   ProjectId,
   ProviderDriverKind,
@@ -21,6 +24,7 @@ import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -58,6 +62,7 @@ const codexAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
 };
 
 interface LaunchFixtureOptions {
+  readonly providers?: readonly ServerProvider[];
   readonly workspaceRoot: string;
   readonly runSetup?: ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"]["runForThread"];
   readonly taskFolders?: Layer.Layer<TaskFolders.TaskFolders>;
@@ -86,6 +91,7 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
   const setupCalls: Array<ProjectSetupScriptRunner.ProjectSetupScriptRunnerInput> = [];
   const base = McpToolkitSupport.makeMcpTestBaseLayer({
     prefix: "t3-launch-test-",
+    providerRegistry: ProviderRegistryMock.layer(options.providers),
     name: "thread-launch",
     baseDir: options.workspaceRoot,
     adapterRegistry: ProviderAdapterRegistry.layerFromAdapters([codexAdapter]),
@@ -240,6 +246,82 @@ const preparationSettled = (threadId: ThreadId) =>
     );
     return yield* threads.getThreadProjection(threadId);
   });
+
+it.live(
+  "checks workflow and scheduled starts before workspace setup and replays accepted launches",
+  () =>
+    withGitRepo("launch-quota-", ({ repo }) => {
+      const providers: ServerProvider[] = [];
+      const fixture = makeLaunchFixture({ workspaceRoot: repo, providers });
+      return Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const workflow = {
+          ...launchInput({
+            command: "workflow-one",
+            thread: "workflow-thread",
+            message: "Do work",
+          }),
+          workflowRun: {
+            environmentId: EnvironmentId.make("here"),
+            runId: "w",
+            workflow: "deploy",
+            step: "test",
+          },
+          createdBy: "system" as const,
+          creationSource: "server" as const,
+        };
+        const accepted = yield* launches.launch(workflow);
+        providers.push({
+          instanceId: modelSelection.instanceId,
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          installed: true,
+          version: null,
+          status: "ready",
+          auth: { status: "authenticated" },
+          models: [],
+          slashCommands: [],
+          skills: [],
+          checkedAt: "2026-01-01T00:00:00Z",
+          usageLimits: {
+            checkedAt: DateTime.formatIso(yield* DateTime.now),
+            windows: [
+              {
+                id: "session",
+                label: "Session",
+                kind: "session",
+                usedPercent: 100,
+                resetsAt: "2099-01-01T00:00:00Z",
+              },
+            ],
+          },
+        });
+        const replay = yield* launches.launch(workflow);
+        assert.equal(replay.threadId, accepted.threadId);
+        assert.isTrue(replay.resumed);
+        for (const request of [
+          {
+            ...workflow,
+            commandId: CommandId.make("workflow-two"),
+            threadId: ThreadId.make("workflow-two"),
+          },
+          {
+            ...launchInput({ command: "scheduled", thread: "scheduled" }),
+            initialMessage: {
+              text: "Scheduled",
+              attachments: [],
+              scheduledTaskId: ScheduledTaskId.make("scheduled"),
+            },
+          },
+        ]) {
+          const error = yield* Effect.flip(launches.launch(request));
+          assert.match(error.message, /usage limit/);
+          assert.isNull(yield* threads.getThreadShell(request.threadId!));
+        }
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+);
 
 it.live("bounds concurrent first launches to one thread per command and replays idempotently", () =>
   withGitRepo("launch-concurrent-", ({ repo }) =>
