@@ -433,7 +433,21 @@ const boxToolkitLayer = (thread: BoxThread) => {
             threadId: input.threadId,
             run: runOf(yield* Ref.get(thread.status), runId),
             timedOut: Option.isNone(settled),
-            ...(Option.isSome(settled) ? { resultRun: runOf("completed", boxLaterRunId) } : {}),
+            ...(Option.isSome(settled)
+              ? {
+                  resultRun: {
+                    ...runOf("completed", boxLaterRunId),
+                    ...((yield* Ref.get(thread.status)) === "failed" && {
+                      quotaContinuationOfRunId: runId,
+                      providerInstanceId: ProviderInstanceId.make("claude-spare"),
+                      modelSelection: {
+                        model: "claude-sonnet-4-6",
+                        instanceId: ProviderInstanceId.make("claude-spare"),
+                      },
+                    }),
+                  },
+                }
+              : {}),
           };
         }
         // Unpinned, a wait reports the latest run: a later one once there is one.
@@ -1693,6 +1707,47 @@ it.effect("a task whose thread there waits on its own task ends with the answer 
       expect(status.structuredContent).toMatchObject({
         status: "completed",
         executedModel: null,
+      });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a remote quota failure stays open until its authorised account returns the result", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { a, thread, b } = yield* setupDelegation();
+      yield* Ref.set(
+        b.descriptor,
+        descriptorOf("environment-box", "Box", {
+          runScopedThreadWait: true,
+          delegateQuotaRouting: true,
+        }),
+      );
+      const called = yield* a.call("delegate_task", {
+        task: "Review",
+        target: {
+          environmentId: box.environmentId,
+          driverKind: boxClaude.driver,
+          model: "claude-sonnet-4-6",
+        },
+      });
+      const taskId = (called.structuredContent as { taskId: NodeId }).taskId;
+      yield* Ref.set(thread.nested, true);
+      yield* Ref.set(thread.status, "failed");
+      yield* Deferred.succeed(thread.finished, undefined);
+      yield* Deferred.await(thread.nestedWaiting);
+      const pending = yield* a.call("task_status", { taskId });
+      expect(pending.structuredContent).toMatchObject({ workState: "working" });
+      yield* Ref.set(thread.laterReply, "The replacement finished.");
+      yield* Deferred.succeed(thread.nestedSettled, undefined);
+      expect(yield* taskResult(a, taskId)).toMatchObject({
+        status: "completed",
+        result: "The replacement finished.",
+      });
+      const finished = yield* a.call("task_status", { taskId });
+      expect(finished.structuredContent).toMatchObject({
+        providerInstanceId: "claude-spare",
+        quotaRoute: { reason: "equivalent" },
       });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),

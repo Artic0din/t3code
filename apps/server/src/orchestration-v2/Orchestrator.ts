@@ -12240,7 +12240,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const now = yield* DateTime.now;
     const updatedTask: OrchestrationV2Subagent = {
       ...task,
-      remoteChild,
+      remoteChild:
+        command.recoveredOn && remoteChild
+          ? { ...remoteChild, quotaRoute: { reason: "equivalent" } }
+          : remoteChild,
+      ...(command.recoveredOn && {
+        providerInstanceId: command.recoveredOn.instanceId,
+        model: command.recoveredOn.model,
+        modelSelection: command.recoveredOn,
+      }),
       status: command.status,
       result: command.result,
       ...(command.executedModel === undefined ? {} : { executedModel: command.executedModel }),

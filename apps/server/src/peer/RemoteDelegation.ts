@@ -3,6 +3,7 @@ import {
   CommandId,
   type EnvironmentId,
   MessageId,
+  type ModelSelection,
   NodeId,
   RuntimeRequestId,
   OrchestratorMcpCapabilitiesInput,
@@ -647,6 +648,7 @@ const make = Effect.gen(function* () {
     stoppedThere: "ran-out" | "stopped" | undefined,
     stopCount?: number,
     executedModel?: string,
+    recoveredOn?: ModelSelection,
   ) {
     const attempt = yield* random.uuidV4();
     yield* threads
@@ -660,6 +662,7 @@ const make = Effect.gen(function* () {
         ...(stoppedThere === undefined ? {} : { stoppedThere }),
         ...(stopCount === undefined ? {} : { stopCount }),
         ...(executedModel === undefined ? {} : { executedModel }),
+        ...(recoveredOn && { recoveredOn }),
       })
       .pipe(
         Effect.catch((error) =>
@@ -1157,6 +1160,7 @@ const make = Effect.gen(function* () {
       "ran-out",
       undefined,
       result.executedModel,
+      sharedThread ? undefined : waited.resultRun?.recoveredOn,
     );
     return yield* settled(parentThreadId, taskId);
   });

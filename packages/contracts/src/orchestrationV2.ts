@@ -145,16 +145,16 @@ export const linkOriginIsFenced = (origin: OrchestrationV2LinkOrigin) =>
 /** Whether a thread arrived here through a move from a linked environment. */
 export const isMovedThreadId = (threadId: string) => threadId.startsWith("thread:import:");
 
-/**
- * The thread in a linked environment that delegated this one, when it did:
- * this thread is that parent's subagent, run here instead of there.
- */
 export const QuotaRoute = Schema.Struct({
   reason: Schema.Literals(["configured", "role", "equivalent", "usage_limit"]),
   sourceResetAt: Schema.optional(IsoDateTime),
   resetAt: Schema.optional(IsoDateTime),
 });
 export type QuotaRoute = typeof QuotaRoute.Type;
+/**
+ * The thread in a linked environment that delegated this one, when it did:
+ * this thread is that parent's subagent, run here instead of there.
+ */
 export const OrchestrationV2DelegatedFrom = Schema.Struct({
   quotaRoute: Schema.optional(QuotaRoute),
   environmentId: EnvironmentId,
@@ -4289,6 +4289,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
    */
   Schema.Struct({
     type: Schema.Literal("delegated_task.remote.complete"),
+    recoveredOn: Schema.optional(ModelSelection),
     commandId: CommandId,
     parentThreadId: ThreadId,
     taskId: NodeId,

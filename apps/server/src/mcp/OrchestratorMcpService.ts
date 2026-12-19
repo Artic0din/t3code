@@ -2454,7 +2454,9 @@ const make = Effect.gen(function* () {
         : undefined;
     const result = {
       taskId: task.id,
-      ...(task.quotaRoute && { quotaRoute: task.quotaRoute }),
+      ...(executionRun?.quotaContinuationOfRunId
+        ? { quotaRoute: { reason: "equivalent" as const } }
+        : task.quotaRoute && { quotaRoute: task.quotaRoute }),
       childThreadId: task.childThreadId,
       link: formatThreadLink(
         { environmentId: scope.environmentId, threadId: task.childThreadId },
@@ -4547,7 +4549,13 @@ const make = Effect.gen(function* () {
         ...(result.resultRun === undefined
           ? {}
           : {
-              resultRun: { runId: result.resultRun.id, status: runOutcome(result.resultRun) },
+              resultRun: {
+                runId: result.resultRun.id,
+                status: runOutcome(result.resultRun),
+                ...(result.resultRun.quotaContinuationOfRunId && {
+                  recoveredOn: result.resultRun.modelSelection,
+                }),
+              },
             }),
         ...(result.run?.output === undefined ? {} : { output: result.run.output.value }),
       } satisfies OrchestratorMcpThreadWaitResult;
