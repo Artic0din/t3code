@@ -95,7 +95,8 @@ function retryAt(item: LimitSignal, rateLimited: boolean, timedRetries?: Map<str
   )
     return;
   const at = DateTime.toEpochMillis(item.updatedAt);
-  const reset = failure.resetAt == null ? 0 : Date.parse(failure.resetAt);
+  const reset =
+    failure.class !== "usage_limit" || failure.resetAt == null ? 0 : Date.parse(failure.resetAt);
   // A terminal can retain a retry for an unrelated error. Only suppress the
   // fallback if this run already applied the same retry's pressure deadline.
   if (item.retry?.retryDelayMs != null) {
@@ -168,7 +169,6 @@ interface Job {
   readonly arrival: number;
   parentTurn: number;
   grantOrder?: number;
-  /** Resolves with the reset a long hold refuses the start until. */
   provider: ServerProvider | undefined;
   ready: Deferred.Deferred<Refusal | undefined>;
 }
@@ -928,7 +928,7 @@ const make = Effect.gen(function* () {
         const { key } = yield* accountKey(instanceId);
         const account = accounts.get(key);
         if (driverKind !== "opencode") {
-          if (account && quotaDeadline(account.quota) > now) {
+          if (account && (account.quota?.reset ?? 0) > now) {
             const until = limitedUntil(account, undefined, now);
             blocked.push([instanceId, null, until ?? null]);
             // A short account hold must not hide a longer model reset.
@@ -940,7 +940,7 @@ const make = Effect.gen(function* () {
         for (const { slug, aliases = [] } of (yield* snapshot.getSnapshot).models)
           for (const model of [slug, ...aliases]) {
             const pool = accounts.get(launchKey(key, model));
-            if (pool && (quotaDeadline(pool.quota) > now || modelBlocked(pool, model)))
+            if (pool && confirmedReset(pool, model) > now)
               blocked.push([instanceId, model, limitedUntil(pool, model, now) ?? null]);
           }
       }
@@ -1162,16 +1162,27 @@ const make = Effect.gen(function* () {
         reset: restoring ? 0 : reset,
       };
       if (modelCooldown && !modelCooldown.resetAt && failureId) {
-        const model = modelCooldown.model;
+        const model = source.provider
+          ? quotaModel(source.provider, modelCooldown.model)
+          : modelCooldown.model;
         if (!account.modelResets.has(model))
           account.modelResets.set(model, { model, at, reset: 0, estimate, auth, failureId });
       }
       if (modelCooldown?.resetAt) {
-        const { model, resetAt, windowId } = modelCooldown;
+        const { resetAt, windowId } = modelCooldown;
+        const model = source.provider
+          ? quotaModel(source.provider, modelCooldown.model)
+          : modelCooldown.model;
         const end = Date.parse(resetAt);
         const id = windowId ?? model;
         if (end > Math.max(now, account.modelResets.get(id)?.reset ?? 0))
-          account.modelResets.set(id, { model: windowId ? { id } : model, reset: end, at, auth });
+          account.modelResets.set(id, {
+            model: windowId ? { id } : model,
+            reset: end,
+            at,
+            auth,
+            ...(failureId && { failureId }),
+          });
       }
       if (current) reconcileModels(account, current, now, at);
       if (!checkQuota) return yield* signal;

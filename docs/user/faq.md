@@ -51,7 +51,7 @@ No. T3 Code stays within the TOS of Claude Code, Codex, Google Antigravity, Grok
 
 ## Can I add a bunch of accounts for one provider?
 
-T3 Code intentionally does not include an automatic multi-account switcher to avoid risking provider TOS bans. Adding a separate work/personal account is supported ([Codex](./providers-codex.md#use-multiple-accounts), [Claude](./providers-claude.md#multiple-accounts-and-presets)). For larger pools managed externally (e.g. via [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI)), T3 Code can display pooled limits under Usage ([Connect a hub](./usage.md#connect-a-cliproxyapi-hub)).
+You can add separate work and personal accounts for [Codex](./providers-codex.md#use-multiple-accounts) and [Claude](./providers-claude.md#multiple-accounts-and-presets). To keep working when one account reaches its limit, enable [Switch to an account with usage left](./usage.md) in **Settings → Threads**. The switch keeps the same model and options and requires reported capacity on a separate account. For larger pools managed externally (e.g. via [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI)), T3 Code can display pooled limits under Usage ([Connect a hub](./usage.md#connect-a-cliproxyapi-hub)).
 
 ## Can I use an API key or OpenRouter instead of a subscription?
 

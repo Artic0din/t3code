@@ -57,11 +57,14 @@ export function exhaustedUsageWindow(
   provider: ServerProvider | undefined,
   now: number,
   model?: string | null,
+  ignoreUndated = false,
 ) {
   if (!provider) return undefined;
   const exhausted = modelUsageWindows(provider, model).filter((window) => {
     const resetsAt = resetMillis(window);
-    return (window.usedPercent ?? 0) >= 100 && (resetsAt === null || resetsAt > now);
+    return (
+      (window.usedPercent ?? 0) >= 100 && (resetsAt === null ? !ignoreUndated : resetsAt > now)
+    );
   });
   exhausted.sort((a, b) => (resetMillis(b) ?? Infinity) - (resetMillis(a) ?? Infinity));
   if (model !== null) {
@@ -197,14 +200,11 @@ export function quotaEvidence(
   const canonical = model === null ? null : quotaModel(provider, model);
   let reset = observed?.resetAt ?? 0;
   let estimate = observed?.estimatedRetryAt ?? 0;
-  const window = exhaustedUsageWindow(provider, now, canonical);
+  const estimateUntil = Date.parse(provider.usageLimits?.checkedAt ?? "") + QUOTA_ESTIMATE_MS;
+  const window = exhaustedUsageWindow(provider, now, canonical, estimateUntil <= now);
   if (window) {
     const at = resetMillis(window);
-    if (at === null)
-      estimate = Math.max(
-        estimate,
-        Date.parse(provider.usageLimits!.checkedAt) + QUOTA_ESTIMATE_MS,
-      );
+    if (at === null) estimate = Math.max(estimate, estimateUntil);
     else reset = Math.max(reset, at);
   }
   return {
@@ -283,7 +283,11 @@ export function selectQuotaTarget(
     )
       return;
     const windows = modelUsageWindows(entry, model);
-    if (!windows.length || windows.some((w) => (resetMillis(w) ?? Infinity) <= now)) return;
+    if (
+      !windows.length ||
+      windows.some((w) => !Number.isFinite(w.usedPercent) || (resetMillis(w) ?? Infinity) <= now)
+    )
+      return;
     const blocked = quotaEvidence(entry, model, now, observed?.(entry, model));
     if (blocked.resetAt || blocked.estimatedRetryAt || exhaustedUsageWindow(entry, now, model))
       return;

@@ -124,6 +124,7 @@ it.effect(
           class: "transport_error",
           code: "responseStreamDisconnected",
           message: "exceeded retry limit, last status: 429 Too Many Requests",
+          resetAt: DateTime.formatIso(DateTime.add(yield* DateTime.now, { seconds: 10 })),
           retryable: true,
         },
         retry: { attempt: 1, maxAttempts: null, retryDelayMs: 10_000 },
@@ -154,6 +155,7 @@ it.effect(
         { concurrency: "unbounded" },
       ).pipe(Effect.forkScoped);
       yield* TestClock.adjust(9_999);
+      assert.equal((yield* launches.startHold(RunAttemptId.make("0")))?.reason, "provider_busy");
       // A failed continuation emits both a failed retry item and the turn terminal.
       const failed = { ...limit, status: "failed", updatedAt: yield* DateTime.now } as const;
       yield* launches.observe(instance, failed, context);
@@ -263,6 +265,9 @@ it.effect(
       const undated = ProviderInstanceId.make("unknown-reset");
       yield* limited(undated, null);
       assert.equal(yield* start(undated, "undated"), "estimated");
+      assert.isFalse(
+        (yield* launches.quotaBlocks).some(([id, , until]) => id === undated && until === null),
+      );
       yield* launches.correctReset(undated, "limit:unrelated", reset);
       assert.equal(yield* start(undated, "unrelated"), "estimated");
       yield* launches.correctReset(undated, "limit:unknown-reset", reset);
@@ -279,6 +284,30 @@ it.effect(
       });
       yield* TestClock.adjust("1 minute");
       assert.equal(yield* Fiber.join(queued), "started");
+      const sourceResetAt = Date.parse(yield* resetIn("1 minute"));
+      const linkedId = RunAttemptId.make("linked");
+      const linked = yield* launches
+        .acquire(
+          ProviderInstanceId.make("peer"),
+          threadId,
+          linkedId,
+          slot,
+          "gpt-test",
+          undefined,
+          sourceResetAt,
+        )
+        .pipe(
+          Effect.flatMap((job) => job.valid),
+          Effect.scoped,
+          Effect.forkScoped,
+        );
+      yield* TestClock.adjust("30 seconds");
+      assert.deepEqual(yield* launches.startHold(linkedId), {
+        reason: "usage_limit",
+        until: sourceResetAt,
+      });
+      yield* TestClock.adjust("30 seconds");
+      assert.isTrue(yield* Fiber.join(linked));
     }).pipe(
       Effect.provide(
         DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),

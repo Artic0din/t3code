@@ -91,6 +91,25 @@ describe("new thread model fallback", () => {
     expect(decide()).toEqual({ kind: "refuse", selection, estimatedRetryAt: now + 840000 });
     expect(decide("2026-09-03T12:00:00Z").kind).toBe("use");
   });
+  it("keeps a confirmed block after a different window's estimate expires", () => {
+    const choice = selectQuotaTarget({
+      selection,
+      now,
+      providers: [
+        {
+          ...limited,
+          usageLimits: {
+            checkedAt: limited.checkedAt,
+            windows: [
+              { ...window, usedPercent: 100 },
+              { ...window, id: "weekly", usedPercent: 100, resetsAt: undefined },
+            ],
+          },
+        },
+      ],
+    });
+    expect(choice).toEqual({ kind: "refuse", selection, resetAt: Date.parse(window.resetsAt) });
+  });
   const defaults = {
     defaultSelection: selection,
     fallbackSelection: fallback,

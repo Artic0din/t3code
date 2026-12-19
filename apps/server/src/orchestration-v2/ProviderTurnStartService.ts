@@ -3565,8 +3565,7 @@ export const layer: Layer.Layer<
       });
     });
 
-    // The provider would refuse this start until the reset. Fail it as the provider
-    // would, so the parent wakes now and limit recovery applies to the child.
+    // The parent receives a terminal result. Only an interrupted turn can resume automatically.
     const failLimitedStart = (run: OrchestrationV2Run, until: DelegateLaunches.Refusal) => {
       if (run.activeAttemptId === null || run.rootNodeId === null) return Effect.void;
       const resetAt =
