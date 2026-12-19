@@ -7,11 +7,13 @@ import {
   type ServerProvider,
   type ServerSettings as ServerSettingsValue,
 } from "@t3tools/contracts";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { selectQuotaTarget, type QuotaObservation } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Stream from "effect/Stream";
 import { linkedEvidence } from "../peer/quotaRouting.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
@@ -106,6 +108,20 @@ const affectsLimitRecovery = (event: OrchestrationV2DomainEvent) =>
   event.type.startsWith("provider-session.") ||
   (event.type === "turn-item.updated" && event.payload.type === "error");
 
+function transientDispatch(error: unknown): boolean {
+  if (Predicate.isTagged(error, "OrchestratorDispatchError") && "cause" in error)
+    return transientDispatch(error.cause);
+  return (
+    Predicate.isTagged(error, "OrchestratorProjectionError") ||
+    Predicate.isTagged(error, "ProjectionStoreReadError") ||
+    Predicate.isTagged(error, "CommandReceiptStoreReadError") ||
+    Predicate.isTagged(error, "CommandReceiptStoreWriteError") ||
+    Predicate.isTagged(error, "EventStoreAppendEventsError") ||
+    Predicate.isTagged(error, "SqlError") ||
+    Predicate.isTagged(error, "TimeoutError")
+  );
+}
+
 const makeSweep = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const threads = yield* ThreadManagement.ThreadManagementService;
@@ -167,14 +183,62 @@ const makeSweep = Effect.gen(function* () {
         switchCommand !== null &&
         canSwitchAccount(thread, DateTime.toEpochMillis(yield* DateTime.now))
       ) {
-        excludedInstances.add(switchCommand.modelSelection.instanceId);
-        const switched = yield* threads.dispatch(switchCommand).pipe(
+        const dispatch = Effect.suspend(() => threads.dispatch(switchCommand)).pipe(
           Effect.provideService(AccountFallback, {
             commandId: switchCommand.commandId,
             threadSelection: thread.modelSelection,
             requestedSelection: undefined,
           }),
           Effect.as(true),
+        );
+        // Retry once within this claim. Admission still checks stops and edits atomically.
+        const switched = yield* dispatch.pipe(
+          Effect.catchIf(transientDispatch, () =>
+            Effect.gen(function* () {
+              if (Option.isNone(registry) || (yield* threads.hasReceipt(switchCommand.commandId)))
+                return false;
+              const current = yield* settings.getSettings;
+              if (!current.fallbackToAvailableAccounts) return false;
+              const claims = yield* projections.getPendingQuotaRecoveries();
+              if (
+                !claims.some(
+                  (claim) => claim.threadId === thread.id && claim.runId === thread.latestRunId,
+                )
+              )
+                return false;
+              const now = yield* DateTime.now;
+              const nowMs = DateTime.toEpochMillis(now);
+              const candidates = yield* projections.getLimitRecoveryCandidates({
+                now,
+                autoResume: current.autoResumeLimitedThreads,
+                snooze: current.snoozeLimitedThreads,
+                switchAccountsSince: DateTime.makeUnsafe(nowMs - ACCOUNT_SWITCH_WINDOW_MS),
+              });
+              const fresh = candidates.find((row) => row.id === thread.id);
+              if (
+                !fresh ||
+                fresh.latestRunId !== thread.latestRunId ||
+                !modelSelectionsEqual(fresh.modelSelection, thread.modelSelection)
+              )
+                return false;
+              for (const row of candidates)
+                if (justRanOut(row, nowMs)) excludedInstances.add(row.modelSelection.instanceId);
+              const providers = yield* registry.value.getProviders;
+              const retry = limitSwitchCommand(fresh, {
+                providers,
+                settings: current,
+                nowMs,
+                excludedInstances,
+                observed: launches && (yield* launches.observations(providers)),
+              });
+              if (
+                !retry ||
+                !modelSelectionsEqual(retry.modelSelection, switchCommand.modelSelection)
+              )
+                return false;
+              return yield* dispatch;
+            }),
+          ),
           Effect.catchCause((cause) =>
             Effect.logWarning("orchestration-v2.limit-recovery.account-switch-failed", {
               threadId: thread.id,
@@ -182,6 +246,7 @@ const makeSweep = Effect.gen(function* () {
             }).pipe(Effect.as(false)),
           ),
         );
+        excludedInstances.add(switchCommand.modelSelection.instanceId);
         if (switched) continue;
       }
       const command = limitRecoveryCommand(
