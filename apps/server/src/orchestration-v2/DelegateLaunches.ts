@@ -157,6 +157,7 @@ export interface LaunchSlot {
 }
 
 interface Job {
+  readonly sourceResetAt: number | undefined;
   readonly checkout: string | undefined;
   readonly instanceId: ProviderInstanceId;
   readonly model: string | undefined;
@@ -392,7 +393,11 @@ function observedQuota(account: Account, model: string | undefined): QuotaEviden
 }
 
 function jobQuota(job: Job, now: number) {
-  const evidence = observedQuota(job.account, job.model);
+  const here = observedQuota(job.account, job.model);
+  const evidence =
+    job.sourceResetAt && job.sourceResetAt > now
+      ? { ...here, resetAt: Math.max(here.resetAt ?? 0, job.sourceResetAt) }
+      : here;
   return job.provider ? quotaEvidence(job.provider, job.model ?? null, now, evidence) : evidence;
 }
 
@@ -453,6 +458,7 @@ export class DelegateLaunches extends Context.Service<
       slot: LaunchSlot,
       model?: string,
       checkout?: string,
+      sourceResetAt?: number,
     ) => Effect.Effect<
       {
         /** Set when a long hold refused the start; the caller settles the run. */
@@ -949,7 +955,7 @@ const make = Effect.gen(function* () {
       };
     }),
     acquire: Effect.fn("DelegateLaunches.acquire")(
-      function* (instanceId, parent, attemptId, slot, model, checkout) {
+      function* (instanceId, parent, attemptId, slot, model, checkout, sourceResetAt) {
         const ready = yield* Deferred.make<Refusal | undefined>();
         const { key, provider } = yield* snapshotFor(instanceId);
         if (provider && model) model = quotaModel(provider, model);
@@ -959,6 +965,7 @@ const make = Effect.gen(function* () {
             const account = accountFor(launchKey(key, model));
             if (provider) updateLogin(account, provider);
             const queued: Job = {
+              sourceResetAt,
               provider,
               parent,
               arrival: ++sequence,

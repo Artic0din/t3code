@@ -171,6 +171,30 @@ export const OrchestratorMcpTaskRole = Schema.Literals([
 ]);
 export type OrchestratorMcpTaskRole = typeof OrchestratorMcpTaskRole.Type;
 
+export const OrchestratorMcpQuotaIntent = Schema.Struct({
+  instance: Schema.optional(ProviderInstanceId),
+  driver: Schema.optional(ProviderDriverKind),
+  model: Schema.optional(TrimmedNonEmptyString),
+  role: Schema.optional(OrchestratorMcpTaskRole),
+  parentDriver: Schema.optional(ProviderDriverKind),
+  parentFamily: Schema.String,
+  independent: Schema.Boolean,
+  equivalent: Schema.Boolean,
+  configured: Schema.optional(ModelSelection),
+  alternatives: Schema.Array(ModelSelection),
+  exclusions: Schema.Array(
+    Schema.Struct({
+      driver: ProviderDriverKind,
+      identity: Schema.optional(Schema.Literals(["email", "profile", "credential"])),
+      subscription: Schema.optional(Schema.String),
+      pool: Schema.optional(Schema.String),
+      resetAt: Schema.optional(NonNegativeInt),
+      estimatedRetryAt: Schema.optional(NonNegativeInt),
+    }),
+  ),
+});
+export type OrchestratorMcpQuotaIntent = typeof OrchestratorMcpQuotaIntent.Type;
+
 export const OrchestratorMcpDelegatedTaskStatus = Schema.Literals([
   "queued",
   "starting",

@@ -3631,6 +3631,9 @@ export const layer: Layer.Layer<
                   input.launchSlot,
                   run.modelSelection.model,
                   thread.worktreePath === null ? undefined : path.resolve(thread.worktreePath),
+                  run.ordinal === 1 && thread.delegatedFrom?.quotaRoute?.sourceResetAt
+                    ? Date.parse(thread.delegatedFrom.quotaRoute.sourceResetAt)
+                    : undefined,
                 )),
               };
               if (admission.limitedUntil !== undefined) {

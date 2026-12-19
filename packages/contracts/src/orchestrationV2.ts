@@ -151,6 +151,7 @@ export const isMovedThreadId = (threadId: string) => threadId.startsWith("thread
  */
 export const QuotaRoute = Schema.Struct({
   reason: Schema.Literals(["configured", "role", "equivalent", "usage_limit"]),
+  sourceResetAt: Schema.optional(IsoDateTime),
   resetAt: Schema.optional(IsoDateTime),
 });
 export type QuotaRoute = typeof QuotaRoute.Type;

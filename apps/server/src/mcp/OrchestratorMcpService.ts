@@ -75,6 +75,7 @@ import {
   liveQuestionRequestIds,
   SECRET_REQUEST_UNSAVED_NOTE,
 } from "@t3tools/contracts";
+import { modelFamily } from "../peer/quotaRouting.ts";
 import { derive } from "@t3tools/provider-core/server/IdAllocator";
 import {
   quotaEvidence,
@@ -325,7 +326,6 @@ export function quotaRefusal(decision: Extract<QuotaDecision, { kind: "refuse" }
   });
 }
 
-export const modelFamily = (model: string) => model.toLowerCase().split(/[-/.]/)[0];
 export function independentReviewer(
   driver: string | undefined,
   parentModel: string,

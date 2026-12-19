@@ -1,3 +1,4 @@
+import { exhaustedPools, linkedEvidence } from "./quotaRouting.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -633,7 +634,14 @@ const boxToolkitLayer = (thread: BoxThread) => {
     );
     return ThreadManagement.layer.pipe(
       Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
-      Layer.provideMerge(Layer.merge(layerOrchestrator, ServerSettings.layerTest())),
+      Layer.provideMerge(
+        Layer.merge(
+          layerOrchestrator,
+          ServerSettings.layerTest({
+            providerInstances: { [boxClaude.instanceId]: { driver: "claudeAgent", enabled: true } },
+          }),
+        ),
+      ),
       Layer.provideMerge(EventSink.layer.pipe(Layer.provide(layerStores))),
       Layer.provideMerge(layerStores),
       Layer.provideMerge(layerBoxSecrets),
@@ -1449,6 +1457,52 @@ it.effect.each([
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("an older peer cannot substitute an independent reviewer", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { a, thread } = yield* setupDelegation();
+      const result = yield* a.call("delegate_task", {
+        task: "Review",
+        role: "review",
+        target: { environmentId: box.environmentId },
+      });
+      expect(result.isError).toBe(true);
+      expect(yield* Ref.get(thread.launchedWith)).toBeNull();
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it("excludes a shared or ambiguous subscription only in its spent pool without forwarding its login", () => {
+  const source = {
+    ...boxClaude,
+    auth: { status: "authenticated" as const, email: "one@example.com" },
+    usageLimits: {
+      checkedAt: "2026-01-01T00:00:00Z",
+      windows: [
+        {
+          id: "seven_day_sonnet",
+          kind: "weekly" as const,
+          label: "Sonnet",
+          usedPercent: 100,
+          resetsAt: "2026-01-03T00:00:00Z",
+        },
+      ],
+    },
+  };
+  const exclusions = exhaustedPools([source], "task", Date.parse("2026-01-02T00:00:00Z"));
+  expect(JSON.stringify(exclusions)).not.toContain("one@example.com");
+  const read = linkedEvidence(exclusions, "task");
+  const model = "claude-sonnet-4-6";
+  const reset = Date.parse("2026-01-03T00:00:00Z");
+  expect(read(source, model)?.resetAt).toBe(reset);
+  expect(read(boxClaude, model)?.resetAt).toBe(reset);
+  expect(read(source, "claude-opus")?.resetAt).toBe(0);
+  expect(
+    read({ ...boxClaude, auth: { status: "authenticated", email: "two@example.com" } }, model)
+      ?.resetAt,
+  ).toBe(0);
+});
+
 it.effect("a task naming another driver there never runs its model on the parent's instance", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -1559,12 +1613,23 @@ it.effect("fails the task when the box revokes the link, and cancel interrupts i
 it.effect("a task's result is its own run's whole last reply, not a later run's", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const { thread, a } = yield* setupDelegation();
+      const { thread, b, a } = yield* setupDelegation();
+      yield* Ref.set(
+        b.descriptor,
+        descriptorOf("environment-box", "Box", {
+          runScopedThreadWait: true,
+          delegateQuotaRouting: true,
+        }),
+      );
 
       const result = yield* a.call("delegate_task", {
         task: "Review the diff.",
         role: "review",
-        target: { environmentId: box.environmentId },
+        target: {
+          environmentId: box.environmentId,
+          driverKind: boxClaude.driver,
+          model: "claude-sonnet-4-6",
+        },
         clientRequestId: "review-on-box",
       });
       expect(result.isError, JSON.stringify(result.content)).toBe(false);
