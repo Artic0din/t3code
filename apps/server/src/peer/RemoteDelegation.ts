@@ -8,6 +8,7 @@ import {
   OrchestratorMcpCapabilitiesInput,
   OrchestratorMcpCapabilitiesResult,
   OrchestratorMcpFailure,
+  type OrchestratorMcpQuotaIntent,
   type OrchestratorMcpDelegateTaskInput,
   type OrchestratorMcpTaskCancelResult,
   type OrchestratorMcpThreadRun,
@@ -369,7 +370,7 @@ const make = Effect.gen(function* () {
         ...(configured && allowed(configured) && { configured }),
         alternatives: alternatives.filter(allowed),
         exclusions: excluded,
-      };
+      } satisfies OrchestratorMcpQuotaIntent;
       if (!negotiated && (excluded.length > 0 || quotaIntent.independent))
         return yield* new OrchestratorMcpFailure({
           code: "provider_unavailable",
@@ -443,7 +444,6 @@ const make = Effect.gen(function* () {
         .call(scope, ProjectToolkit.tools.t3_thread_launch, target.environmentId, {
           projectId,
           title,
-          ...(negotiated && { quotaIntent }),
           modelSelection: { instanceId, model, ...(options === undefined ? {} : { options }) },
           ...(runtimeMode === undefined ? {} : { runtimeMode }),
           ...(interactionMode === undefined ? {} : { interactionMode }),
@@ -455,6 +455,7 @@ const make = Effect.gen(function* () {
           clientRequestId: `delegate:${scope.thread.threadId}:${key}`,
           // The thread there shows it is this thread's subagent, with a way back.
           delegatedFrom: {
+            ...(negotiated && { quotaIntent }),
             environmentId: hereId,
             threadId: parent.thread.id,
             title: parent.thread.title,

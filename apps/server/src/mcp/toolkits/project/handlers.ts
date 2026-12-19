@@ -329,7 +329,7 @@ const launchesThread = McpToolAccess.startsThreads(
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const context = yield* readCaller();
       const { caller } = context;
-      const intent = input.quotaIntent;
+      const intent = input.delegatedFrom?.quotaIntent;
       const sender = scope.client?.senderThread;
       if (
         intent &&
@@ -791,7 +791,14 @@ const launchesThread = McpToolAccess.startsThreads(
         // Kept only alongside linkOrigin: thread.create drops it otherwise.
         ...(input.delegatedFrom === undefined
           ? {}
-          : { delegatedFrom: { ...input.delegatedFrom, quotaRoute: route } }),
+          : {
+              delegatedFrom: {
+                environmentId: input.delegatedFrom.environmentId,
+                threadId: input.delegatedFrom.threadId,
+                title: input.delegatedFrom.title,
+                ...(route && { quotaRoute: route }),
+              },
+            }),
         // A link's word for it, like `delegatedFrom`: nothing else may name a run.
         ...(linkOrigin === undefined || input.workflowRun === undefined
           ? {}
