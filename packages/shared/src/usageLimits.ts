@@ -87,6 +87,8 @@ export function exhaustedUsageWindow(
     .filter((window) => !window.modelIds && !window.providerIds)
     .sort((a, b) => (Date.parse(b.resetsAt ?? "") || 0) - (Date.parse(a.resetsAt ?? "") || 0));
   switch (provider.driver) {
+    case "opencode":
+      return limits.find(({ id }) => !id.startsWith("go_"));
     case "claudeAgent":
       return limits.find(({ id }) => !id.startsWith(SCOPED_WINDOW_PREFIX));
     case "cursor":
@@ -179,6 +181,22 @@ export function quotaModel(provider: ServerProvider, model: string) {
         entry.aliases?.some((alias) => alias.toLowerCase() === id),
     )?.slug ?? model
   );
+}
+
+export function quotaPool(provider: ServerProvider, model: string) {
+  const canonical = quotaModel(provider, model);
+  switch (provider.driver) {
+    case "antigravity":
+      return canonical.startsWith("gemini-") ? "gemini" : "3p";
+    case "claudeAgent":
+      return canonical.match(/(?:^|-)(opus|sonnet|haiku)(?:-|$)/)?.[1] ?? canonical;
+    case "cursor":
+      return CURSOR_AUTO_MODEL.test(canonical) ? "auto" : "api";
+    case "opencode":
+      return canonical.split("/")[0] + "/";
+    default:
+      return canonical;
+  }
 }
 
 export function quotaIdentity(provider: ServerProvider) {

@@ -1517,6 +1517,34 @@ it("excludes a shared or ambiguous subscription only in its spent pool without f
   ).toBe(0);
 });
 
+it("keeps linked Go, provider and per-model budgets separate across different catalogues", () => {
+  const checkedAt = "2026-01-01T00:00:00Z";
+  const window = {
+    label: "Usage",
+    usedPercent: 100,
+    kind: "weekly" as const,
+    resetsAt: "2026-01-03T00:00:00Z",
+  };
+  const source = {
+    ...boxClaude,
+    driver: ProviderDriverKind.make("opencode"),
+    models: [],
+    usageLimits: {
+      checkedAt,
+      windows: [
+        { ...window, id: "go_weekly" },
+        { ...window, id: "budget_model", modelIds: ["opencode/limited"] },
+        { ...window, id: "budget_provider", providerIds: ["custom"] },
+      ],
+    },
+  };
+  const read = linkedEvidence(exhaustedPools([source], "task", Date.parse(checkedAt)), "task");
+  for (const model of ["opencode-go/other", "opencode/limited", "custom/other"])
+    expect(read(source, model)?.resetAt, model).toBe(Date.parse(window.resetsAt));
+  for (const model of ["opencode/other", "anthropic/claude"])
+    expect(read(source, model)?.resetAt, model).toBe(0);
+});
+
 it.effect("a task naming another driver there never runs its model on the parent's instance", () =>
   Effect.scoped(
     Effect.gen(function* () {

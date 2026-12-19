@@ -3,6 +3,7 @@ import {
   quotaEvidence,
   quotaIdentity,
   quotaModel,
+  quotaPool,
   type QuotaObservation,
 } from "@t3tools/shared/usageLimits";
 import { linkedSnapshotHash } from "./linkedSnapshotHash.ts";
@@ -14,13 +15,21 @@ export const modelFamily = (model: string) => {
   return family && !["auto", "default", "latest"].includes(family) ? family : "";
 };
 
-function pool(provider: ServerProvider, model: string) {
-  const canonical = quotaModel(provider, model);
-  if (provider.driver === "antigravity") return canonical.startsWith("gemini-") ? "gemini" : "3p";
-  if (provider.driver === "claudeAgent")
-    return canonical.match(/(?:^|-)(opus|sonnet|haiku)(?:-|$)/)?.[1] ?? canonical;
-  if (provider.driver === "opencode") return canonical.split("/")[0];
-  return canonical;
+// The sender's catalogue can omit a destination workspace's models. Include
+// both named budgets and upstream-wide OpenCode pools even without a model.
+function scopes(provider: ServerProvider) {
+  const models = new Set<string>();
+  for (const { slug } of provider.models) {
+    if (provider.driver === "opencode") models.add(quotaPool(provider, slug));
+    models.add(slug);
+  }
+  for (const window of provider.usageLimits?.windows ?? []) {
+    for (const model of window.modelIds ?? []) models.add(model);
+    if (provider.driver !== "opencode") continue;
+    for (const id of window.providerIds ?? []) models.add(id + "/");
+    if (window.id.startsWith("go_")) models.add("opencode-go/");
+  }
+  return models;
 }
 
 function opaque(scope: string, ...parts: unknown[]) {
@@ -36,8 +45,14 @@ export function exhaustedPools(
   const exclusions: Exclusion[] = [];
   for (const provider of providers) {
     const identity = quotaIdentity(provider);
-    const account = quotaEvidence(provider, null, now, observed?.(provider, null));
-    for (const model of [null, ...provider.models.map((entry) => entry.slug)]) {
+    const subscription = identity && opaque(scope, provider.driver, identity);
+    const account = quotaEvidence(
+      provider,
+      null,
+      now,
+      provider.driver === "opencode" ? undefined : observed?.(provider, null),
+    );
+    for (const model of [null, ...scopes(provider)]) {
       const evidence =
         model === null ? account : quotaEvidence(provider, model, now, observed?.(provider, model));
       if (!evidence.resetAt && !evidence.estimatedRetryAt) continue;
@@ -49,11 +64,14 @@ export function exhaustedPools(
         continue;
       exclusions.push({
         driver: provider.driver,
-        ...(identity && {
-          identity: identity[0],
-          subscription: opaque(scope, provider.driver, identity),
+        ...(identity && subscription && { identity: identity[0], subscription }),
+        ...(model !== null && {
+          pool: opaque(
+            scope,
+            provider.driver,
+            provider.driver === "opencode" ? model : quotaPool(provider, model),
+          ),
         }),
-        ...(model !== null && { pool: opaque(scope, provider.driver, pool(provider, model)) }),
         ...evidence,
       });
     }
@@ -68,22 +86,27 @@ export function linkedEvidence(
 ): QuotaObservation {
   return (provider, model) => {
     const identity = quotaIdentity(provider);
+    const subscription = identity && opaque(scope, provider.driver, identity);
     const here = local?.(provider, model);
     let resetAt = here?.resetAt ?? 0;
     let estimatedRetryAt = here?.estimatedRetryAt ?? 0;
+    const pool =
+      model === null ? undefined : opaque(scope, provider.driver, quotaPool(provider, model));
+    const exact =
+      provider.driver === "opencode" && model !== null
+        ? opaque(scope, provider.driver, quotaModel(provider, model))
+        : undefined;
     for (const exclusion of exclusions) {
       if (
         exclusion.driver !== provider.driver ||
-        (exclusion.pool &&
-          (model === null ||
-            exclusion.pool !== opaque(scope, provider.driver, pool(provider, model))))
+        (exclusion.pool && exclusion.pool !== pool && exclusion.pool !== exact)
       )
         continue;
       if (
         identity &&
         exclusion.identity === identity[0] &&
         exclusion.subscription &&
-        exclusion.subscription !== opaque(scope, provider.driver, identity)
+        exclusion.subscription !== subscription
       )
         continue;
       resetAt = Math.max(resetAt, exclusion.resetAt ?? 0);
