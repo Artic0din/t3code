@@ -51,131 +51,335 @@ export function windowLimitsModel(
   return model !== null && scopeToken(model).includes(window.id.slice(SCOPED_WINDOW_PREFIX.length));
 }
 
+const CURSOR_AUTO_MODEL = /^(auto|default|grok|composer)/;
+
 export function exhaustedUsageWindow(
   provider: ServerProvider | undefined,
   now: number,
   model?: string | null,
+  ignoreUndated = false,
 ) {
-  const windows = planUsageWindows(provider?.driver, provider?.usageLimits?.windows ?? []);
-  // Claude's monthly spend cap covers extra usage when the account has plan windows.
-  const hasClaudePlanWindows =
-    provider?.driver === "claudeAgent" &&
-    windows.some((window) => window.id === "five_hour" || window.id === "seven_day");
-  const exhausted = windows.filter(
-    (window) =>
-      !(hasClaudePlanWindows && window.id === "monthly_spend") &&
-      (window.usedPercent ?? 0) >= 100 &&
-      (model == null || window.modelIds === undefined || window.modelIds.includes(model)) &&
-      (model == null ||
-        window.providerIds === undefined ||
-        window.providerIds.includes(model.split("/")[0] ?? "")) &&
-      (!window.resetsAt ||
-        !Number.isFinite(Date.parse(window.resetsAt)) ||
-        Date.parse(window.resetsAt) > now),
-  );
-  if (model === undefined) return exhausted[0];
+  if (!provider) return undefined;
+  const exhausted = modelUsageWindows(provider, model).filter((window) => {
+    const resetsAt = resetMillis(window);
+    return (
+      (window.usedPercent ?? 0) >= 100 && (resetsAt === null ? !ignoreUndated : resetsAt > now)
+    );
+  });
+  exhausted.sort((a, b) => (resetMillis(b) ?? Infinity) - (resetMillis(a) ?? Infinity));
+  if (model !== null) {
+    if (model === undefined || provider.driver !== "cursor") return exhausted[0];
+    // The total caps every model. Auto can fall back to the API pool.
+    const pool = (id: string) => exhausted.find((window) => window.id === id);
+    const api = pool("apiPercentUsed");
+    const total = pool("totalPercentUsed");
+    const auto = pool("autoPercentUsed");
+    const scoped = !CURSOR_AUTO_MODEL.test(model)
+      ? api
+      : api &&
+        auto &&
+        ((resetMillis(auto) ?? Infinity) < (resetMillis(api) ?? Infinity) ? auto : api);
+    return exhausted.find((window) => window === total || window === scoped);
+  }
   // A null model asks when the first usable pool reopens for the account.
   // Within a pool, every exhausted window must reset before it is usable.
-  if (model === null) {
-    const limits = exhausted
-      .filter((window) => !window.modelIds && !window.providerIds)
-      .sort((a, b) => (Date.parse(b.resetsAt ?? "") || 0) - (Date.parse(a.resetsAt ?? "") || 0));
-    switch (provider?.driver) {
-      case "claudeAgent": {
-        // Extra spend is a fallback when the subscription includes rolling allowances.
-        const rolling = windows.some(({ id }) => id === "five_hour" || id === "seven_day");
-        return limits.find(
-          ({ id }) => !id.startsWith("seven_day_") && !(rolling && id === "monthly_spend"),
-        );
-      }
-      case "cursor":
-        if (
-          !windows.some(({ id }) => id === "apiPercentUsed") ||
-          !windows.some(({ id }) => id === "autoPercentUsed")
-        )
-          return limits.find(({ id }) => id === "totalPercentUsed");
-        return limits.filter(({ id }) => id === "apiPercentUsed" || id === "autoPercentUsed")[1];
-      case "antigravity": {
-        const pools = new Set<string>();
-        return limits.find(({ id }) => {
-          const pool = /^(gemini|3p)-/.exec(id)?.[1];
-          if (!pool) return true;
-          pools.add(pool);
-          return pools.size === 2;
-        });
-      }
-      default:
-        return limits[0];
-    }
-  }
-  switch (provider?.driver) {
+  const limits = exhausted
+    .filter((window) => !window.modelIds && !window.providerIds)
+    .sort((a, b) => (Date.parse(b.resetsAt ?? "") || 0) - (Date.parse(a.resetsAt ?? "") || 0));
+  switch (provider.driver) {
+    case "opencode":
+      return limits.find(({ id }) => !id.startsWith("go_"));
     case "claudeAgent":
-      return exhausted.find((window) => windowLimitsModel(window, model));
-    case "cursor": {
-      const api = exhausted.find((window) => window.id === "apiPercentUsed");
-      const auto = exhausted.find((window) => window.id === "autoPercentUsed");
-      return /^(auto|default|grok|composer)/.test(model) ? auto && api : api;
-    }
+      return limits.find(({ id }) => !id.startsWith(SCOPED_WINDOW_PREFIX));
+    case "cursor":
+      return (
+        limits.find(({ id }) => id === "totalPercentUsed") ??
+        limits.filter(({ id }) => id === "apiPercentUsed" || id === "autoPercentUsed")[1]
+      );
     case "antigravity": {
-      // `agy usage` meters Gemini and Claude/GPT ("3p-") models in separate buckets.
-      // A saved default is an alias of the model the instance advertises as its default.
-      const slug = provider.models.find((entry) => entry.aliases?.includes(model))?.slug ?? model;
-      const family = slug.match(/^(gemini|claude|gpt)-/)?.[1];
-      return exhausted.find((window) => {
+      const pools = new Set<string>();
+      return limits.find(({ id }) => {
+        const pool = /^(gemini|3p)-/.exec(id)?.[1];
+        if (!pool) return true;
+        pools.add(pool);
+        return pools.size === 2;
+      });
+    }
+    default:
+      return limits[0];
+  }
+}
+
+/** Without a specific model, keep all plan windows for the account-level checks. */
+function modelUsageWindows(provider: ServerProvider, model?: string | null) {
+  if (model != null) model = quotaModel(provider, model);
+  const windows = planUsageWindows(provider.driver, provider.usageLimits?.windows ?? []);
+  const hasClaudePlanWindows =
+    provider.driver === "claudeAgent" &&
+    windows.some((window) => window.id === "five_hour" || window.id === "seven_day");
+  // Antigravity's saved default aliases the model advertised by this account.
+  const family =
+    provider.driver === "antigravity" && model != null
+      ? (provider.models.find((entry) => entry.aliases?.includes(model))?.slug ?? model).match(
+          /^(gemini|claude|gpt)-/,
+        )?.[1]
+      : undefined;
+  return windows.filter((window) => {
+    if (hasClaudePlanWindows && window.id === "monthly_spend") return false;
+    if (model == null) return true;
+    if (window.modelIds && !window.modelIds.includes(model)) return false;
+    if (window.providerIds && !window.providerIds.includes(model.split("/")[0] ?? "")) return false;
+    switch (provider.driver) {
+      case "cursor":
+        return window.id !== "autoPercentUsed" || CURSOR_AUTO_MODEL.test(model);
+      case "claudeAgent":
+        return windowLimitsModel(window, model);
+      case "antigravity": {
         const pool = window.id.match(/^(gemini|3p)-/)?.[1];
         return (
           pool === undefined ||
           family === undefined ||
           (pool === "gemini") === (family === "gemini")
         );
-      });
+      }
+      case "opencode":
+        return !window.id.startsWith("go_") || model.startsWith("opencode-go/");
+      default:
+        return true;
     }
-    case "opencode":
-      return exhausted.find(
-        (window) => !window.id.startsWith("go_") || model.startsWith("opencode-go/"),
-      );
-    default:
-      return exhausted[0];
-  }
+  });
 }
 
-export function resolveNewThreadModelSelection(input: {
-  readonly defaultSelection: ModelSelection | null;
-  readonly explicitSelection?: ModelSelection | null;
-  readonly fallbackSelection: ModelSelection | null;
+interface AccountChoiceInput {
   readonly providers: readonly ServerProvider[];
   readonly now: number;
   readonly settings?: ServerSettings;
   readonly projectId?: ProjectId | null;
-}) {
-  const selection = input.explicitSelection ?? input.defaultSelection;
-  const unchanged = { selection, fallback: null };
-  if (input.explicitSelection || !selection || !input.fallbackSelection) return unchanged;
-  const provider = input.providers.find((entry) => entry.instanceId === selection.instanceId);
-  const window = exhaustedUsageWindow(provider, input.now, selection.model);
-  const fallback = input.providers.find(
-    (entry) => entry.instanceId === input.fallbackSelection?.instanceId,
+}
+
+export const SHORT_QUOTA_HOLD_MS = 5 * MINUTE;
+export const QUOTA_ESTIMATE_MS = 15 * MINUTE;
+
+export type QuotaEvidence = {
+  readonly resetAt?: number;
+  readonly estimatedRetryAt?: number;
+};
+
+export type QuotaDecision = { readonly selection: ModelSelection } & (
+  | { readonly kind: "use" }
+  | { readonly kind: "replace"; readonly reason: "configured" | "equivalent" | "role" }
+  | { readonly kind: "hold"; readonly resetAt: number }
+  | ({ readonly kind: "refuse" } & QuotaEvidence)
+);
+
+export function quotaModel(provider: ServerProvider, model: string) {
+  const id = model.toLowerCase();
+  return (
+    provider.models.find(
+      (entry) =>
+        entry.slug.toLowerCase() === id ||
+        entry.aliases?.some((alias) => alias.toLowerCase() === id),
+    )?.slug ?? model
+  );
+}
+
+export function quotaPool(provider: ServerProvider, model: string) {
+  const canonical = quotaModel(provider, model);
+  switch (provider.driver) {
+    case "antigravity":
+      return canonical.startsWith("gemini-") ? "gemini" : "3p";
+    case "claudeAgent":
+      return canonical.match(/(?:^|-)(opus|sonnet|haiku)(?:-|$)/)?.[1] ?? canonical;
+    case "cursor":
+      return CURSOR_AUTO_MODEL.test(canonical) ? "auto" : "api";
+    case "opencode":
+      return canonical.split("/")[0] + "/";
+    default:
+      return canonical;
+  }
+}
+
+function quotaIdentity(provider: ServerProvider) {
+  const { auth, usageLimits } = provider;
+  const email = auth.email?.trim().toLowerCase();
+  if (email) return ["email", email] as const;
+  if (auth.profileId) return ["profile", auth.profileId] as const;
+  if (usageLimits?.credentialFingerprint)
+    return ["credential", usageLimits.credentialFingerprint] as const;
+  return undefined;
+}
+
+export function quotaEvidence(
+  provider: ServerProvider,
+  model: string | null,
+  now: number,
+  observed?: QuotaEvidence,
+): QuotaEvidence {
+  const canonical = model === null ? null : quotaModel(provider, model);
+  let reset = observed?.resetAt ?? 0;
+  let estimate = observed?.estimatedRetryAt ?? 0;
+  const checkedAt = Date.parse(provider.usageLimits?.checkedAt ?? "");
+  const estimateUntil = (Number.isFinite(checkedAt) ? checkedAt : now) + QUOTA_ESTIMATE_MS;
+  const window = exhaustedUsageWindow(provider, now, canonical, estimateUntil <= now);
+  if (window) {
+    const at = resetMillis(window);
+    if (at === null) estimate = Math.max(estimate, estimateUntil);
+    else reset = Math.max(reset, at);
+  }
+  return {
+    ...(reset > now && { resetAt: reset }),
+    ...(estimate > now && { estimatedRetryAt: estimate }),
+  };
+}
+
+export type QuotaObservation = (
+  provider: ServerProvider,
+  model: string | null,
+  now?: number,
+) => QuotaEvidence | undefined;
+
+export function quotaHeadroom(
+  provider: ServerProvider,
+  model: string,
+  now: number,
+  requiredReset?: number,
+) {
+  const active = modelUsageWindows(provider, model).filter(
+    (window) => (resetMillis(window) ?? Infinity) > now,
   );
   if (
-    !provider ||
-    !window ||
-    !fallback?.enabled ||
-    !fallback.installed ||
-    fallback.auth.status === "unauthenticated" ||
-    !isProviderAvailable(fallback) ||
-    exhaustedUsageWindow(fallback, input.now, input.fallbackSelection.model) ||
-    (input.settings &&
-      !resolveProjectProviderInstanceEnabled(
-        input.settings,
-        input.projectId ?? null,
-        fallback.instanceId,
-      ))
+    requiredReset !== undefined &&
+    !active.some((window) => resetMillis(window) === requiredReset)
+  )
+    return 0;
+  if (!active.length || provider.usageLimits?.unavailable || provider.usageLimits?.needsUsageAccess)
+    return 0;
+  const left = Math.min(...active.map((window) => 100 - window.usedPercent));
+  return Number.isFinite(left) && left > 0 && left <= 100 ? left : 0;
+}
+
+export function selectQuotaTarget(
+  input: AccountChoiceInput & {
+    readonly selection: ModelSelection;
+    readonly observed?: QuotaObservation | undefined;
+    readonly failure?: QuotaEvidence | undefined;
+    readonly configured?: ModelSelection | null | undefined;
+    readonly alternatives?: readonly ModelSelection[] | undefined;
+    readonly equivalent?: boolean;
+    readonly eligible?: (provider: ServerProvider, selection: ModelSelection) => boolean;
+    readonly excludedInstances?: ReadonlySet<ProviderInstanceId>;
+  },
+): QuotaDecision {
+  const { selection, providers, now, settings, observed } = input;
+  const source = providers.find((entry) => entry.instanceId === selection.instanceId);
+  if (!source) return { kind: "use", selection };
+  const evidence = quotaEvidence(
+    source,
+    selection.model,
+    now,
+    input.failure ?? observed?.(source, selection.model, now),
+  );
+  if (!evidence.resetAt && !evidence.estimatedRetryAt && !input.failure)
+    return { kind: "use", selection };
+  const sourceId = quotaIdentity(source);
+  const sourceModel = quotaModel(source, selection.model);
+  const candidates: Array<{
+    selection: ModelSelection;
+    reason: "configured" | "equivalent" | "role";
+    left: number;
+  }> = [];
+  const consider = (candidate: ModelSelection, reason: "configured" | "equivalent" | "role") => {
+    const entry = providers.find((p) => p.instanceId === candidate.instanceId);
+    if (
+      !entry ||
+      input.excludedInstances?.has(entry.instanceId) ||
+      !entry.enabled ||
+      !entry.installed ||
+      entry.auth.status === "unauthenticated" ||
+      (reason === "equivalent" && entry.auth.status !== "authenticated") ||
+      !isProviderAvailable(entry) ||
+      (settings &&
+        !resolveProjectProviderInstanceEnabled(
+          settings,
+          input.projectId ?? null,
+          entry.instanceId,
+        )) ||
+      (input.eligible && !input.eligible(entry, candidate))
+    )
+      return;
+    const model = quotaModel(entry, candidate.model);
+    const id = quotaIdentity(entry);
+    if (entry.driver === source.driver) {
+      const independent = sourceId && id && sourceId[0] === id[0] && sourceId[1] !== id[1];
+      if (!independent && (sourceModel === model || entry.instanceId !== source.instanceId)) return;
+    }
+    if (
+      input.excludedInstances &&
+      providers.some((p) => {
+        if (!input.excludedInstances?.has(p.instanceId) || p.driver !== entry.driver) return false;
+        const excluded = quotaIdentity(p);
+        return !excluded || !id || excluded[0] !== id[0] || excluded[1] === id[1];
+      })
+    )
+      return;
+    const left = quotaHeadroom(entry, model, now);
+    if (reason === "equivalent" && !left) return;
+    const blocked = quotaEvidence(entry, model, now, observed?.(entry, model, now));
+    if (blocked.resetAt || blocked.estimatedRetryAt || exhaustedUsageWindow(entry, now, model))
+      return;
+    candidates.push({ selection: candidate, reason, left });
+  };
+  if (input.configured) consider(input.configured, "configured");
+  if (input.equivalent ?? settings?.fallbackToAvailableAccounts) {
+    for (const entry of providers) {
+      if (entry.driver !== source.driver || entry === source) continue;
+      const model = quotaModel(entry, sourceModel);
+      if (!entry.models.some((item) => item.slug === model)) continue;
+      consider(
+        {
+          ...selection,
+          instanceId: entry.instanceId,
+          model: quotaModel(entry, selection.model) === model ? selection.model : model,
+        },
+        "equivalent",
+      );
+    }
+  }
+  for (const alternative of input.alternatives ?? []) consider(alternative, "role");
+  const rank = { configured: 0, equivalent: 1, role: 2 };
+  const best = candidates.sort((a, b) => rank[a.reason] - rank[b.reason] || b.left - a.left)[0];
+  if (best) return { kind: "replace", selection: best.selection, reason: best.reason };
+  if (
+    !evidence.estimatedRetryAt &&
+    evidence.resetAt &&
+    evidence.resetAt - now <= SHORT_QUOTA_HOLD_MS
+  )
+    return { kind: "hold", selection, resetAt: evidence.resetAt };
+  return { kind: "refuse", selection, ...evidence };
+}
+
+export function resolveNewThreadModelSelection(
+  input: AccountChoiceInput & {
+    readonly defaultSelection: ModelSelection | null;
+    readonly explicitSelection?: ModelSelection | null;
+    readonly fallbackSelection: ModelSelection | null;
+  },
+) {
+  const selection = input.explicitSelection ?? input.defaultSelection;
+  const unchanged = { selection, fallback: null };
+  if (
+    input.explicitSelection ||
+    !selection ||
+    (!input.fallbackSelection && !input.settings?.fallbackToAvailableAccounts)
   )
     return unchanged;
-  return {
-    selection: input.fallbackSelection,
-    fallback: { provider, resetsAt: window.resetsAt ?? null },
-  };
+  const provider = input.providers.find((entry) => entry.instanceId === selection.instanceId);
+  const window = exhaustedUsageWindow(provider, input.now, selection.model);
+  if (!provider || !window) return unchanged;
+  const decision = selectQuotaTarget({ ...input, selection, configured: input.fallbackSelection });
+  return decision.kind === "replace"
+    ? { selection: decision.selection, fallback: { provider, resetsAt: window.resetsAt ?? null } }
+    : unchanged;
 }
 
 export const CHATGPT_USAGE_URL = "https://chatgpt.com/#settings/Usage";

@@ -8,6 +8,7 @@ import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
+import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as SecretResolver from "../secrets/SecretResolver.ts";
@@ -26,6 +27,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
+import { AccountFallback } from "./CommandPolicy.ts";
 import {
   type ApplicationStoredEvent,
   CheckpointId,
@@ -1740,6 +1742,69 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         }
       }
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
+  it.effect("keeps a queued fallback send following the latest thread selection", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("runtime-fallback-queued");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("runtime-fallback-queued-create"),
+        threadId,
+        projectId: ProjectId.make("runtime-fallback-queued-project"),
+        title: "Queued fallback",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("runtime-fallback-queued-first"),
+        threadId,
+        messageId: MessageId.make("runtime-fallback-queued-first"),
+        text: "Start work.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      // Whether or not the thread's pick moved since preflight, a send that named none follows it.
+      for (const threadSelection of [
+        { ...modelSelection, model: "previous-pick" },
+        modelSelection,
+      ]) {
+        const queuedId = CommandId.make(`runtime-fallback-queued-send:${threadSelection.model}`);
+        yield* orchestrator
+          .dispatch({
+            type: "message.dispatch",
+            commandId: queuedId,
+            threadId,
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make(queuedId),
+            text: "Follow my latest selection when this starts.",
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+            modelSelection: { ...modelSelection, instanceId: alternateInstanceId },
+          })
+          .pipe(
+            Effect.provideService(AccountFallback, {
+              commandId: queuedId,
+              threadSelection,
+              requestedSelection: undefined,
+            }),
+          );
+        const queued = yield* orchestrator.getThreadProjection(threadId);
+        assert.isTrue(
+          queued.messages.find((m) => m.id === MessageId.make(queuedId))?.followsThreadSelection,
+        );
+      }
+    }),
   );
 
   it.effect("starts an idle thread's queued run while another thread's lock is busy", () =>
@@ -4390,32 +4455,34 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
   );
 });
 
-const layerWorkflowAgentThreadsDependencies = Layer.mergeAll(
-  layerThreadLaunchBase,
-  ThreadIssueService.layer,
-  PeerMcpClient.layer.pipe(Layer.provideMerge(PeerLinks.layer)),
-).pipe(
-  Layer.provideMerge(
-    Layer.mergeAll(
-      ProviderRegistry.layerEmpty,
-      layerTerminalManagerTest,
-      TextGeneration.layer.pipe(Layer.provide(ProviderInstallationGate.layer)),
-      ServerSecretStore.layer,
-      layerServerEnvironmentTest,
-      layerCheckpointStoreTest,
-      layerGitWorkflowTest,
+const workflowDependencies = (registry = ProviderRegistry.layerEmpty) =>
+  Layer.mergeAll(
+    layerThreadLaunchBase,
+    ThreadIssueService.layer,
+    PeerMcpClient.layer.pipe(Layer.provideMerge(PeerLinks.layer)),
+  ).pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        registry,
+        layerTerminalManagerTest,
+        TextGeneration.layer.pipe(Layer.provide(ProviderInstallationGate.layer)),
+        ServerSecretStore.layer,
+        layerServerEnvironmentTest,
+        layerCheckpointStoreTest,
+        layerGitWorkflowTest,
+      ),
     ),
-  ),
-  Layer.provideMerge(
-    Layer.mergeAll(
-      ServerSettings.layerTest(),
-      layerTestProviderInstanceRegistry,
-      layerPlatformTest,
+    Layer.provideMerge(
+      Layer.mergeAll(
+        ServerSettings.layerTest(),
+        layerTestProviderInstanceRegistry,
+        layerPlatformTest,
+      ),
     ),
-  ),
-  Layer.provide(Layer.mergeAll(NodeCrypto.layer, NodeServices.layer, layerServerConfig)),
-);
+    Layer.provide(Layer.mergeAll(NodeCrypto.layer, NodeServices.layer, layerServerConfig)),
+  );
 
+const layerWorkflowAgentThreadsDependencies = workflowDependencies();
 const layerWorkflowAgentThreads = WorkflowAgentThreads.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -4426,6 +4493,49 @@ const layerWorkflowAgentThreads = WorkflowAgentThreads.layer.pipe(
 );
 
 it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => {
+  it.effect("a pinned workflow step refuses an exhausted model before launch", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const projectId = ProjectId.make("workflow-spent");
+      yield* projects.create({
+        commandId: CommandId.make("workflow-spent:create"),
+        projectId,
+        title: "Spent",
+        workspaceRoot: process.cwd(),
+      });
+      const failure = yield* Effect.gen(function* () {
+        const agents = yield* WorkflowAgents;
+        return yield* agents
+          .start({
+            key: "run/quota/0",
+            origin: { runId: "run", workflow: "quota", step: "fix" },
+            title: "quota: fix",
+            prompt: "Fix",
+            outputSchema: undefined,
+            model: modelSelection,
+            project: projectId,
+            environment: undefined,
+            thread: undefined,
+            issue: undefined,
+          })
+          .pipe(Effect.flip);
+      }).pipe(
+        Effect.provide(
+          WorkflowAgentThreads.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                workflowDependencies(
+                  ProviderRegistryMock.layer([ProviderRegistryMock.limitedCodex()]),
+                ),
+                Layer.succeed(WorkflowForge, unavailableForge),
+              ),
+            ),
+          ),
+        ),
+      );
+      assert.match(failure.reason, /usage limit/);
+    }),
+  );
   it.effect("collects a step's reply without reading the rest of its thread", () =>
     Effect.gen(function* () {
       const projects = yield* ProjectService.ProjectService;
@@ -5508,10 +5618,29 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
     "manual-snooze",
     "auto-settle",
     "auto-settle-disabled",
+    "settled",
+    "replacement",
+    "account-switch",
+    "expired-switch",
   ] as const)("guards a scheduled usage-limit continuation against %s", (scenario) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const events = yield* EventSink.EventSinkV2;
+      const switching = [
+        "stop",
+        "settled",
+        "archive",
+        "replacement",
+        "account-switch",
+        "expired-switch",
+      ].includes(scenario);
+      if (switching) {
+        const settings = yield* ServerSettings.ServerSettingsService;
+        yield* settings.updateSettings({ fallbackToAvailableAccounts: true });
+        yield* Effect.addFinalizer(() =>
+          settings.updateSettings({ fallbackToAvailableAccounts: false }).pipe(Effect.ignore),
+        );
+      }
       const threadId = ThreadId.make(`recovery:${scenario}`);
       const projectId = ProjectId.make(`recovery:project:${scenario}`);
       yield* seedProject({
@@ -5558,7 +5687,12 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
             type: "run.updated",
             threadId,
             occurredAt: now,
-            payload: { ...run, status: "failed", completedAt: now },
+            payload: {
+              ...run,
+              status: "failed",
+              completedAt: now,
+              ...(switching && { quotaRecoveryPending: true }),
+            },
           },
           {
             id: EventId.make(`recovery:error:${scenario}`),
@@ -5713,13 +5847,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           Date.parse(resetAt),
         );
       }
-      yield* TestClock.adjust("1 minute");
-      const resume = limitRecoveryCommand(
-        armedShell,
-        true,
-        DateTime.toEpochMillis(yield* DateTime.now),
-      );
-      assert.isNotNull(resume);
+      if (scenario === "expired-switch") yield* TestClock.adjust("1 minute");
       if (scenario === "archive") {
         yield* orchestrator.dispatch({
           type: "thread.archive",
@@ -5734,11 +5862,56 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           threadId,
         });
       }
+      if (scenario === "settled") {
+        yield* orchestrator.dispatch({
+          type: "thread.settle",
+          commandId: CommandId.make(`recovery:settle:${scenario}`),
+          threadId,
+        });
+      }
+      if (switching) {
+        const switchId = CommandId.make(`account-switch:${scenario}`);
+        const result = yield* orchestrator
+          .dispatch({
+            type: "message.dispatch",
+            commandId: switchId,
+            threadId,
+            messageId: MessageId.make(switchId),
+            manualContinuationOfRunId: run.id,
+            text: "Continue where you left off.",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "agent",
+            creationSource: "server",
+          })
+          .pipe(
+            Effect.provideService(AccountFallback, {
+              commandId: switchId,
+              // The thread's pick moved after the worker read it.
+              threadSelection:
+                scenario === "replacement"
+                  ? { ...modelSelection, model: "previous-pick" }
+                  : modelSelection,
+              requestedSelection: undefined,
+            }),
+            Effect.exit,
+          );
+        const switched = scenario === "account-switch";
+        assert.equal(result._tag, switched ? "Success" : "Failure");
+        assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, switched ? 2 : 1);
+      }
+      if (scenario !== "expired-switch") yield* TestClock.adjust("1 minute");
+      const resume = limitRecoveryCommand(
+        armedShell,
+        true,
+        DateTime.toEpochMillis(yield* DateTime.now),
+      );
+      assert.isNotNull(resume);
       const before = yield* orchestrator.getThreadProjection(threadId);
       yield* orchestrator.dispatch(resume!);
       yield* orchestrator.dispatch(resume!);
       const after = yield* orchestrator.getThreadProjection(threadId);
-      const resumes = scenario === "resume" || scenario === "auto-settle";
+      const resumes = ["resume", "auto-settle", "replacement", "expired-switch"].includes(scenario);
       assert.lengthOf(after.runs, before.runs.length + (resumes ? 1 : 0));
       if (resumes) {
         assert.equal(after.runs.at(-1)?.status, "starting");

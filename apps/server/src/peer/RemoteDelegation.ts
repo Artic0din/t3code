@@ -1,13 +1,18 @@
 import {
   canonicalJsonDigest,
+  resolveProjectProviderInstanceEnabled,
   CommandId,
   type EnvironmentId,
   MessageId,
+  type ModelSelection,
   NodeId,
   RuntimeRequestId,
   OrchestratorMcpCapabilitiesInput,
   OrchestratorMcpCapabilitiesResult,
   OrchestratorMcpFailure,
+  OrchestratorMcpQuotaIntent,
+  MAX_QUOTA_ALTERNATIVES,
+  withinQuotaBudget,
   type OrchestratorMcpDelegateTaskInput,
   type OrchestratorMcpTaskCancelResult,
   type OrchestratorMcpThreadRun,
@@ -22,6 +27,16 @@ import {
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
+import { derive } from "@t3tools/provider-core/server/IdAllocator";
+import { quotaModel } from "@t3tools/shared/usageLimits";
+import { DelegateLaunches } from "../orchestration-v2/DelegateLaunches.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
+import {
+  coalesceQuotaIntent,
+  exhaustedPools,
+  modelFamily,
+  legacyTargetBlocked,
+} from "./quotaRouting.ts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -30,6 +45,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -160,10 +176,14 @@ const isFinal = (error: OrchestratorMcpFailure) =>
   error.code === "thread_not_found" ||
   error.code === "run_not_found";
 
+const isQuotaIntent = Schema.is(OrchestratorMcpQuotaIntent);
+
 const make = Effect.gen(function* () {
   const followRetry = yield* FollowRetrySchedule;
   const forwarding = yield* PeerForwarding.PeerForwarding;
   const links = yield* PeerLinks.PeerLinks;
+  const settingsService = Option.getOrUndefined(yield* Effect.serviceOption(ServerSettingsService));
+  const launches = Option.getOrUndefined(yield* Effect.serviceOption(DelegateLaunches));
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -275,6 +295,12 @@ const make = Effect.gen(function* () {
 
   const delegate: RemoteDelegation["Service"]["delegate"] = Effect.fn("RemoteDelegation.delegate")(
     function* (scope, input) {
+      const key = input.clientRequestId ?? (yield* random.uuidV4());
+      const commandId = CommandId.make(
+        `command:mcp:${encodeURIComponent(scope.requestNamespace)}:remote-delegate:${encodeURIComponent(key)}`,
+      );
+      if (yield* threads.hasReceipt(commandId))
+        return { taskId: derive.delegatedTaskNode({ commandId }) };
       const parent = yield* threads.getThreadRecords(scope.thread.threadId, ["runs"]).pipe(
         Effect.mapError(
           () =>
@@ -303,8 +329,108 @@ const make = Effect.gen(function* () {
       // The provider and model inherit as they do for a task here. Another
       // provider there has no model to inherit, so the caller names one.
       const inherited = parent.thread.modelSelection;
+      const peer = yield* links
+        .resolve(target.environmentId)
+        .pipe(
+          Effect.mapError(
+            (error) =>
+              new OrchestratorMcpFailure({ code: "provider_unavailable", message: error.message }),
+          ),
+        );
+      const negotiated = peer.capabilities.delegateQuotaRouting === true;
+      const providers = yield* providerRegistry.getProviders;
+      const settings =
+        settingsService &&
+        (yield* settingsService.getSettings.pipe(
+          Effect.tapError((cause) =>
+            Effect.logWarning("Cannot read delegation settings", { cause }),
+          ),
+          Effect.mapError(
+            () =>
+              new OrchestratorMcpFailure({
+                code: "orchestration_error",
+                message: "Could not read quota settings.",
+              }),
+          ),
+        ));
+      const parentProvider = providers.find((p) => p.instanceId === inherited.instanceId);
+      const now = DateTime.toEpochMillis(yield* DateTime.now);
+      const excluded = exhaustedPools(
+        providers,
+        scope.thread.threadId,
+        now,
+        launches && (yield* launches.observations(providers)),
+      );
+      const allowed = (selection: typeof inherited) =>
+        !!settings &&
+        resolveProjectProviderInstanceEnabled(
+          settings,
+          parent.thread.projectId,
+          selection.instanceId,
+        );
+      const configured = settings?.fallbackModelSelection;
+      const alternatives = input.role ? (settings?.delegateRoleAlternatives[input.role] ?? []) : [];
+      const invalidQuota = new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: "The delegation quota policy exceeds the supported limits.",
+      });
+      if (!excluded || alternatives.length > MAX_QUOTA_ALTERNATIVES) return yield* invalidQuota;
+      if (
+        target.model === undefined &&
+        target.driverKind &&
+        target.driverKind !== parentProvider?.driver
+      )
+        return yield* new OrchestratorMcpFailure({
+          code: "target_required",
+          message: "Pass target.model from orchestrator_capabilities with this environmentId.",
+        });
+      const quotaIntent = {
+        instance: target.providerInstanceId,
+        driver: target.driverKind,
+        model: target.model,
+        role: input.role,
+        parentDriver: parentProvider?.driver,
+        parentFamily: modelFamily(
+          parentProvider ? quotaModel(parentProvider, inherited.model) : inherited.model,
+        ),
+        independent: input.role === "review",
+        equivalent: settings?.fallbackToAvailableAccounts === true,
+        ...(configured && allowed(configured) && { configured }),
+        alternatives: alternatives.filter(allowed),
+        exclusions: excluded,
+      } satisfies OrchestratorMcpQuotaIntent;
+      if (negotiated && (!withinQuotaBudget(quotaIntent) || !isQuotaIntent(quotaIntent)))
+        return yield* invalidQuota;
+      // Instance IDs belong to the destination. A matching local name is not proof of its driver.
+      const requestedDriver =
+        !negotiated && excluded.length && !target.driverKind
+          ? (yield* forwarding.call(
+              scope,
+              RemoteCapabilitiesTool,
+              target.environmentId,
+              {},
+            )).providers.find(
+              (p) => p.providerInstanceId === (target.providerInstanceId ?? inherited.instanceId),
+            )?.driverKind
+          : target.driverKind;
+      if (
+        !negotiated &&
+        (quotaIntent.independent ||
+          legacyTargetBlocked(
+            excluded,
+            providers,
+            scope.thread.threadId,
+            requestedDriver,
+            target.model ?? inherited.model,
+          ))
+      )
+        return yield* new OrchestratorMcpFailure({
+          code: "provider_unavailable",
+          message:
+            "This host cannot enforce the delegation quota or review constraints. Update the linked host before delegating.",
+        });
       const instanceId =
-        target.driverKind === undefined
+        negotiated || target.driverKind === undefined
           ? (target.providerInstanceId ?? inherited.instanceId)
           : yield* resolveRemoteInstance(scope, target.environmentId, {
               driverKind: target.driverKind,
@@ -320,7 +446,9 @@ const make = Effect.gen(function* () {
         });
       }
       const inheritedOptions =
-        instanceId === inherited.instanceId && model === inherited.model
+        (!target.driverKind || target.driverKind === parentProvider?.driver) &&
+        instanceId === inherited.instanceId &&
+        model === inherited.model
           ? inherited.options
           : undefined;
       // Only full access may pick an agent's own mode there, and the other side cannot see
@@ -362,7 +490,6 @@ const make = Effect.gen(function* () {
       // One key for the launch there and the record here, so a retry finds both.
       // Both are scoped to the provider session, as every key a caller passes is:
       // the forwarder scopes the launch's, and the record's names it.
-      const key = input.clientRequestId ?? (yield* random.uuidV4());
       const task = taskPrompt(input);
       const title = input.title ?? parent.thread.title;
       const launched = yield* forwarding
@@ -380,6 +507,7 @@ const make = Effect.gen(function* () {
           clientRequestId: `delegate:${scope.thread.threadId}:${key}`,
           // The thread there shows it is this thread's subagent, with a way back.
           delegatedFrom: {
+            ...(negotiated && { quotaIntent: coalesceQuotaIntent(quotaIntent) }),
             environmentId: hereId,
             threadId: parent.thread.id,
             title: parent.thread.title,
@@ -399,16 +527,11 @@ const make = Effect.gen(function* () {
               }),
           ),
         );
-      const link = yield* links.get(target.environmentId).pipe(
-        Effect.map(Option.getOrUndefined),
-        Effect.orElseSucceed(() => undefined),
-      );
-      const commandId = CommandId.make(
-        `command:mcp:${encodeURIComponent(scope.requestNamespace)}:remote-delegate:${encodeURIComponent(key)}`,
-      );
+      const link = peer.link;
       const remoteChild: OrchestrationV2RemoteTaskChild = {
         environmentId: target.environmentId,
         threadId: launched.threadId,
+        ...(launched.quotaRoute && { quotaRoute: launched.quotaRoute }),
         label: link?.label ?? target.environmentId,
         title,
         ...(launched.runId === null ? {} : { runId: launched.runId }),
@@ -576,6 +699,7 @@ const make = Effect.gen(function* () {
     stoppedThere: "ran-out" | "stopped" | undefined,
     stopCount?: number,
     executedModel?: string,
+    recoveredOn?: ModelSelection,
   ) {
     const attempt = yield* random.uuidV4();
     yield* threads
@@ -589,6 +713,7 @@ const make = Effect.gen(function* () {
         ...(stoppedThere === undefined ? {} : { stoppedThere }),
         ...(stopCount === undefined ? {} : { stopCount }),
         ...(executedModel === undefined ? {} : { executedModel }),
+        ...(recoveredOn && { recoveredOn }),
       })
       .pipe(
         Effect.catch((error) =>
@@ -1040,7 +1165,8 @@ const make = Effect.gen(function* () {
       );
       return yield* settled(parentThreadId, taskId);
     }
-    if (!isTerminal(waited.status)) return false;
+    if (!isTerminal(waited.status) || (waited.resultRun && !isTerminal(waited.resultRun.status)))
+      return false;
     // A peer without `runScopedThreadWait` names the thread's latest answer, which may be another
     // open follow-up's run or its restart, and no run id here names a restart. While another task
     // shares the thread, this task's answer is then its own run's latest restart, the one waited on.
@@ -1085,6 +1211,7 @@ const make = Effect.gen(function* () {
       "ran-out",
       undefined,
       result.executedModel,
+      sharedThread ? undefined : waited.resultRun?.recoveredOn,
     );
     return yield* settled(parentThreadId, taskId);
   });

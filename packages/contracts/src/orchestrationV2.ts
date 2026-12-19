@@ -145,11 +145,34 @@ export const linkOriginIsFenced = (origin: OrchestrationV2LinkOrigin) =>
 /** Whether a thread arrived here through a move from a linked environment. */
 export const isMovedThreadId = (threadId: string) => threadId.startsWith("thread:import:");
 
+export const MAX_QUOTA_EXCLUSIONS = 128;
+const QuotaDigest = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/));
+const QuotaTimestamp = NonNegativeInt.check(Schema.isLessThanOrEqualTo(253402300799999));
+export const QuotaExclusions = Schema.Array(
+  Schema.Struct({
+    driver: ProviderDriverKind,
+    subscription: Schema.optional(QuotaDigest),
+    pool: Schema.optional(QuotaDigest),
+    observedAt: Schema.optional(QuotaTimestamp),
+    resetAt: Schema.optional(QuotaTimestamp),
+    estimatedRetryAt: Schema.optional(QuotaTimestamp),
+  }),
+).check(Schema.isMaxLength(MAX_QUOTA_EXCLUSIONS));
+export const QuotaRoute = Schema.Struct({
+  reason: Schema.Literals(["configured", "role", "equivalent", "usage_limit"]),
+  sourceResetAt: Schema.optional(IsoDateTime),
+  resetAt: Schema.optional(IsoDateTime),
+});
+export type QuotaRoute = typeof QuotaRoute.Type;
 /**
  * The thread in a linked environment that delegated this one, when it did:
  * this thread is that parent's subagent, run here instead of there.
  */
 export const OrchestrationV2DelegatedFrom = Schema.Struct({
+  quotaPolicy: Schema.optional(
+    Schema.Struct({ equivalent: Schema.Boolean, exclusions: QuotaExclusions }),
+  ),
+  quotaRoute: Schema.optional(QuotaRoute),
   environmentId: EnvironmentId,
   threadId: ThreadId,
   title: Schema.String,
@@ -970,6 +993,9 @@ export const OrchestrationV2Run = Schema.Struct({
   restartContinuationOfRunId: Schema.optional(RunId),
   manualContinuationOfRunId: Schema.optional(RunId),
   usageLimitContinuationOfRunId: Schema.optional(RunId),
+  /** Committed with the failure so parent delivery cannot beat account selection. */
+  quotaRecoveryPending: Schema.optional(Schema.Boolean),
+  quotaContinuationOfRunId: Schema.optional(RunId),
   delegatedTaskId: Schema.optional(NodeId),
   workStartedAt: Schema.optional(Schema.DateTimeUtc),
   restartCancelledBackgroundWork: Schema.optional(
@@ -1144,6 +1170,7 @@ const DedupedBodyMarker = Schema.optionalKey(Schema.Literal(true));
  * as there. Such a task has no `childThreadId`.
  */
 export const OrchestrationV2RemoteTaskChild = Schema.Struct({
+  quotaRoute: Schema.optional(QuotaRoute),
   environmentId: EnvironmentId,
   threadId: ThreadId,
   label: Schema.String,
@@ -1167,6 +1194,7 @@ export const OrchestrationV2RemoteTaskChild = Schema.Struct({
 export type OrchestrationV2RemoteTaskChild = typeof OrchestrationV2RemoteTaskChild.Type;
 
 export const OrchestrationV2Subagent = Schema.Struct({
+  quotaRoute: Schema.optional(QuotaRoute),
   id: NodeId,
   threadId: ThreadId,
   runId: Schema.NullOr(RunId),
@@ -4059,6 +4087,7 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("delegated_task.request"),
+    quotaRoute: Schema.optional(QuotaRoute),
     ...OrchestrationV2CreationFields,
     commandId: CommandId,
     parentThreadId: ThreadId,
@@ -4276,6 +4305,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
    */
   Schema.Struct({
     type: Schema.Literal("delegated_task.remote.complete"),
+    recoveredOn: Schema.optional(ModelSelection),
     commandId: CommandId,
     parentThreadId: ThreadId,
     taskId: NodeId,

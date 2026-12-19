@@ -42,6 +42,9 @@ import {
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
   OrchestrationV2DelegatedFrom,
+  QuotaRoute,
+  MAX_QUOTA_EXCLUSIONS,
+  QuotaExclusions,
   OrchestrationV2FileOperation,
   OrchestrationV2RunStatus,
   OrchestrationV2TurnItemStatus,
@@ -52,7 +55,7 @@ import {
   ProviderOptionSelections,
   ProviderOptionSelectionValue,
 } from "./model.ts";
-import { ModelSelection } from "./modelSelection.ts";
+import { ModelSelection, MAX_QUOTA_ALTERNATIVES, QuotaAlternatives } from "./modelSelection.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 
 const OrchestratorMcpPrompt = TrimmedNonEmptyString.check(Schema.isMaxLength(120_000));
@@ -170,6 +173,52 @@ export const OrchestratorMcpTaskRole = Schema.Literals([
 ]);
 export type OrchestratorMcpTaskRole = typeof OrchestratorMcpTaskRole.Type;
 
+const MAX_QUOTA_INTENT_BYTES = 64 * 1024;
+
+// Reject oversized collections before the codecs walk options or individual exclusions.
+export function withinQuotaBudget(input: unknown) {
+  if (
+    !input ||
+    typeof input !== "object" ||
+    !("alternatives" in input) ||
+    !Array.isArray(input.alternatives) ||
+    input.alternatives.length > MAX_QUOTA_ALTERNATIVES ||
+    !("exclusions" in input) ||
+    !Array.isArray(input.exclusions) ||
+    input.exclusions.length > MAX_QUOTA_EXCLUSIONS
+  )
+    return false;
+  try {
+    const json = JSON.stringify(input);
+    return (
+      json.length <= MAX_QUOTA_INTENT_BYTES &&
+      new TextEncoder().encode(json).byteLength <= MAX_QUOTA_INTENT_BYTES
+    );
+  } catch {
+    return false;
+  }
+}
+export const OrchestratorMcpQuotaIntent = Schema.Unknown.check(
+  Schema.makeFilter(withinQuotaBudget),
+).pipe(
+  Schema.decodeTo(
+    Schema.Struct({
+      instance: Schema.optional(ProviderInstanceId),
+      driver: Schema.optional(ProviderDriverKind),
+      model: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(512))),
+      role: Schema.optional(OrchestratorMcpTaskRole),
+      parentDriver: Schema.optional(ProviderDriverKind),
+      parentFamily: Schema.String.check(Schema.isMaxLength(128)),
+      independent: Schema.Boolean,
+      equivalent: Schema.Boolean,
+      configured: Schema.optional(ModelSelection),
+      alternatives: QuotaAlternatives,
+      exclusions: QuotaExclusions,
+    }),
+  ),
+);
+export type OrchestratorMcpQuotaIntent = typeof OrchestratorMcpQuotaIntent.Type;
+
 export const OrchestratorMcpDelegatedTaskStatus = Schema.Literals([
   "queued",
   "starting",
@@ -270,6 +319,7 @@ const OrchestratorMcpExecutedModel = Schema.NullOr(Schema.String).annotate({
 });
 
 export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
+  quotaRoute: Schema.optional(QuotaRoute),
   taskId: NodeId,
   /** Null for a task that runs in a linked environment; see `remoteChild`. */
   childThreadId: Schema.NullOr(ThreadId),
@@ -308,6 +358,15 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   waitTimedOut: Schema.Boolean.annotate({
     description: "True only on the timed-out wait call. The child keeps running.",
   }),
+  startHeld: Schema.optional(
+    Schema.Struct({
+      until: Schema.NullOr(IsoDateTime),
+      reason: Schema.Literals(["usage_limit", "provider_busy"]),
+    }).annotate({
+      description:
+        "Set while a starting child waits for its provider to accept new work. `until` is when that is expected, or null when unknown.",
+    }),
+  ),
   next: Schema.optional(OrchestratorMcpRunningTaskNext),
 });
 export type OrchestratorMcpDelegateTaskResult = typeof OrchestratorMcpDelegateTaskResult.Type;
@@ -357,6 +416,7 @@ export const OrchestratorMcpCreatedThreadStatus = Schema.Union([
 export type OrchestratorMcpCreatedThreadStatus = typeof OrchestratorMcpCreatedThreadStatus.Type;
 
 export const OrchestratorMcpCreatedThread = Schema.Struct({
+  quotaRoute: Schema.optional(QuotaRoute),
   threadId: ThreadId,
   link: Schema.optional(Schema.String),
   runId: Schema.NullOr(RunId),
@@ -691,7 +751,13 @@ export const OrchestratorMcpThreadWaitResult = Schema.Struct({
   timedOut: Schema.Boolean,
   next: Schema.optional(OrchestratorMcpRunningTaskNext),
   /** With untilDelegatedWorkSettled, once settled: the run whose reply is the thread's result. */
-  resultRun: Schema.optional(Schema.Struct({ runId: RunId, status: OrchestrationV2RunStatus })),
+  resultRun: Schema.optional(
+    Schema.Struct({
+      runId: RunId,
+      status: OrchestrationV2RunStatus,
+      recoveredOn: Schema.optional(ModelSelection),
+    }),
+  ),
   /** What the run returned against the `outputSchema` it was sent with. Absent until submitted. */
   output: Schema.optional(Schema.Json),
 });
@@ -754,6 +820,10 @@ export const OrchestratorMcpModelOption = Schema.Struct({
 });
 export type OrchestratorMcpModelOption = typeof OrchestratorMcpModelOption.Type;
 
+const OrchestratorMcpUsageLimitResetAt = IsoDateTime.annotate({
+  description: "Confirmed quota reset. Starts can wait up to five minutes.",
+});
+
 export const OrchestratorMcpProviderCapability = Schema.Struct({
   providerInstanceId: ProviderInstanceId,
   driverKind: ProviderDriverKind,
@@ -766,6 +836,8 @@ export const OrchestratorMcpProviderCapability = Schema.Struct({
       options: Schema.optional(Schema.Array(OrchestratorMcpModelOption)),
       /** Set only on the user's favorite models. */
       favorite: Schema.optional(Schema.Literal(true)),
+      usageLimitResetAt: Schema.optional(OrchestratorMcpUsageLimitResetAt),
+      estimatedRetryAt: Schema.optional(IsoDateTime),
     }),
   ),
   /** Models left out of `models`: unlisted visible models, or matches past the cap with `search`. */
@@ -774,6 +846,8 @@ export const OrchestratorMcpProviderCapability = Schema.Struct({
   canRunChildTask: Schema.Boolean,
   canRunCrossProviderChildTask: Schema.Boolean,
   constraints: Schema.Array(Schema.String),
+  usageLimitResetAt: Schema.optional(OrchestratorMcpUsageLimitResetAt),
+  estimatedRetryAt: Schema.optional(IsoDateTime),
 });
 export type OrchestratorMcpProviderCapability = typeof OrchestratorMcpProviderCapability.Type;
 
@@ -909,6 +983,13 @@ export const OrchestratorMcpCapabilitiesResult = Schema.Struct({
   parentThreadId: Schema.NullOr(ThreadId),
   inheritedProviderInstanceId: Schema.NullOr(ProviderInstanceId),
   inheritedModel: Schema.NullOr(Schema.String),
+  fallback: Schema.optional(
+    Schema.Struct({
+      providerInstanceId: ProviderInstanceId,
+      model: Schema.String,
+      active: Schema.Boolean,
+    }),
+  ),
   inheritedOptions: Schema.optional(Schema.Array(ProviderOptionSelection)),
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
@@ -1204,10 +1285,13 @@ export type OrchestratorMcpDeleteScheduledTaskResult =
 export class OrchestratorMcpFailure extends Schema.TaggedError<OrchestratorMcpFailure>()(
   "OrchestratorMcpFailure",
   {
+    usageLimitResetAt: Schema.optional(IsoDateTime),
+    estimatedRetryAt: Schema.optional(IsoDateTime),
     code: Schema.Literals([
       "capability_denied",
       "parent_not_active",
       "provider_unavailable",
+      "usage_limit",
       "model_unavailable",
       "runtime_mode_escalation_denied",
       "interaction_mode_escalation_denied",

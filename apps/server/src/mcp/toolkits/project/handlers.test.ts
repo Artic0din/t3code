@@ -11,6 +11,7 @@ import {
   RunId,
   ThreadId,
   type ModelSelection,
+  type OrchestrationV2LinkedSender,
   type OrchestrationV2ThreadShell,
   type RuntimeMode,
   type ServerProvider,
@@ -44,6 +45,7 @@ const clientLaunchHarness = (input: {
   readonly runtimeModeCeiling: RuntimeMode;
   readonly pullRequests?: boolean;
   readonly linked?: boolean;
+  readonly senderThread?: OrchestrationV2LinkedSender;
   readonly defaultRuntimeMode?: RuntimeMode;
   readonly defaultThreadEnvMode?: "local" | "worktree";
   readonly fallbackModel?: ModelSelection;
@@ -264,6 +266,7 @@ const clientLaunchHarness = (input: {
               label: "Claude Code",
               access: input.runtimeModeCeiling,
               ...(input.linked ? { linked: true } : {}),
+              senderThread: input.senderThread,
               hostedAppUrl: input.hostedAppUrl,
             }
           : undefined,
@@ -999,6 +1002,60 @@ it.effect("a client that is not a linked environment cannot import a thread", ()
   ),
 );
 
+it.effect("a linked launch requires quota intent to match the sender and requested target", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const launched: ThreadLaunch.ThreadLaunchInput[] = [];
+      const senderThread = {
+        environmentId: EnvironmentId.make("source"),
+        threadId: ThreadId.make("parent"),
+        title: "Parent",
+      };
+      const provider = ProviderRegistryMock.limitedCodex();
+      const { projectId, call } = yield* clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        linked: true,
+        senderThread,
+        launched,
+        providers: [{ ...provider, usageLimits: { checkedAt: provider.checkedAt, windows: [] } }],
+      });
+      const modelSelection = { instanceId: provider.instanceId, model: "gpt-6.1-sol" };
+      const quotaIntent = {
+        instance: modelSelection.instanceId,
+        model: modelSelection.model,
+        parentFamily: "gpt",
+        independent: false,
+        equivalent: false,
+        alternatives: [],
+        exclusions: [],
+      };
+      const origin = { ...senderThread, quotaIntent };
+      const launch = (delegatedFrom: typeof origin) =>
+        call("t3_thread_launch", {
+          projectId,
+          title: "Child",
+          message: "Run",
+          modelSelection,
+          delegatedFrom,
+        });
+      for (const mismatch of [
+        { environmentId: EnvironmentId.make("another-source") },
+        { threadId: ThreadId.make("another-parent") },
+        { quotaIntent: { ...quotaIntent, instance: ProviderInstanceId.make("another-instance") } },
+        { quotaIntent: { ...quotaIntent, model: "another-model" } },
+      ]) {
+        expect((yield* launch({ ...origin, ...mismatch })).at(-1)?.result).toMatchObject({
+          code: "invalid_request",
+        });
+      }
+      expect(launched).toHaveLength(0);
+      expect((yield* launch(origin)).at(-1)?.result).toMatchObject({ modelSelection });
+      expect(launched).toHaveLength(1);
+      expect(launched[0]?.delegatedFrom).toMatchObject(senderThread);
+    }),
+  ),
+);
+
 it.effect("a client launches with the fallback for an exhausted default", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -1013,18 +1070,34 @@ it.effect("a client launches with the fallback for an exhausted default", () =>
         version: null,
         auth: { status: "authenticated" },
         checkedAt: "2026-01-01T00:00:00Z",
-        models: [],
+        models: [{ slug: fallbackModel.model, name: "GPT", isCustom: false, capabilities: null }],
         slashCommands: [],
         skills: [],
-        ...(driver === "claudeAgent"
-          ? {
-              usageLimits: {
-                checkedAt: "2026-01-01T00:00:00Z",
-                windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 100 }],
-              },
-            }
-          : {}),
+        usageLimits: {
+          checkedAt: "2026-01-01T00:00:00Z",
+          windows: [
+            {
+              id: "session",
+              kind: "session",
+              label: "Session",
+              usedPercent: driver === "claudeAgent" ? 100 : 50,
+              resetsAt: "2099-01-01T00:00:00Z",
+            },
+          ],
+        },
       }));
+      const missing = yield* clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched,
+        fallbackModel,
+        providers: providers.slice(0, 1),
+      });
+      const refused = yield* missing.call("t3_thread_launch", {
+        projectId: missing.projectId,
+        title: "Unavailable fallback",
+      });
+      expect(refused.at(-1)?.result).toMatchObject({ code: "usage_limit" });
+      expect(launched).toHaveLength(0);
       const { projectId, call } = yield* clientLaunchHarness({
         runtimeModeCeiling: "full-access",
         launched,

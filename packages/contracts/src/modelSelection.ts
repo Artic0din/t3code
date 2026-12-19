@@ -50,3 +50,8 @@ export const ModelSelection = ModelSelectionSource.pipe(
   ),
 );
 export type ModelSelection = typeof ModelSelection.Type;
+
+export const MAX_QUOTA_ALTERNATIVES = 16;
+export const QuotaAlternatives = Schema.Array(ModelSelection).check(
+  Schema.isMaxLength(MAX_QUOTA_ALTERNATIVES),
+);

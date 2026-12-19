@@ -242,6 +242,8 @@ export type ProjectionLimitRecoveryCandidate = Pick<
   OrchestrationV2ThreadShell,
   | "id"
   | "providerInstanceId"
+  | "projectId"
+  | "modelSelection"
   | "status"
   | "lastErrorClass"
   | "latestRunId"
@@ -255,7 +257,10 @@ export type ProjectionLimitRecoveryCandidate = Pick<
   | "snoozedUntil"
 >;
 
-type LimitRecoveryRow = ProjectionLimitRecoveryCandidate & { readonly latestRunModel: string };
+export type LimitRecoveryRow = ProjectionLimitRecoveryCandidate & {
+  readonly delegatedFrom?: OrchestrationV2AppThread["delegatedFrom"];
+  readonly latestRunModel: string;
+};
 
 export type ProjectionThreadPullRequests = Pick<
   OrchestrationV2AppThread,
@@ -925,7 +930,13 @@ export interface ProjectionStoreV2Shape {
     readonly now: DateTime.Utc;
     readonly autoResume: boolean;
     readonly snooze: boolean;
+    /** Also returns limits hit since then whose window has not reset, to move to another account. */
+    readonly switchAccountsSince?: DateTime.Utc;
   }) => Effect.Effect<ReadonlyArray<LimitRecoveryRow>, ProjectionStoreV2Error>;
+  readonly getPendingQuotaRecoveries: () => Effect.Effect<
+    ReadonlyArray<{ readonly threadId: ThreadId; readonly runId: RunId }>,
+    ProjectionStoreV2Error
+  >;
   /** Epoch ms of the next armed reset or snooze end after `now`, when a waiting thread becomes a candidate. */
   readonly getLimitRecoveryWakeAt: (
     now: DateTime.Utc,
@@ -6668,6 +6679,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const getLimitRecoveryCandidates = Effect.fn("ProjectionStore.getLimitRecoveryCandidates")(
       function* (options: Parameters<ProjectionStoreV2Shape["getLimitRecoveryCandidates"]>[0]) {
+        const nowIso = DateTime.formatIso(options.now);
+        const notAbandonedSubagent = sql`NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_threads parent
+          WHERE json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+            AND parent.thread_id = json_extract(t.payload_json, '$.lineage.parentThreadId')
+            AND (
+              json_extract(parent.payload_json, '$.settledOverride') = 'settled'
+              OR json_extract(parent.payload_json, '$.archivedAt') IS NOT NULL
+              OR parent.deleted_at IS NOT NULL
+            )
+        )`;
         const rows = yield* sql<{
           readonly payload_json: string;
           readonly run_id: string;
@@ -6729,49 +6751,53 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             )
             AND json_valid(item.payload_json)
             AND json_extract(item.payload_json, '$.failure.class') = 'usage_limit'
+            AND json_extract(item.payload_json, '$.failure.code') IS NOT 'quota_start_refused'
             AND ${
               options.activeLimitsOnly
-                ? sql`(julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)})
+                ? sql`(julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${nowIso})
                   OR (json_extract(item.payload_json, '$.failure.resetAt') IS NULL
-                      AND julianday(r.completed_at) > julianday(${DateTime.formatIso(options.now)}, '-7 days')))`
-                : sql`julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(COALESCE(r.completed_at, json_extract(t.payload_json, '$.updatedAt')))
-            AND t.archived_at IS NULL
+                      AND julianday(r.completed_at) > julianday(${nowIso}, '-7 days')))`
+                : sql`t.archived_at IS NULL
             AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
             AND (
               (
-                json_extract(t.payload_json, '$.limitRecovery.runId') IS r.run_id
-                AND json_extract(t.payload_json, '$.limitRecovery.resetAt') IS json_extract(item.payload_json, '$.failure.resetAt')
-                AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
+                ${booleanInt(options.switchAccountsSince !== undefined)}
+                AND julianday(COALESCE(r.completed_at, json_extract(t.payload_json, '$.updatedAt'))) >= julianday(${DateTime.formatIso(options.switchAccountsSince ?? options.now)})
                 AND (
-                  ${booleanInt(options.includePendingResumes === true)}
-                  OR (
-                    julianday(json_extract(item.payload_json, '$.failure.resetAt')) <= julianday(${DateTime.formatIso(options.now)})
-                    AND (
-                      json_extract(t.payload_json, '$.snoozedUntil') IS NULL
-                      OR julianday(json_extract(t.payload_json, '$.snoozedUntil')) <= julianday(${DateTime.formatIso(options.now)})
-                    )
-                  )
+                  json_extract(item.payload_json, '$.failure.resetAt') IS NULL
+                  OR julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${nowIso})
                 )
+                AND ${notAbandonedSubagent}
               )
               OR (
-                (
-                  json_extract(t.payload_json, '$.limitRecovery.runId') IS NOT r.run_id
-                  OR json_extract(t.payload_json, '$.limitRecovery.resetAt') IS NOT json_extract(item.payload_json, '$.failure.resetAt')
-                )
+                julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(COALESCE(r.completed_at, json_extract(t.payload_json, '$.updatedAt')))
                 AND (
-                  ${booleanInt(options.autoResume)}
-                  OR (${booleanInt(options.snooze)} AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)}))
-                )
-                -- A subagent of a settled, archived or deleted parent is abandoned work.
-                AND NOT EXISTS (
-                  SELECT 1 FROM orchestration_v2_projection_threads parent
-                  WHERE json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
-                    AND parent.thread_id = json_extract(t.payload_json, '$.lineage.parentThreadId')
+                  (
+                    json_extract(t.payload_json, '$.limitRecovery.runId') IS r.run_id
+                    AND json_extract(t.payload_json, '$.limitRecovery.resetAt') IS json_extract(item.payload_json, '$.failure.resetAt')
+                    AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
                     AND (
-                      json_extract(parent.payload_json, '$.settledOverride') = 'settled'
-                      OR json_extract(parent.payload_json, '$.archivedAt') IS NOT NULL
-                      OR parent.deleted_at IS NOT NULL
+                      ${booleanInt(options.includePendingResumes === true)}
+                      OR (
+                        julianday(json_extract(item.payload_json, '$.failure.resetAt')) <= julianday(${nowIso})
+                        AND (
+                          json_extract(t.payload_json, '$.snoozedUntil') IS NULL
+                          OR julianday(json_extract(t.payload_json, '$.snoozedUntil')) <= julianday(${nowIso})
+                        )
+                      )
                     )
+                  )
+                  OR (
+                    (
+                      json_extract(t.payload_json, '$.limitRecovery.runId') IS NOT r.run_id
+                      OR json_extract(t.payload_json, '$.limitRecovery.resetAt') IS NOT json_extract(item.payload_json, '$.failure.resetAt')
+                    )
+                    AND (
+                      ${booleanInt(options.autoResume)}
+                      OR (${booleanInt(options.snooze)} AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${nowIso}))
+                    )
+                    AND ${notAbandonedSubagent}
+                  )
                 )
               )
             )
@@ -6794,11 +6820,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           candidates.push({
             id: thread.id,
             providerInstanceId: thread.providerInstanceId,
+            projectId: thread.projectId,
+            modelSelection: thread.modelSelection,
             status: "failed",
             lastErrorClass: summary.lastErrorClass,
             usageLimitResetAt: summary.usageLimitResetAt,
             latestRunId: RunId.make(row.run_id),
             latestRunModel: row.run_model,
+            ...(thread.delegatedFrom && { delegatedFrom: thread.delegatedFrom }),
             latestRunCompletedAt:
               row.completed_at === null ? null : DateTime.makeUnsafe(row.completed_at),
             updatedAt: thread.updatedAt,
@@ -6810,6 +6839,27 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           });
         }
         return candidates;
+      },
+      Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+    );
+
+    // A stop, edit or replacement can remove a claim from the candidate set before a restart.
+    const getPendingQuotaRecoveries = Effect.fn("ProjectionStore.getPendingQuotaRecoveries")(
+      function* () {
+        const rows = yield* sql<{ readonly thread_id: string; readonly run_id: string }>`
+          SELECT DISTINCT r.thread_id, r.run_id
+          FROM orchestration_v2_projection_turn_items failure
+          CROSS JOIN orchestration_v2_projection_runs r ON r.run_id = failure.run_id
+          WHERE failure.type = 'error' AND failure.status = 'failed'
+            AND CASE WHEN json_valid(failure.payload_json) THEN
+              json_extract(failure.payload_json, '$.failure.class') = 'usage_limit'
+              ELSE 0 END
+            AND r.status = 'failed' AND json_extract(r.payload_json, '$.quotaRecoveryPending') = 1
+        `;
+        return rows.map((row) => ({
+          threadId: ThreadId.make(row.thread_id),
+          runId: RunId.make(row.run_id),
+        }));
       },
       Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
     );
@@ -13573,6 +13623,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getPlan: readOnReader(getPlan),
       getProviderControlContext: readOnReader(getProviderControlContext),
       getLimitRecoveryCandidates: readOnReader(getLimitRecoveryCandidates),
+      getPendingQuotaRecoveries: readOnReader(getPendingQuotaRecoveries),
       getLimitRecoveryWakeAt: readOnReader(getLimitRecoveryWakeAt),
       getRecoveryThreadIds: readOnReader(getRecoveryThreadIds),
       getUnreadableThreadIds: readOnReader(getUnreadableThreadIds),

@@ -156,7 +156,14 @@ export const advertisedJsonSchema = (tool: Tool.Any) => {
           .map((property) => String(property.name))
       : [],
   );
-  return compact(Tool.getJsonSchema(tool), false, keepsNull) as ReturnType<
+  const schema = compact(Tool.getJsonSchema(tool), false, keepsNull) as ReturnType<
     typeof Tool.getJsonSchema
   >;
+  // The two servers negotiate quota routing. A model never supplies the peer's policy.
+  if (tool.name === "t3_thread_launch" && Predicate.isObject(schema.properties)) {
+    const sender = schema.properties.delegatedFrom;
+    if (Predicate.isObject(sender) && Predicate.isObject(sender.properties))
+      delete sender.properties.quotaIntent;
+  }
+  return schema;
 };

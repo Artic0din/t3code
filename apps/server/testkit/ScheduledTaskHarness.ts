@@ -72,6 +72,7 @@ const defaultCodexAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
 };
 
 export interface ScheduledTaskDepsOptions {
+  readonly launchProviders?: Layer.Layer<ProviderRegistry.ProviderRegistry>;
   /** Supply an existing `SqlClient` to share one SQLite database across service restarts. */
   readonly sql?: SqlClient.SqlClient;
   readonly policy?: Parameters<typeof ManagedPolicy.layerTest>[0];
@@ -317,7 +318,7 @@ function makeScheduledTaskDepsLayer(options: ScheduledTaskDepsOptions = {}) {
         layerTerminalManager,
         layerTaskFolders,
         WorktreeSetupTracker.layer,
-        ProviderRegistry.layerEmpty,
+        options.launchProviders ?? ProviderRegistry.layerEmpty,
         ProjectCloneTracker.layer.pipe(
           Layer.provide(
             SourceControlRepositoryService.layer.pipe(

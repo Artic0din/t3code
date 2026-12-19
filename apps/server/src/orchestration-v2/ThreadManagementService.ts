@@ -1359,15 +1359,17 @@ const make = Effect.gen(function* () {
               messageRunIds: laterRuns.map((run) => run.id),
             })).messages;
       const messagesByRun = Map.groupBy(laterMessages, (message) => message.runId);
+      const continuation = (run: OrchestrationV2Run | undefined) =>
+        run?.restartContinuationOfRunId ?? run?.quotaContinuationOfRunId;
       const dropped = new Set<RunId>();
       // Work an earlier run left open is that run's, unless the answering run continues it.
       if (input.runId !== undefined) {
         const runsById = new Map(all.runs.map((run) => [run.id, run]));
         const continued = new Set<RunId>();
         for (
-          let ancestor = anchorRun.restartContinuationOfRunId;
+          let ancestor = continuation(anchorRun);
           ancestor !== undefined && !continued.has(ancestor);
-          ancestor = runsById.get(ancestor)?.restartContinuationOfRunId
+          ancestor = continuation(runsById.get(ancestor))
         ) {
           continued.add(ancestor);
         }
@@ -1376,8 +1378,9 @@ const make = Effect.gen(function* () {
         }
       }
       for (const run of laterRuns) {
-        if (run.restartContinuationOfRunId !== undefined) {
-          if (dropped.has(run.restartContinuationOfRunId)) dropped.add(run.id);
+        const source = continuation(run);
+        if (source !== undefined) {
+          if (dropped.has(source)) dropped.add(run.id);
           continue;
         }
         const own = messagesByRun.get(run.id) ?? [];
@@ -1416,6 +1419,7 @@ const make = Effect.gen(function* () {
       // The thread-wide check would count the runs left out above, so check the kept runs from
       // the result on, as that check does.
       const resultRun = progress.resultRun;
+      if (resultRun.quotaRecoveryPending) return { resultRun: undefined, runs: records.runs };
       const pending =
         dropped.size === 0
           ? yield* orchestrator

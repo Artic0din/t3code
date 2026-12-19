@@ -213,7 +213,32 @@ describe("SettingsServerControlsRouteScreen", () => {
     });
   });
 
-  it("disables auto-settle when a selected environment cannot save settings", () => {
+  it.each([false, true])(
+    "changes account switching from %s only on the selected environment",
+    async (enabled) => {
+      const remote = environment("remote", "Remote");
+      if (enabled) remote.serverConfig.settings.fallbackToAvailableAccounts = true;
+      mocks.targets = [remote];
+      act(() => root.render(<SettingsThreadsRouteScreen />));
+      const accountSwitch = [
+        ...container.querySelectorAll<HTMLButtonElement>('[role="switch"]'),
+      ].find((button) => button.textContent === "Switch to an account with usage left");
+      expect(accountSwitch?.getAttribute("aria-checked")).toBe(String(enabled));
+      await act(async () => accountSwitch!.click());
+      expect(mocks.updateSettings).toHaveBeenCalledExactlyOnceWith({
+        environmentId: "remote",
+        input: { patch: { fallbackToAvailableAccounts: !enabled } },
+      });
+    },
+  );
+
+  it("hides account switching when editing project overrides", () => {
+    mocks.projectSelected = true;
+    act(() => root.render(<SettingsThreadsRouteScreen />));
+    expect(container.textContent).not.toContain("Switch to an account with usage left");
+  });
+
+  it("disables usage limits and auto-settle when a selected environment cannot save settings", () => {
     const remote = environment("remote", "Remote");
     // Auto-settle rows skip a server without auto-settlement, but the page still saves to it.
     remote.serverConfig.environment.capabilities.threadAutoSettlement = false;
@@ -221,10 +246,10 @@ describe("SettingsServerControlsRouteScreen", () => {
     mocks.readOnly = new Set(["remote"]);
     act(() => root.render(<SettingsThreadsRouteScreen />));
 
-    const autoSettle = [...container.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find(
-      (button) => button.textContent === "Auto-settle merged threads",
-    )!;
-    expect(autoSettle.disabled).toBe(true);
+    const switches = [...container.querySelectorAll<HTMLButtonElement>('[role="switch"]')];
+    for (const label of ["Auto-settle merged threads", "Switch to an account with usage left"]) {
+      expect(switches.find((button) => button.textContent === label)?.disabled).toBe(true);
+    }
   });
 
   it("distinguishes approvals for the same tool in two checkouts on one environment", async () => {

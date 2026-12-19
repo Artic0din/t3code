@@ -2822,6 +2822,8 @@
   "cc274ca68179cb42": "Browserzugriff für Agenten",
   "f10b70ce3d236ea6": "Agenten den In-App-Vorschau-Browser nutzen lassen.",
   "053874d81eaeaa89": "Nutzungslimits",
+  "d92184121a0077d9": "Zu einem Konto mit verbleibendem Kontingent wechseln",
+  "ed6eb4d8d6823d02": "Wenn das Kontingent aufgebraucht ist, dasselbe Modell mit einem anderen Konto versuchen.",
   "0b9bf3c26e587da8": "Nach Nutzungslimits fortsetzen",
   "537b13fd9a0e132a": "Threads automatisch fortsetzen, wenn ihre Nutzungslimits zurückgesetzt werden. Du kannst das automatische Fortsetzen in jedem Thread abbrechen.",
   "f969738f6417c716": "Bis zum Zurücksetzen der Limits zurückstellen",

@@ -39,7 +39,13 @@ import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as DateTime from "effect/DateTime";
-import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
+import {
+  quotaCandidate,
+  selectLaunchQuota,
+  withWorkspaceModels,
+} from "../../../orchestration-v2/launchQuota.ts";
+import { linkedEvidence, coalesceQuotaIntent } from "../../../peer/quotaRouting.ts";
+import { DelegateLaunches } from "../../../orchestration-v2/DelegateLaunches.ts";
 import {
   resolveProjectFileBackedSetting,
   resolveProjectSettings,
@@ -326,6 +332,25 @@ const launchesThread = McpToolAccess.startsThreads(
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const context = yield* readCaller();
       const { caller } = context;
+      const policy = input.delegatedFrom?.quotaIntent;
+      const intent = policy && coalesceQuotaIntent(policy);
+      const sender = scope.client?.senderThread;
+      if (
+        intent &&
+        (!scope.client?.linked ||
+          !linkOrigin ||
+          !input.delegatedFrom ||
+          !sender ||
+          input.delegatedFrom.environmentId !== sender.environmentId ||
+          input.delegatedFrom.threadId !== sender.threadId ||
+          !input.modelSelection ||
+          (intent.instance && intent.instance !== input.modelSelection.instanceId) ||
+          (intent.model && intent.model !== input.modelSelection.model))
+      )
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "Quota routing requires a matching linked delegation.",
+        });
       if (input.reviewPullRequest !== undefined && !scope.capabilities.has("pull-requests")) {
         return yield* new OrchestratorMcpFailure({
           code: "capability_denied",
@@ -486,7 +511,36 @@ const launchesThread = McpToolAccess.startsThreads(
       }
       let validatedModelSelection = input.modelSelection;
       if (!replaying && input.modelSelection !== undefined) {
-        const requestedSelection = input.modelSelection;
+        let picked = input.modelSelection;
+        if (intent) {
+          const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
+          const matching = providers.filter(
+            (p) =>
+              (!intent.driver || p.driver === intent.driver) &&
+              (!intent.instance || p.instanceId === intent.instance) &&
+              p.enabled &&
+              p.installed &&
+              p.auth.status !== "unauthenticated",
+          );
+          const chosen =
+            matching.find((p) => p.instanceId === picked.instanceId) ??
+            (intent.driver && !intent.instance
+              ? matching.find((p) => quotaCandidate(p, picked))
+              : undefined);
+          if (
+            !chosen ||
+            !(yield* context.threads.isProviderInstanceEnabledForProject({
+              projectId,
+              instanceId: chosen.instanceId,
+            }))
+          )
+            return yield* new OrchestratorMcpFailure({
+              code: "provider_unavailable",
+              message: "No enabled provider matches the requested target on this host.",
+            });
+          picked = { ...picked, instanceId: chosen.instanceId };
+        }
+        const requestedSelection = picked;
         const { instanceId, model } = requestedSelection;
         const registry = yield* ProviderRegistry.ProviderRegistry;
         // The thread runs in this folder, whose own provider config can add models.
@@ -497,7 +551,7 @@ const launchesThread = McpToolAccess.startsThreads(
         const validateSelection = Effect.fn("mcp.validateLaunchModelSelection")(function* (
           providers: ReadonlyArray<ServerProvider>,
         ): Effect.fn.Return<ModelSelection, OrchestratorMcpFailure> {
-          const provider = OrchestrationMcp.withWorkspaceModels(providers, cwd).find(
+          const provider = withWorkspaceModels(providers, cwd).find(
             (candidate) => candidate.instanceId === instanceId,
           );
           // Checked with the same provider snapshot that validates the options below.
@@ -556,6 +610,75 @@ const launchesThread = McpToolAccess.startsThreads(
                 (settings) => resolveProjectSettings(settings, projectId, project).settings,
               ),
             );
+      const projectDefaults = caller === undefined ? projectSettings : undefined;
+      const original =
+        launchedModel ??
+        validatedModelSelection ??
+        caller?.modelSelection ??
+        projectDefaults?.defaultModelSelection;
+      if (!original)
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message:
+            "Pass modelSelection: the project has no default model. orchestrator_capabilities lists providers and models.",
+        });
+      let modelSelection = original;
+      let route = launched?.delegatedFrom?.quotaRoute;
+      if (
+        !replaying &&
+        projectSettings &&
+        (input.message?.trim() || attachments.length || !input.modelSelection)
+      ) {
+        const providers = withWorkspaceModels(
+          yield* (yield* ProviderRegistry.ProviderRegistry).getProviders,
+          workspaceStrategy?.type === "existing_worktree"
+            ? workspaceStrategy.worktreePath
+            : project?.workspaceRoot,
+        );
+        const launches = Option.getOrUndefined(yield* Effect.serviceOption(DelegateLaunches));
+        const legacy = scope.client?.linked === true && !intent;
+        const decision = selectLaunchQuota({
+          selection: original,
+          implicit: !input.modelSelection,
+          providers,
+          settings: projectSettings,
+          projectId,
+          now: DateTime.toEpochMillis(yield* DateTime.now),
+          observed: launches && (yield* launches.observations(providers)),
+          legacy,
+          ...(intent && sender && { peer: { intent, threadId: sender.threadId } }),
+        });
+        if (decision.kind === "refuse")
+          return yield* OrchestrationMcp.quotaRefusal(decision, legacy);
+        if (decision.kind === "replace") {
+          modelSelection = decision.selection;
+          const provider = providers.find((p) => p.instanceId === modelSelection.instanceId);
+          yield* refuseAgentModePick({
+            callerRuntimeMode: context.limits.runtimeMode,
+            picked: modelSelection.options,
+            descriptors: providerOptionDescriptors(provider),
+            held: undefined,
+          });
+          yield* OrchestrationMcp.validateModelOptions(
+            provider!,
+            modelSelection.model,
+            modelSelection.options,
+            undefined,
+          );
+        }
+        route = OrchestrationMcp.quotaRoute(decision);
+        if (route && decision.kind === "hold" && intent && sender) {
+          const provider = providers.find((p) => p.instanceId === original.instanceId);
+          const source =
+            provider &&
+            linkedEvidence(intent.exclusions, sender.threadId)(provider, original.model);
+          if (source?.resetAt)
+            route = {
+              ...route,
+              sourceResetAt: DateTime.formatIso(DateTime.makeUnsafe(source.resetAt)),
+            };
+        }
+      }
       // An outside caller that names no workspace follows the new-threads-in-a-worktree
       // default, as the composer does.
       const requestedStrategy =
@@ -592,33 +715,6 @@ const launchesThread = McpToolAccess.startsThreads(
               }),
           ),
         );
-      // A caller outside a thread has nothing to inherit, so it starts with the
-      // project's effective defaults, as the composer does. Its mode stays
-      // within the ceiling it was approved with.
-      const projectDefaults = caller === undefined ? projectSettings : undefined;
-      const modelSelection =
-        launchedModel ??
-        validatedModelSelection ??
-        caller?.modelSelection ??
-        (projectDefaults
-          ? resolveNewThreadModelSelection({
-              defaultSelection: projectDefaults.defaultModelSelection,
-              fallbackSelection: projectDefaults.fallbackModelSelection,
-              providers: yield* ProviderRegistry.ProviderRegistry.pipe(
-                Effect.flatMap((registry) => registry.getProviders),
-              ),
-              settings: projectDefaults,
-              projectId,
-              now: DateTime.toEpochMillis(yield* DateTime.now),
-            }).selection
-          : null) ??
-        undefined;
-      if (modelSelection === undefined)
-        return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message:
-            "Pass modelSelection: the project has no default model. orchestrator_capabilities lists providers and models.",
-        });
       let startedRuntimeMode =
         projectDefaults !== undefined && input.runtimeMode === undefined
           ? yield* resolveRuntimeMode(runtimeMode, projectDefaults.defaultRuntimeMode).pipe(
@@ -668,7 +764,23 @@ const launchesThread = McpToolAccess.startsThreads(
         creationSource: "mcp",
         ...(linkOrigin === undefined ? {} : { linkOrigin }),
         // Kept only alongside linkOrigin: thread.create drops it otherwise.
-        ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
+        ...(input.delegatedFrom === undefined
+          ? {}
+          : {
+              delegatedFrom: {
+                environmentId: input.delegatedFrom.environmentId,
+                threadId: input.delegatedFrom.threadId,
+                title: input.delegatedFrom.title,
+                ...(intent && {
+                  quotaPolicy: {
+                    equivalent:
+                      intent.equivalent && projectSettings?.fallbackToAvailableAccounts === true,
+                    exclusions: intent.exclusions,
+                  },
+                }),
+                ...(route && { quotaRoute: route }),
+              },
+            }),
         // A link's word for it, like `delegatedFrom`: nothing else may name a run.
         ...(linkOrigin === undefined || input.workflowRun === undefined
           ? {}
@@ -719,6 +831,7 @@ const launchesThread = McpToolAccess.startsThreads(
         link,
         projectId: thread.projectId,
         modelSelection: thread.modelSelection,
+        ...(route && { quotaRoute: route }),
         runId: run?.id ?? null,
         status: run?.status ?? null,
       };
@@ -822,7 +935,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           const scanCwd = yield* projects.workspaceScanDirectory(cwd);
           providers = yield* registry.refreshWorkspaceSnapshot({ instanceId, cwd, scanCwd });
         }
-        const provider = OrchestrationMcp.withWorkspaceModels(providers, cwd).find(
+        const provider = withWorkspaceModels(providers, cwd).find(
           (candidate) => candidate.instanceId === instanceId,
         );
         yield* refuseAgentModePick({

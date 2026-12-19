@@ -155,6 +155,7 @@ import {
 } from "./CheckpointRestoreSafety.ts";
 import { CheckpointServiceV2 } from "./CheckpointService.ts";
 import {
+  AccountFallback,
   CanRememberProjectApproval,
   CommandPolicyV2,
   followUpOwnerRun,
@@ -530,6 +531,10 @@ export interface OrchestratorV2Shape {
   readonly dispatch: (
     command: DispatchCommand,
   ) => Effect.Effect<OrchestratorV2DispatchResult, OrchestratorV2Error>;
+  readonly releaseQuotaRecovery: (
+    threadId: ThreadId,
+    runId: RunId,
+  ) => Effect.Effect<void, OrchestratorProjectionError>;
   readonly autoArmLimitRecovery: (input: {
     readonly commandId: CommandId;
     readonly threadId: ThreadId;
@@ -8396,6 +8401,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       return;
     }
+    const fallback = yield* AccountFallback;
+    const automaticFallback = fallback?.commandId === command.commandId ? fallback : undefined;
+    if (automaticFallback && command.manualContinuationOfRunId === undefined) {
+      const mode = resolveMessageDispatchIntent(
+        projection,
+        command.dispatchMode,
+        command.deliveryIntent,
+      );
+      if (
+        ((mode.type === "steer_active" || mode.type === "restart_active") &&
+          command.freshContext !== true &&
+          command.outputSchema === undefined) ||
+        !modelSelectionsEqual(projection.thread.modelSelection, automaticFallback.threadSelection)
+      ) {
+        command = {
+          ...command,
+          modelSelection: automaticFallback.requestedSelection,
+        };
+      }
+    }
     const activeProviderInstanceId = projection.providerThreads.find(
       (candidate) => candidate.id === projection.thread.activeProviderThreadId,
     )?.providerInstanceId;
@@ -8419,7 +8444,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         latestExecutedRun(projection.runs)?.id !== source.id ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
-        projection.runtimeRequests.some((request) => request.status === "pending")
+        projection.runtimeRequests.some((request) => request.status === "pending") ||
+        (automaticFallback !== undefined &&
+          (!source.quotaRecoveryPending ||
+            limited?.class !== "usage_limit" ||
+            limited.code === "quota_start_refused" ||
+            (limited.resetAt != null &&
+              Date.parse(limited.resetAt) <= DateTime.toEpochMillis(yield* DateTime.now)) ||
+            !(yield* serverSettings.getSettings.pipe(
+              Effect.map((settings) => settings.fallbackToAvailableAccounts),
+              Effect.orElseSucceed(() => false),
+            )) ||
+            projection.thread.settledOverride === "settled" ||
+            !modelSelectionsEqual(source.modelSelection, automaticFallback.threadSelection) ||
+            !modelSelectionsEqual(
+              projection.thread.modelSelection,
+              automaticFallback.threadSelection,
+            ) ||
+            (projection.thread.snoozedUntil != null &&
+              DateTime.toEpochMillis(projection.thread.snoozedUntil) >
+                DateTime.toEpochMillis(yield* DateTime.now)) ||
+            (yield* stopReachedRun(command, command.threadId, source.id))))
       ) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
@@ -8573,8 +8618,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     // Ordinary steers follow their target. A delegated wake belongs to the task that
     // spawned the work, which delegatedTaskRuns traces through its delivery message.
+    const quotaContinuationOfRunId =
+      automaticFallback === undefined ? undefined : command.manualContinuationOfRunId;
     const taskSourceRunId =
       command.restartContinuationOfRunId ??
+      quotaContinuationOfRunId ??
       (command.delegatedCompletion === undefined ? command.steerFollowUpOfRunId : undefined);
     const continuedTaskId = projection.runs.find((run) =>
       taskSourceRunId === undefined
@@ -9212,6 +9260,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       dispatchMode.type === "start_immediately" ||
       dispatchMode.type === "queue_after_active";
     const shouldQueue = queueBehindRun !== undefined && startsOrQueuesRun;
+    // A queued send that named no model keeps following the thread's pick until it starts.
+    if (
+      shouldQueue &&
+      automaticFallback !== undefined &&
+      automaticFallback.requestedSelection === undefined &&
+      command.manualContinuationOfRunId === undefined
+    ) {
+      command = { ...command, modelSelection: undefined };
+    }
     // An explicit pick queued ahead reaches the thread only when its run starts. A goal or
     // restart command that stops the active run goes first, so nothing queued applies before it.
     // Buffered provider wakes drain output their own provider already produced.
@@ -9451,6 +9508,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.manualContinuationOfRunId === undefined
           ? {}
           : { manualContinuationOfRunId: command.manualContinuationOfRunId }),
+        ...(quotaContinuationOfRunId === undefined ? {} : { quotaContinuationOfRunId }),
         ...(command.usageLimitContinuationOfRunId === undefined
           ? {}
           : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
@@ -9869,6 +9927,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.manualContinuationOfRunId === undefined
           ? {}
           : { manualContinuationOfRunId: command.manualContinuationOfRunId }),
+        ...(quotaContinuationOfRunId === undefined ? {} : { quotaContinuationOfRunId }),
         ...(command.usageLimitContinuationOfRunId === undefined
           ? {}
           : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
@@ -10742,6 +10801,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(command.manualContinuationOfRunId === undefined
         ? {}
         : { manualContinuationOfRunId: command.manualContinuationOfRunId }),
+      ...(quotaContinuationOfRunId === undefined ? {} : { quotaContinuationOfRunId }),
       ...(command.usageLimitContinuationOfRunId === undefined
         ? {}
         : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
@@ -11354,6 +11414,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       };
       const task: OrchestrationV2Subagent = {
         id: taskNodeId,
+        ...(command.quotaRoute && { quotaRoute: command.quotaRoute }),
         threadId: command.parentThreadId,
         runId: parentRun.id,
         parentNodeId: command.parentNodeId,
@@ -12179,7 +12240,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const now = yield* DateTime.now;
     const updatedTask: OrchestrationV2Subagent = {
       ...task,
-      remoteChild,
+      remoteChild:
+        command.recoveredOn && remoteChild
+          ? { ...remoteChild, quotaRoute: { reason: "equivalent" } }
+          : remoteChild,
+      ...(command.recoveredOn && {
+        providerInstanceId: command.recoveredOn.instanceId,
+        model: command.recoveredOn.model,
+        modelSelection: command.recoveredOn,
+      }),
       status: command.status,
       result: command.result,
       ...(command.executedModel === undefined ? {} : { executedModel: command.executedModel }),
@@ -17092,6 +17161,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     resultRun: OrchestrationV2Run,
     settledContinuationOf?: RunId,
   ) => {
+    if (resultRun.quotaRecoveryPending) return Effect.succeed(true);
     // A background task can settle before the terminal reaction has queued an unread steer.
     // The same snapshot must show either the pending steer or its follow-up run.
     if (child.turnItems.some((item) => item.runId === resultRun.id && isUnreadSteer(item))) {
@@ -18344,14 +18414,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         // latestExecutedRun skips a continuation cancelled by another restart before it started.
         if (
           latest !== null &&
-          (yield* restartBlocksAutoSettlement(latestRestartContinuation(runs, latest)).pipe(
-            mapDispatchError(command),
-          ))
+          (latest.quotaRecoveryPending ||
+            (yield* restartBlocksAutoSettlement(latestRestartContinuation(runs, latest)).pipe(
+              mapDispatchError(command),
+            )))
         ) {
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
             commandType: command.type,
-            cause: "The thread is waiting for a restart continuation.",
+            cause: latest.quotaRecoveryPending
+              ? "The thread is waiting for usage-limit recovery."
+              : "The thread is waiting for a restart continuation.",
           });
         }
         if (
@@ -19627,6 +19700,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (stored.event.type !== "run.updated") return;
       const threadId = stored.event.threadId;
       const run = stored.event.payload;
+      if (run.quotaRecoveryPending === false)
+        return yield* parentUpdates.run(threadId, updateDelegatedParentTask(threadId, run.id));
       // Take parent and child locks sequentially, never nested: delegation holds the parent
       // while writing child events, so nesting parent inside child would invert the order.
       // The keyed semaphores are neither reentrant nor deadlock-aware.
@@ -20200,6 +20275,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return effectOutbox.awaitSettled(`effect:restart-continuation:${run.id}`).pipe(Effect.ignore);
     }),
     dispatch: dispatchWithReceipt,
+    releaseQuotaRecovery: Effect.fn("OrchestratorV2.releaseQuotaRecovery")(
+      function (threadId, runId) {
+        return threadDispatch
+          .withLock(
+            threadId,
+            Effect.gen(function* () {
+              const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+                runIds: [runId],
+              });
+              const run = runs[0];
+              if (!run?.quotaRecoveryPending) return;
+              yield* writeSystemEvents([
+                {
+                  type: "run.updated",
+                  threadId,
+                  runId,
+                  occurredAt: yield* DateTime.now,
+                  payload: { ...run, quotaRecoveryPending: false },
+                },
+              ]);
+            }),
+          )
+          .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+      },
+    ),
     autoArmLimitRecovery: Effect.fn("OrchestratorV2.autoArmLimitRecovery")(function (input) {
       return threadDispatch.withLock(
         input.threadId,

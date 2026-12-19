@@ -14,6 +14,7 @@ import {
   planAutoSettleSettingsSync,
   planMobileScopedSettingsClear,
   planMobileScopedSettingsPatch,
+  planServerSettingsWrites,
   resolveMobileSettingsTargets,
   toggleSettingsEnvironment,
   uniformMobileSetting,
@@ -37,6 +38,25 @@ describe("scopedServerSettings", () => {
   const envA = EnvironmentId.make("env-a");
   const envB = EnvironmentId.make("env-b");
   const proj1 = ProjectId.make("proj-1");
+
+  it("only writes account switching to connected environments outside project scope", () => {
+    const envs = [
+      { environmentId: envA, label: "Studio", serverConfig: makeConfig() },
+      {
+        environmentId: envB,
+        label: "Laptop",
+        connection: { phase: "offline" as const },
+        serverConfig: makeConfig(),
+      },
+    ];
+    const targets = resolveMobileSettingsTargets(envs, null);
+    const patch = { fallbackToAvailableAccounts: true };
+    expect(planServerSettingsWrites(targets, false, patch)).toEqual([
+      { environmentId: envA, patch },
+    ]);
+    const project = resolveMobileSettingsTargets(envs, [{ environmentId: envA, id: proj1 }]);
+    expect(planServerSettingsWrites(project, true, patch)).toEqual([]);
+  });
 
   it("plans project-scoped overrides and clears them back to environment defaults", () => {
     const envs = [

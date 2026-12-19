@@ -1,8 +1,11 @@
+import { applyUsageLimitsUpdate } from "@t3tools/provider-core/server/usageLimits";
+import { coalesceQuotaIntent, exhaustedPools, linkedEvidence } from "./quotaRouting.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  OrchestratorMcpQuotaIntent,
   type AuthMcpClientAccess,
   CommandId,
   EventId,
@@ -38,6 +41,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -234,8 +238,8 @@ const boxProjects: ReadonlyArray<Project> = [
   },
 ];
 
-const serveBox = (thread: BoxThread) => {
-  return servePeer(box, boxToolkitLayer(thread));
+const serveBox = (thread: BoxThread, withCodex = false) => {
+  return servePeer(box, boxToolkitLayer(thread, withCodex));
 };
 
 const boxRunId = RunId.make("run:box");
@@ -244,7 +248,7 @@ const boxQueuedRunId = RunId.make("run:box-queued");
 const boxWakeRunId = RunId.make("run:box-wake");
 const continuationOf = (runId: RunId) => RunId.make(`${runId}:restarted`);
 
-const boxToolkitLayer = (thread: BoxThread) => {
+const boxToolkitLayer = (thread: BoxThread, withCodex: boolean) => {
   const runId = boxRunId;
   const interrupts = new Set<string>();
   const shellOf = (threadId: ThreadId) =>
@@ -432,7 +436,21 @@ const boxToolkitLayer = (thread: BoxThread) => {
             threadId: input.threadId,
             run: runOf(yield* Ref.get(thread.status), runId),
             timedOut: Option.isNone(settled),
-            ...(Option.isSome(settled) ? { resultRun: runOf("completed", boxLaterRunId) } : {}),
+            ...(Option.isSome(settled)
+              ? {
+                  resultRun: {
+                    ...runOf("completed", boxLaterRunId),
+                    ...((yield* Ref.get(thread.status)) === "failed" && {
+                      quotaContinuationOfRunId: runId,
+                      providerInstanceId: ProviderInstanceId.make("claude-spare"),
+                      modelSelection: {
+                        model: "claude-sonnet-4-6",
+                        instanceId: ProviderInstanceId.make("claude-spare"),
+                      },
+                    }),
+                  },
+                }
+              : {}),
           };
         }
         // Unpinned, a wait reports the latest run: a later one once there is one.
@@ -633,7 +651,14 @@ const boxToolkitLayer = (thread: BoxThread) => {
     );
     return ThreadManagement.layer.pipe(
       Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
-      Layer.provideMerge(Layer.merge(layerOrchestrator, ServerSettings.layerTest())),
+      Layer.provideMerge(
+        Layer.merge(
+          layerOrchestrator,
+          ServerSettings.layerTest({
+            providerInstances: { [boxClaude.instanceId]: { driver: "claudeAgent", enabled: true } },
+          }),
+        ),
+      ),
       Layer.provideMerge(EventSink.layer.pipe(Layer.provide(layerStores))),
       Layer.provideMerge(layerStores),
       Layer.provideMerge(layerBoxSecrets),
@@ -766,8 +791,16 @@ const boxToolkitLayer = (thread: BoxThread) => {
         ),
       ),
     ),
-    Layer.provide(ProviderRegistryMock.layer([boxClaude])),
-    Layer.provide(ProviderAdapterRegistry.layerFromAdapters([boxClaudeAdapter])),
+    Layer.provide(
+      ProviderRegistryMock.layer(
+        withCodex ? [boxClaude, { ...boxClaude, driver, instanceId, models: [] }] : [boxClaude],
+      ),
+    ),
+    Layer.provide(
+      ProviderAdapterRegistry.layerFromAdapters(
+        withCodex ? [boxClaudeAdapter, adapter] : [boxClaudeAdapter],
+      ),
+    ),
     Layer.provide(
       Layer.effect(
         ProjectService.ProjectService,
@@ -847,6 +880,7 @@ const makeLaptop = (
   kept?: Context.Context<Layer.Success<ReturnType<typeof layerLinkingEnvironment>>>,
   /** Runs as each follow attempt here starts, on its follower's fiber. */
   beforeFollow: Effect.Effect<void, Orchestrator.OrchestratorV2Error> = Effect.void,
+  providers: readonly ServerProvider[] = [],
 ) =>
   Effect.gen(function* () {
     const linking = kept ?? (yield* layerLinkingEnvironment(laptop).pipe(Layer.build));
@@ -911,6 +945,7 @@ const makeLaptop = (
               }),
             ),
           ),
+          Layer.provide(ProviderRegistryMock.layer(providers)),
           Layer.provideMerge(PeerForwarding.layer),
           Layer.provide(
             Layer.effect(
@@ -1169,18 +1204,20 @@ const captureThreadReads = (
 };
 
 const setupDelegation = (options?: {
+  readonly withCodex?: boolean;
+  readonly providers?: readonly ServerProvider[];
   readonly access?: AuthMcpClientAccess;
   readonly parentModelSelection?: ModelSelection;
   readonly startRemote?: boolean;
 }) =>
   Effect.gen(function* () {
     const thread = yield* makeBoxThread;
-    const b = yield* serveBox(thread);
+    const b = yield* serveBox(thread, options?.withCodex);
     const offers = yield* SubscriptionRef.make<
       ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
     >([]);
     const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
-    const a = yield* makeLaptop(database, offers);
+    const a = yield* makeLaptop(database, offers, undefined, Effect.void, options?.providers);
     if (options?.startRemote) yield* a.remote.start();
     yield* linkTo(a.links, b, options?.access ?? "full-access");
     yield* seedParent(a, options?.parentModelSelection);
@@ -1449,6 +1486,237 @@ it.effect.each([
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("an older peer cannot substitute an independent reviewer", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { a, thread } = yield* setupDelegation();
+      const result = yield* a.call("delegate_task", {
+        task: "Review",
+        role: "review",
+        target: { environmentId: box.environmentId },
+      });
+      expect(result.isError).toBe(true);
+      expect(yield* Ref.get(thread.launchedWith)).toBeNull();
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it("rejects unbounded peer policy before a launch can retain it", () => {
+  const ids = Array.from({ length: 129 }, (_, i) => "provider-" + i + "/model");
+  const crowded = {
+    ...boxClaude,
+    driver: ProviderDriverKind.make("opencode"),
+    models: ids.map((slug) => ({ ...boxClaude.models[0]!, slug })),
+  };
+  expect(
+    exhaustedPools([crowded], "task", 0, (_, model) => (model ? { resetAt: 1 } : undefined)),
+  ).toBeUndefined();
+  const decode = Schema.decodeUnknownOption(OrchestratorMcpQuotaIntent);
+  const exclusion = { driver: "codex", resetAt: 1, pool: "a".repeat(64) };
+  const pick = { instanceId: "codex", model: "model" };
+  const intent = {
+    parentFamily: "gpt",
+    independent: false,
+    equivalent: true,
+    alternatives: [pick],
+    exclusions: [exclusion],
+  };
+  expect(Option.isSome(decode(intent))).toBe(true);
+  const repeated = Option.getOrThrow(
+    decode({
+      ...intent,
+      alternatives: [pick, pick],
+      exclusions: [exclusion, { ...exclusion, resetAt: 2 }],
+    }),
+  );
+  const distinct = coalesceQuotaIntent(repeated);
+  expect(distinct.alternatives).toEqual([pick]);
+  expect(distinct.exclusions).toMatchObject([{ ...exclusion, resetAt: 2 }]);
+  for (const input of [
+    { alternatives: Array.from({ length: 17 }, () => pick) },
+    { exclusions: Array.from({ length: 129 }, () => exclusion) },
+    { exclusions: [{ ...exclusion, resetAt: Number.MAX_SAFE_INTEGER }] },
+    { exclusions: [{ ...exclusion, estimatedRetryAt: -1 }] },
+    { exclusions: [{ ...exclusion, pool: "short" }] },
+    { exclusions: [{ ...exclusion, subscription: "guessable" }] },
+    { configured: { ...pick, options: { data: "a".repeat(65536) } } },
+    { configured: { ...pick, model: "界".repeat(24_000) } },
+  ])
+    expect(Option.isNone(decode({ ...intent, ...input }))).toBe(true);
+});
+
+it("excludes a shared or ambiguous subscription only in its spent pool without forwarding its login", () => {
+  const source = {
+    ...boxClaude,
+    auth: { status: "authenticated" as const, email: "one@example.com" },
+    usageLimits: {
+      checkedAt: "2026-01-01T00:00:00Z",
+      windows: [
+        {
+          id: "seven_day_sonnet",
+          kind: "weekly" as const,
+          label: "Sonnet",
+          usedPercent: 100,
+          resetsAt: "2026-01-03T00:00:00Z",
+        },
+      ],
+    },
+  };
+  const exclusions = exhaustedPools([source], "task", Date.parse("2026-01-02T00:00:00Z"))!;
+  expect(exclusions).toHaveLength(1);
+  expect(exclusions[0]).not.toHaveProperty("subscription");
+  const now = Date.parse("2026-01-02T00:00:00Z");
+  const ambiguous = {
+    ...source,
+    auth: { ...source.auth, email: "other@example.com", profileId: "work", workspaceId: "abc" },
+  };
+  expect(exhaustedPools([source, ambiguous], "task", now)).toEqual(exclusions);
+  const read = linkedEvidence(exclusions, "task");
+  const model = "claude-sonnet-4-6";
+  const reset = Date.parse("2026-01-03T00:00:00Z");
+  expect(read(source, model)?.resetAt).toBe(reset);
+  expect(read(boxClaude, model)?.resetAt).toBe(reset);
+  expect(read(source, "claude-opus")?.resetAt).toBe(0);
+  expect(
+    read({ ...boxClaude, auth: { status: "authenticated", email: "two@example.com" } }, model)
+      ?.resetAt,
+  ).toBe(reset);
+  const identified = {
+    ...source,
+    auth: { ...source.auth, workspaceId: "d86b242c-c395-4ff2-b1a5-202fa62e2278" },
+  };
+  const separate = {
+    ...source,
+    auth: { ...source.auth, workspaceId: "df52619c-931b-4761-aeff-3195138a2156" },
+  };
+  const pools = exhaustedPools([identified], "task", now)!;
+  expect(JSON.stringify(pools)).not.toContain(identified.auth.workspaceId);
+  const check = linkedEvidence(pools, "task");
+  expect(check(identified, model)?.resetAt).toBe(reset);
+  expect(check(ambiguous, model)?.resetAt).toBe(reset);
+  expect(check(separate, model)?.resetAt).toBe(0);
+  const refreshed = {
+    ...identified,
+    usageLimits: {
+      checkedAt: "2026-01-02T00:00:01Z",
+      windows: [{ ...identified.usageLimits.windows[0]!, usedPercent: 15 }],
+    },
+  };
+  expect(check(refreshed, model, now + 2000)?.resetAt).toBe(0);
+  const previous = { ...refreshed.usageLimits, checkedAt: "2026-01-01T01:00:00Z" };
+  const earlierRefresh = { ...refreshed, usageLimits: previous };
+  expect(check(earlierRefresh, model, now)?.resetAt).toBe(0);
+  const stale = { ...previous, checkedAt: "2025-12-31T23:59:59Z" };
+  const other = { ...previous.windows[0]!, id: "five_hour", resetsAt: "2026-01-02T03:00:00Z" };
+  const partial = applyUsageLimitsUpdate({
+    previous: stale,
+    checkedAt: refreshed.usageLimits.checkedAt,
+    update: { windows: [other] },
+  });
+  expect(check({ ...refreshed, usageLimits: partial }, model, now + 2000)?.resetAt).toBe(reset);
+  expect(
+    check(
+      { ...refreshed, usageLimits: { ...refreshed.usageLimits, windows: [other] } },
+      model,
+      now + 2000,
+    )?.resetAt,
+  ).toBe(reset);
+  const observed = exhaustedPools([identified], "task", now, () => ({ resetAt: reset }))!;
+  expect(linkedEvidence(observed, "task")(earlierRefresh, model, now)?.resetAt).toBe(reset);
+
+  expect(check(refreshed, model, reset)?.resetAt).toBe(reset);
+  expect(
+    check(
+      {
+        ...refreshed,
+        usageLimits: { ...refreshed.usageLimits, unavailable: { reason: "probeFailed" } },
+      },
+      model,
+      now + 2000,
+    )?.resetAt,
+  ).toBe(reset);
+  expect(read(refreshed, model, now + 2000)?.resetAt).toBe(reset);
+});
+
+it("keeps linked Go, provider and per-model budgets separate across different catalogues", () => {
+  const checkedAt = "2026-01-01T00:00:00Z";
+  const window = {
+    label: "Usage",
+    usedPercent: 100,
+    kind: "weekly" as const,
+    resetsAt: "2026-01-03T00:00:00Z",
+  };
+  const source = {
+    ...boxClaude,
+    driver: ProviderDriverKind.make("opencode"),
+    models: [],
+    usageLimits: {
+      checkedAt,
+      windows: [
+        { ...window, id: "go_weekly" },
+        { ...window, id: "budget_model", modelIds: ["opencode/limited"] },
+        { ...window, id: "budget_provider", providerIds: ["custom"] },
+      ],
+    },
+  };
+  const read = linkedEvidence(exhaustedPools([source], "task", Date.parse(checkedAt))!, "task");
+  for (const model of ["opencode-go/other", "opencode/limited", "custom/other"])
+    expect(read(source, model)?.resetAt, model).toBe(Date.parse(window.resetsAt));
+  for (const model of ["opencode/other", "anthropic/claude"])
+    expect(read(source, model)?.resetAt, model).toBe(0);
+});
+
+it.effect(
+  "legacy links refuse only affected targets and negotiated driver changes need a model",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { a, b, thread } = yield* setupDelegation({
+          withCodex: true,
+          providers: [
+            { ...boxClaude, driver: ProviderDriverKind.make("codex"), instanceId },
+            {
+              ...boxClaude,
+              usageLimits: {
+                checkedAt: "2026-01-01T00:00:00Z",
+                windows: [
+                  {
+                    id: "five_hour",
+                    label: "Session",
+                    kind: "session",
+                    usedPercent: 100,
+                    resetsAt: "2099-01-01T00:00:00Z",
+                  },
+                ],
+              },
+            },
+          ],
+        });
+        const delegate = (target: Record<string, unknown>) =>
+          a.call("delegate_task", {
+            task: "Run the suite.",
+            target: { environmentId: box.environmentId, ...target },
+          });
+        expect(
+          (yield* delegate({ driverKind: "claudeAgent", model: "claude-sonnet-4-6" })).isError,
+        ).toBe(true);
+        expect(
+          (yield* delegate({ providerInstanceId: "ambiguous", model: "gpt-5.4" })).isError,
+        ).toBe(true);
+        expect(
+          (yield* delegate({ providerInstanceId: instanceId, model: "gpt-5.4" })).isError,
+        ).toBe(false);
+        yield* Ref.set(
+          b.descriptor,
+          descriptorOf("environment-box", "Box", { delegateQuotaRouting: true }),
+        );
+        const missing = yield* delegate({ driverKind: "claudeAgent" });
+        expect(JSON.stringify(missing.content)).toContain("target_required");
+        expect((yield* Ref.get(thread.launchedWith))?.modelSelection.instanceId).toBe(instanceId);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("a task naming another driver there never runs its model on the parent's instance", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -1559,15 +1827,30 @@ it.effect("fails the task when the box revokes the link, and cancel interrupts i
 it.effect("a task's result is its own run's whole last reply, not a later run's", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const { thread, a } = yield* setupDelegation();
+      const { thread, b, a } = yield* setupDelegation();
+      yield* Ref.set(
+        b.descriptor,
+        descriptorOf("environment-box", "Box", {
+          runScopedThreadWait: true,
+          delegateQuotaRouting: true,
+        }),
+      );
 
       const result = yield* a.call("delegate_task", {
         task: "Review the diff.",
         role: "review",
-        target: { environmentId: box.environmentId },
+        target: {
+          environmentId: box.environmentId,
+          driverKind: boxClaude.driver,
+          model: "claude-sonnet-4-6",
+        },
         clientRequestId: "review-on-box",
       });
       expect(result.isError, JSON.stringify(result.content)).toBe(false);
+      expect((yield* Ref.get(thread.delegatedFrom))?.quotaPolicy).toEqual({
+        equivalent: false,
+        exclusions: [],
+      });
       const { taskId } = result.structuredContent as { taskId: NodeId };
       // The role reaches the thread there, as it does a child here.
       expect(yield* Ref.get(thread.message)).toBe(
@@ -1628,6 +1911,47 @@ it.effect("a task whose thread there waits on its own task ends with the answer 
       expect(status.structuredContent).toMatchObject({
         status: "completed",
         executedModel: null,
+      });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a remote quota failure stays open until its authorised account returns the result", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { a, thread, b } = yield* setupDelegation();
+      yield* Ref.set(
+        b.descriptor,
+        descriptorOf("environment-box", "Box", {
+          runScopedThreadWait: true,
+          delegateQuotaRouting: true,
+        }),
+      );
+      const called = yield* a.call("delegate_task", {
+        task: "Review",
+        target: {
+          environmentId: box.environmentId,
+          driverKind: boxClaude.driver,
+          model: "claude-sonnet-4-6",
+        },
+      });
+      const taskId = (called.structuredContent as { taskId: NodeId }).taskId;
+      yield* Ref.set(thread.nested, true);
+      yield* Ref.set(thread.status, "failed");
+      yield* Deferred.succeed(thread.finished, undefined);
+      yield* Deferred.await(thread.nestedWaiting);
+      const pending = yield* a.call("task_status", { taskId });
+      expect(pending.structuredContent).toMatchObject({ workState: "working" });
+      yield* Ref.set(thread.laterReply, "The replacement finished.");
+      yield* Deferred.succeed(thread.nestedSettled, undefined);
+      expect(yield* taskResult(a, taskId)).toMatchObject({
+        status: "completed",
+        result: "The replacement finished.",
+      });
+      const finished = yield* a.call("task_status", { taskId });
+      expect(finished.structuredContent).toMatchObject({
+        providerInstanceId: "claude-spare",
+        quotaRoute: { reason: "equivalent" },
       });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),

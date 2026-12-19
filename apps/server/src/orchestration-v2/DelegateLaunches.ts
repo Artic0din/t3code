@@ -13,7 +13,16 @@ import {
   usageReports,
   workspaceUsage,
 } from "@t3tools/provider-core/server/usageLimits";
-import { exhaustedUsageWindow, windowLimitsModel } from "@t3tools/shared/usageLimits";
+import {
+  type QuotaObservation,
+  type QuotaEvidence,
+  quotaEvidence,
+  quotaModel,
+  QUOTA_ESTIMATE_MS,
+  SHORT_QUOTA_HOLD_MS,
+  exhaustedUsageWindow,
+  windowLimitsModel,
+} from "@t3tools/shared/usageLimits";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -33,6 +42,7 @@ import type { EffectOutboxError } from "./EffectOutbox.ts";
 const OBSERVATION_MS = 30_000;
 const MAX_RECOVERY_WINDOW = 24;
 const BACKOFF_MS = 2_000;
+export type Refusal = number | { readonly estimatedRetryAt: number };
 
 type Pressure =
   | { readonly phase: "healthy" }
@@ -85,7 +95,8 @@ function retryAt(item: LimitSignal, rateLimited: boolean, timedRetries?: Map<str
   )
     return;
   const at = DateTime.toEpochMillis(item.updatedAt);
-  const reset = failure.resetAt == null ? 0 : Date.parse(failure.resetAt);
+  const reset =
+    failure.class !== "usage_limit" || failure.resetAt == null ? 0 : Date.parse(failure.resetAt);
   // A terminal can retain a retry for an unrelated error. Only suppress the
   // fallback if this run already applied the same retry's pressure deadline.
   if (item.retry?.retryDelayMs != null) {
@@ -147,6 +158,8 @@ export interface LaunchSlot {
 }
 
 interface Job {
+  readonly sourceQuota: QuotaObservation | undefined;
+  readonly sourceResetAt: number | undefined;
   readonly checkout: string | undefined;
   readonly instanceId: ProviderInstanceId;
   readonly model: string | undefined;
@@ -157,9 +170,12 @@ interface Job {
   readonly arrival: number;
   parentTurn: number;
   grantOrder?: number;
-  ready: Deferred.Deferred<void>;
+  provider: ServerProvider | undefined;
+  ready: Deferred.Deferred<Refusal | undefined>;
 }
 interface QuotaHold {
+  readonly failureId?: string;
+  readonly estimate?: number;
   readonly model?: string | Pick<ServerProviderUsageWindow, "id" | "modelIds">;
   readonly probeUntil?: number;
   readonly candidateUntil?: number;
@@ -169,7 +185,7 @@ interface QuotaHold {
 }
 
 function quotaDeadline(hold: QuotaHold | undefined) {
-  return Math.max(hold?.probeUntil ?? 0, hold?.reset ?? 0);
+  return Math.max(hold?.probeUntil ?? 0, hold?.reset ?? 0, hold?.estimate ?? 0);
 }
 
 function loginChanged(previous: ServerProvider["auth"], auth: ServerProvider["auth"]) {
@@ -241,6 +257,26 @@ function reconcileQuota(
     const confirmed =
       !provider.partial &&
       (!usageLimits.unavailable || (workspace && usageLimits.unavailable.reason === "unsupported"));
+    if (
+      typeof model === "string" &&
+      hold.failureId &&
+      confirmed &&
+      provider.driver !== "opencode"
+    ) {
+      const current = exhaustedUsageWindow(provider, now, model);
+      if (!current) {
+        next = undefined;
+        continue;
+      }
+      if (current.resetsAt)
+        next = {
+          ...hold,
+          at: Date.parse(usageLimits.checkedAt),
+          reset: Date.parse(current.resetsAt),
+          estimate: 0,
+        };
+      continue;
+    }
     const window =
       model === undefined
         ? exhaustedUsageWindow(provider, now, null)
@@ -327,13 +363,57 @@ function modelBlocked({ modelResets }: Account, model: string | undefined) {
   );
 }
 
-function nextJob(account: Account, waiting: ReadonlySet<string>) {
+// Only a deadline the provider or its usage report gave counts. A startup
+// candidate or probe is still a guess, and a retry delay clears by itself.
+function confirmedReset(account: Account, model: string | undefined) {
+  let reset = account.quota?.reset ?? 0;
+  if (model)
+    for (const [id, { model: window, reset: end }] of account.modelResets)
+      if (
+        id === model ||
+        (typeof window === "object" &&
+          (window.modelIds?.includes(model) ?? windowLimitsModel(window, model)))
+      )
+        reset = Math.max(reset, end);
+  return reset;
+}
+
+function limitedUntil(account: Account, model: string | undefined, now: number) {
+  const reset = confirmedReset(account, model);
+  return reset - now > SHORT_QUOTA_HOLD_MS ? reset : undefined;
+}
+
+function observedQuota(account: Account, model: string | undefined): QuotaEvidence {
+  return {
+    resetAt: confirmedReset(account, model),
+    estimatedRetryAt: Math.max(
+      account.quota?.estimate ?? 0,
+      model ? (account.modelResets.get(model)?.estimate ?? 0) : 0,
+    ),
+  };
+}
+
+function jobQuota(job: Job, now: number) {
+  const here = observedQuota(job.account, job.model);
+  const remote = job.provider && job.sourceQuota?.(job.provider, job.model ?? null, now);
+  const evidence = remote
+    ? {
+        resetAt: Math.max(here.resetAt ?? 0, remote.resetAt ?? 0),
+        estimatedRetryAt: Math.max(here.estimatedRetryAt ?? 0, remote.estimatedRetryAt ?? 0),
+      }
+    : job.sourceResetAt && job.sourceResetAt > now
+      ? { ...here, resetAt: Math.max(here.resetAt ?? 0, job.sourceResetAt) }
+      : here;
+  return job.provider ? quotaEvidence(job.provider, job.model ?? null, now, evidence) : evidence;
+}
+
+function nextJob(account: Account, waiting: ReadonlySet<string>, now: number) {
   // Siblings can inherit different rotation positions when two login queues merge.
   const heads = new Map<ThreadId, Job>();
   let retry: Job | undefined;
   for (const job of account.pending) {
     if (job.checkout && waiting.has(job.checkout)) continue;
-    if (modelBlocked(account, job.model)) continue;
+    if (modelBlocked(account, job.model) || (jobQuota(job, now).resetAt ?? 0) > now) continue;
     if (job.grantOrder !== undefined) {
       if (job.grantOrder < (retry?.grantOrder ?? Infinity)) retry = job;
       continue;
@@ -352,7 +432,31 @@ function nextJob(account: Account, waiting: ReadonlySet<string>) {
 export class DelegateLaunches extends Context.Service<
   DelegateLaunches,
   {
-    readonly quotaBlocks: Effect.Effect<readonly [ProviderInstanceId, string | null][]>;
+    /**
+     * Instances, or one model of an instance, that a usage limit holds. The
+     * third entry is the reset a new start is refused until, or null while a
+     * start would wait in the queue.
+     */
+    readonly observations: (
+      providers: readonly ServerProvider[],
+    ) => Effect.Effect<QuotaObservation>;
+    readonly correctReset: (
+      instanceId: ProviderInstanceId,
+      failureId: string,
+      resetAt: string,
+    ) => Effect.Effect<void>;
+    readonly succeeded: (
+      instanceId: ProviderInstanceId,
+      model: string,
+      startedAt: number,
+    ) => Effect.Effect<void>;
+    readonly quotaBlocks: Effect.Effect<
+      readonly (readonly [ProviderInstanceId, string | null, number | null])[]
+    >;
+    /** The reset a new start of the model is refused until, read from the pool `acquire` would use. */
+    readonly refusedUntil: (
+      instanceId: ProviderInstanceId,
+    ) => Effect.Effect<(model: string) => number | undefined>;
     readonly acquire: (
       instanceId: ProviderInstanceId,
       parent: ThreadId,
@@ -360,10 +464,23 @@ export class DelegateLaunches extends Context.Service<
       slot: LaunchSlot,
       model?: string,
       checkout?: string,
+      sourceResetAt?: number,
+      sourceQuota?: QuotaObservation,
     ) => Effect.Effect<
-      { valid: Effect.Effect<boolean>; retry: Effect.Effect<void, EffectOutboxError> },
+      {
+        /** Set when a long hold refused the start; the caller settles the run. */
+        limitedUntil: Refusal | undefined;
+        valid: Effect.Effect<boolean>;
+        retry: Effect.Effect<Refusal | undefined, EffectOutboxError>;
+      },
       EffectOutboxError,
       Scope.Scope
+    >;
+    /** Why a start is still waiting for admission, and until when if known. */
+    readonly startHold: (
+      attemptId: RunAttemptId,
+    ) => Effect.Effect<
+      { until: number | null; reason: "usage_limit" | "provider_busy" } | undefined
     >;
     readonly accepted: (attemptId: RunAttemptId) => Effect.Effect<void>;
     readonly observe: (
@@ -619,6 +736,9 @@ const make = Effect.gen(function* () {
           const now = yield* Clock.currentTimeMillis;
           const { sources, latest } = yield* accountSnapshots(snapshots);
           movePending((id) => sources.get(id)?.key);
+          for (const account of accounts.values()) {
+            for (const job of account.pending) job.provider = sources.get(job.instanceId)?.provider;
+          }
           for (const [key, reports] of latest) {
             const account = accounts.get(key);
             if (!account) continue;
@@ -671,19 +791,33 @@ const make = Effect.gen(function* () {
     }
     for (const [key, account] of accounts) {
       const { launches, pending } = account;
-      for (const [model, { reset }] of account.modelResets) {
+      for (const [model, hold] of account.modelResets) {
+        const reset = quotaDeadline(hold);
         if (reset > now) deadline = Math.min(deadline, reset);
         else {
           account.modelResets.delete(model);
           limit(account, now);
         }
       }
+      for (const job of pending) {
+        const { resetAt = 0, estimatedRetryAt = 0 } = jobQuota(job, now);
+        if (resetAt > now) deadline = Math.min(deadline, resetAt);
+        const until =
+          estimatedRetryAt > now
+            ? { estimatedRetryAt }
+            : resetAt - now > SHORT_QUOTA_HOLD_MS
+              ? resetAt
+              : undefined;
+        if (until === undefined) continue;
+        pending.delete(job);
+        yield* Deferred.succeed(job.ready, until);
+      }
       const blockedUntil = quotaDeadline(account.quota);
       if (blockedUntil > now) {
         deadline = Math.min(deadline, blockedUntil);
         continue;
       }
-      if (account.quota?.reset) {
+      if (account.quota?.reset || account.quota?.estimate) {
         delete account.quota;
         account.pressure = transition(account.pressure, now, { type: "quota-opened" });
       }
@@ -715,7 +849,7 @@ const make = Effect.gen(function* () {
           continue;
         }
       }
-      const job = nextJob(account, waiting);
+      const job = nextJob(account, waiting, now);
       if (!job) continue;
       const local = starting.get(account) ?? 0;
       if (occupied >= job.slot.capacity || local >= job.slot.capacity) continue;
@@ -744,17 +878,68 @@ const make = Effect.gen(function* () {
   });
   yield* dispatch.pipe(Effect.forever, Effect.forkScoped);
 
+  // Corrections can commit on the session stream before the run sees its terminal.
+  const corrections = new Map<string, number>();
+  const correctionKey = (instanceId: ProviderInstanceId, id: string) =>
+    JSON.stringify([instanceId, id]);
+  const snapshotFor = Effect.fnUntraced(function* (id: ProviderInstanceId) {
+    const cached = providers && (yield* providers.getProviders).find((p) => p.instanceId === id);
+    const source = yield* accountKey(id, cached);
+    return { ...source, provider: source.provider ?? cached };
+  });
   return DelegateLaunches.of({
+    observations: Effect.fn("DelegateLaunches.observations")(function* (snapshots) {
+      const { sources } = yield* accountSnapshots(snapshots);
+      return (provider, model) => {
+        const source = sources.get(provider.instanceId);
+        if (!source) return;
+        const canonical = model === null ? undefined : quotaModel(provider, model);
+        const account = accounts.get(launchKey(source.key, canonical));
+        if (!account) return;
+        updateLogin(account, source.provider);
+        return observedQuota(account, canonical);
+      };
+    }),
+    correctReset: Effect.fn("DelegateLaunches.correctReset")(function* (instanceId, id, resetAt) {
+      const reset = Date.parse(resetAt);
+      if (!Number.isFinite(reset)) return;
+      const key = correctionKey(instanceId, id);
+      for (const account of accounts.values()) {
+        if (account.quota?.failureId === key) {
+          account.quota = { ...account.quota, reset, estimate: 0 };
+          return yield* signal;
+        }
+        for (const [model, hold] of account.modelResets) {
+          if (hold.failureId !== key) continue;
+          account.modelResets.set(model, { ...hold, reset, estimate: 0 });
+          return yield* signal;
+        }
+      }
+      corrections.set(key, reset);
+      if (corrections.size > 4096) corrections.delete(corrections.keys().next().value!);
+    }),
+    succeeded: Effect.fn("DelegateLaunches.succeeded")(function* (instanceId, model, startedAt) {
+      const { key, provider } = yield* snapshotFor(instanceId);
+      const canonical = provider ? quotaModel(provider, model) : model;
+      const account = accounts.get(launchKey(key, canonical));
+      if (!account) return;
+      const hold = account.modelResets.get(canonical);
+      if (hold?.failureId && hold.at <= startedAt) account.modelResets.delete(canonical);
+      if (account.quota?.failureId && account.quota.at <= startedAt) delete account.quota;
+      yield* signal;
+    }),
     quotaBlocks: Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
-      const blocked: [ProviderInstanceId, string | null][] = [];
+      const blocked: [ProviderInstanceId, string | null, number | null][] = [];
       for (const { instanceId, driverKind, snapshot } of yield* instances.listInstances) {
         const { key } = yield* accountKey(instanceId);
         const account = accounts.get(key);
         if (driverKind !== "opencode") {
-          if (quotaDeadline(account?.quota) > now) {
-            blocked.push([instanceId, null]);
-            continue;
+          if (account && (account.quota?.reset ?? 0) > now) {
+            const until = limitedUntil(account, undefined, now);
+            blocked.push([instanceId, null, until ?? null]);
+            // A short account hold must not hide a longer model reset.
+            if (until !== undefined) continue;
           }
           if (!account?.modelResets.size) continue;
         }
@@ -762,22 +947,34 @@ const make = Effect.gen(function* () {
         for (const { slug, aliases = [] } of (yield* snapshot.getSnapshot).models)
           for (const model of [slug, ...aliases]) {
             const pool = accounts.get(launchKey(key, model));
-            if (pool && (quotaDeadline(pool.quota) > now || modelBlocked(pool, model)))
-              blocked.push([instanceId, model]);
+            if (pool && confirmedReset(pool, model) > now)
+              blocked.push([instanceId, model, limitedUntil(pool, model, now) ?? null]);
           }
       }
       return blocked;
     }),
+    refusedUntil: Effect.fn("DelegateLaunches.refusedUntil")(function* (instanceId) {
+      const now = yield* Clock.currentTimeMillis;
+      const { key } = yield* accountKey(instanceId);
+      return (model: string) => {
+        const account = accounts.get(launchKey(key, model));
+        return account && limitedUntil(account, model, now);
+      };
+    }),
     acquire: Effect.fn("DelegateLaunches.acquire")(
-      function* (instanceId, parent, attemptId, slot, model, checkout) {
-        const ready = yield* Deferred.make<void>();
-        const { key, provider } = yield* accountKey(instanceId);
+      function* (instanceId, parent, attemptId, slot, model, checkout, sourceResetAt, sourceQuota) {
+        const ready = yield* Deferred.make<Refusal | undefined>();
+        const { key, provider } = yield* snapshotFor(instanceId);
+        if (provider && model) model = quotaModel(provider, model);
         const job = yield* Effect.acquireRelease(
           Effect.sync(() => {
             movePending((id) => (id === instanceId ? key : undefined));
             const account = accountFor(launchKey(key, model));
             if (provider) updateLogin(account, provider);
             const queued: Job = {
+              sourceResetAt,
+              sourceQuota,
+              provider,
               parent,
               arrival: ++sequence,
               parentTurn: sequence,
@@ -808,22 +1005,25 @@ const make = Effect.gen(function* () {
           if (slot.setResendWaiting) yield* slot.setResendWaiting(true);
           yield* slot.release;
           yield* signal;
-          yield* Deferred.await(job.ready);
+          const limited = yield* Deferred.await(job.ready);
           if (slot.setResendWaiting) yield* slot.setResendWaiting(false);
+          return limited;
         });
-        yield* wait;
+        const limited = yield* wait;
         const retry = Effect.gen(function* () {
-          const current = yield* accountKey(instanceId);
+          const current = yield* snapshotFor(instanceId);
+          job.provider = current.provider;
           // Transfer the grant back into the queue without a gap for a younger sibling.
           job.account.launches.delete(attemptId);
           movePending((id) => (id === instanceId ? current.key : undefined));
           job.account = accountFor(launchKey(current.key, model));
-          job.ready = Deferred.makeUnsafe<void>();
+          job.ready = Deferred.makeUnsafe<Refusal | undefined>();
           job.account.pending.add(job);
-          yield* wait;
+          return yield* wait;
         });
         const valid = Effect.gen(function* () {
-          const current = yield* accountKey(instanceId);
+          const current = yield* snapshotFor(instanceId);
+          job.provider = current.provider;
           const { account } = job;
           if (accounts.get(launchKey(current.key, model)) !== account) return false;
           if (current.provider) updateLogin(account, current.provider);
@@ -835,8 +1035,10 @@ const make = Effect.gen(function* () {
             modelBlocked(account, model)
           )
             return false;
-          if (launch.phase === "starting") return true;
           const now = yield* Clock.currentTimeMillis;
+          const quota = jobQuota(job, now);
+          if ((quota.resetAt ?? 0) > now || (quota.estimatedRetryAt ?? 0) > now) return false;
+          if (launch.phase === "starting") return true;
           const { pressure } = account;
           if (
             pressure.phase !== "healthy" &&
@@ -862,9 +1064,26 @@ const make = Effect.gen(function* () {
           yield* signal;
           return true;
         });
-        return { valid, retry };
+        return { limitedUntil: limited, valid, retry };
       },
     ),
+    startHold: Effect.fn("DelegateLaunches.startHold")(function* (attemptId) {
+      const now = yield* Clock.currentTimeMillis;
+      for (const account of accounts.values())
+        for (const job of account.pending) {
+          if (job.attemptId !== attemptId) continue;
+          const reset = jobQuota(job, now).resetAt ?? 0;
+          if (reset > now) return { until: reset, reason: "usage_limit" as const };
+          const { pressure } = account;
+          const until = Math.max(
+            quotaDeadline(account.quota),
+            pressure.phase === "healthy" ? 0 : pressure.nextAt,
+          );
+          // A healthy account means the job waits on its checkout or a free slot.
+          if (pressure.phase === "healthy" && until <= now) return;
+          return { until: until > now ? until : null, reason: "provider_busy" as const };
+        }
+    }),
     accepted: Effect.fn("DelegateLaunches.accepted")(function* (attemptId) {
       for (const account of accounts.values()) {
         const launch = account.launches.get(attemptId);
@@ -877,11 +1096,17 @@ const make = Effect.gen(function* () {
     observe: Effect.fn("DelegateLaunches.observe")(function* (instanceId, item, context) {
       const timing = retryAt(item, context?.rateLimited === true, context?.timedRetries);
       if (!timing) return;
+      const failureId =
+        "failure" in item && item.status === "failed" && item.failure.class === "usage_limit"
+          ? correctionKey(instanceId, item.id)
+          : undefined;
+      const correction = failureId ? corrections.get(failureId) : undefined;
+      if (failureId) corrections.delete(failureId);
       const modelCooldown = context?.modelCooldown;
       const { at, until } = timing;
       const reset = modelCooldown
         ? Date.parse(modelCooldown.accountResetAt ?? "") || 0
-        : timing.reset;
+        : (correction ?? timing.reset);
       const now = yield* Clock.currentTimeMillis;
       const restoring = "resetAt" in item;
       const instance = restoring ? yield* instances.getInstance(instanceId) : undefined;
@@ -920,19 +1145,52 @@ const make = Effect.gen(function* () {
       // restart only the current account's own exhausted windows can set a deadline.
       const awaitingProbe =
         restoring && (yield* instance?.snapshot.isAwaitingFirstCheck ?? Effect.succeed(false));
+      const estimated = failureId && !reset && !modelCooldown;
+      const estimate = at + QUOTA_ESTIMATE_MS;
+      if (estimated && context?.model) {
+        const model = source.provider ? quotaModel(source.provider, context.model) : context.model;
+        const previous = account.modelResets.get(model);
+        if (
+          !previous ||
+          (!previous.reset && previous.failureId !== failureId && previous.at < at)
+        ) {
+          const hold = { model, auth, at, reset: 0, estimate, failureId };
+          const next = current ? reconcileQuota(hold, current, now) : hold;
+          if (next) account.modelResets.set(model, next);
+        }
+        return yield* signal;
+      }
       const hold: QuotaHold = {
+        ...(failureId && { failureId }),
+        ...(estimated && { estimate }),
         ...(restoring && { candidateUntil: reset }),
         ...(awaitingProbe && { probeUntil: Math.min(reset || Infinity, now + OBSERVATION_MS) }),
         auth: restoring ? undefined : auth,
         at,
         reset: restoring ? 0 : reset,
       };
+      if (modelCooldown && !modelCooldown.resetAt && failureId) {
+        const model = source.provider
+          ? quotaModel(source.provider, modelCooldown.model)
+          : modelCooldown.model;
+        if (!account.modelResets.has(model))
+          account.modelResets.set(model, { model, at, reset: 0, estimate, auth, failureId });
+      }
       if (modelCooldown?.resetAt) {
-        const { model, resetAt, windowId } = modelCooldown;
+        const { resetAt, windowId } = modelCooldown;
+        const model = source.provider
+          ? quotaModel(source.provider, modelCooldown.model)
+          : modelCooldown.model;
         const end = Date.parse(resetAt);
         const id = windowId ?? model;
         if (end > Math.max(now, account.modelResets.get(id)?.reset ?? 0))
-          account.modelResets.set(id, { model: windowId ? { id } : model, reset: end, at, auth });
+          account.modelResets.set(id, {
+            model: windowId ? { id } : model,
+            reset: end,
+            at,
+            auth,
+            ...(failureId && { failureId }),
+          });
       }
       if (current) reconcileModels(account, current, now, at);
       if (!checkQuota) return yield* signal;

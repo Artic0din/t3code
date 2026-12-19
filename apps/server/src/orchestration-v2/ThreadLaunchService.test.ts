@@ -2,6 +2,9 @@ import { assert, it } from "@effect/vitest";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {
   CommandId,
+  EnvironmentId,
+  ScheduledTaskId,
+  type ServerProvider,
   MessageId,
   ProjectId,
   ProviderDriverKind,
@@ -21,6 +24,7 @@ import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -36,6 +40,10 @@ import {
   type TaskFoldersTestState,
 } from "../workspace/TaskFolders.testkit.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
+import * as EffectWorker from "./EffectWorker.ts";
+import * as DelegateLaunches from "./DelegateLaunches.ts";
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import * as Fiber from "effect/Fiber";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
@@ -58,6 +66,7 @@ const codexAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
 };
 
 interface LaunchFixtureOptions {
+  readonly providers?: readonly ServerProvider[];
   readonly workspaceRoot: string;
   readonly runSetup?: ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"]["runForThread"];
   readonly taskFolders?: Layer.Layer<TaskFolders.TaskFolders>;
@@ -84,8 +93,21 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
   } as const;
 
   const setupCalls: Array<ProjectSetupScriptRunner.ProjectSetupScriptRunnerInput> = [];
+  const instance = {
+    instanceId: modelSelection.instanceId,
+    driverKind: codexAdapter.driver,
+    auth: { credentialBinding: { owner: "t3", key: "test" } },
+    snapshot: { getSnapshot: Effect.sync(() => options.providers?.[0]) },
+  } as unknown as ProviderInstance;
   const base = McpToolkitSupport.makeMcpTestBaseLayer({
+    ...(options.providers && {
+      providerInstances: {
+        listInstances: Effect.succeed([instance]),
+        getInstance: () => Effect.succeed(instance),
+      },
+    }),
     prefix: "t3-launch-test-",
+    providerRegistry: ProviderRegistryMock.layer(options.providers),
     name: "thread-launch",
     baseDir: options.workspaceRoot,
     adapterRegistry: ProviderAdapterRegistry.layerFromAdapters([codexAdapter]),
@@ -240,6 +262,164 @@ const preparationSettled = (threadId: ThreadId) =>
     );
     return yield* threads.getThreadProjection(threadId);
   });
+
+it.live(
+  "checks workflow and scheduled starts before workspace setup and replays accepted launches",
+  () =>
+    withGitRepo("launch-quota-", ({ repo }) => {
+      const providers: ServerProvider[] = [];
+      const fallback = { ...modelSelection, model: "other-model" };
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        providers,
+        serverSettings: { fallbackModelSelection: fallback, fallbackToAvailableAccounts: true },
+      });
+      return Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const workflow = {
+          ...launchInput({
+            command: "workflow-one",
+            thread: "workflow-thread",
+            message: "Do work",
+          }),
+          workflowRun: {
+            environmentId: EnvironmentId.make("here"),
+            runId: "w",
+            workflow: "deploy",
+            step: "test",
+          },
+          createdBy: "system" as const,
+          creationSource: "server" as const,
+        };
+        const accepted = yield* launches.launch(workflow);
+        const limited = ProviderRegistryMock.limitedCodex();
+        providers.push({
+          ...limited,
+          models: [{ slug: fallback.model, name: "Other", isCustom: false, capabilities: null }],
+          usageLimits: {
+            ...limited.usageLimits!,
+            windows: limited.usageLimits!.windows.map((window) => ({
+              ...window,
+              modelIds: [modelSelection.model],
+            })),
+          },
+        });
+        const replay = yield* launches.launch(workflow);
+        assert.equal(replay.threadId, accepted.threadId);
+        assert.isTrue(replay.resumed);
+        for (const request of [
+          {
+            ...workflow,
+            commandId: CommandId.make("workflow-two"),
+            threadId: ThreadId.make("workflow-two"),
+          },
+          {
+            ...launchInput({ command: "scheduled", thread: "scheduled" }),
+            initialMessage: {
+              text: "Scheduled",
+              attachments: [],
+              scheduledTaskId: ScheduledTaskId.make("scheduled"),
+            },
+          },
+        ]) {
+          const error = yield* Effect.flip(launches.launch(request));
+          assert.match(error.message, /usage limit/);
+          assert.isNull(yield* threads.getThreadShell(request.threadId!));
+        }
+        const inherited = yield* launches.launch({
+          ...workflow,
+          ...launchInput({ command: "inherited", thread: "inherited", message: "Implicit choice" }),
+          implicitModel: true,
+        });
+        assert.deepEqual(inherited.projection.thread.modelSelection, fallback);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+);
+
+it.effect.each(["workflow", "scheduled", "agent"])(
+  "%s launches wait for a short reset at provider admission",
+  (kind) =>
+    withGitRepo("launch-quota-hold-", ({ repo }) => {
+      const reset = "1970-01-01T00:03:00Z";
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        providers: [ProviderRegistryMock.limitedCodex(reset)],
+      });
+      return Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const admission = yield* DelegateLaunches.DelegateLaunches;
+        const request = launchInput({ command: kind, thread: kind });
+        const result = yield* launches.launch({
+          ...request,
+          ...(kind === "agent" && { createdBy: "agent", creationSource: "mcp" }),
+          ...(kind === "workflow" && {
+            workflowRun: {
+              environmentId: EnvironmentId.make("here"),
+              runId: "w",
+              workflow: "deploy",
+              step: "test",
+            },
+          }),
+          initialMessage: {
+            text: "Do work",
+            attachments: [],
+            ...(kind === "scheduled" && { scheduledTaskId: ScheduledTaskId.make(kind) }),
+          },
+        });
+        const { runs } = yield* preparationSettled(result.threadId);
+        assert.isFalse(yield* worker.runOnce({ lane: "turns", delegateFilter: "foreground" }));
+        const parked = yield* Deferred.make<void>();
+        const start = yield* worker
+          .runOnce({
+            lane: "turns",
+            launchSlot: { capacity: 1, release: Deferred.succeed(parked, undefined) },
+          })
+          .pipe(Effect.forkScoped);
+        yield* Effect.raceFirst(Deferred.await(parked), Fiber.join(start));
+        assert.deepEqual(yield* admission.startHold(runs[0]!.activeAttemptId!), {
+          reason: "usage_limit",
+          until: Date.parse(reset),
+        });
+        yield* Fiber.interrupt(start);
+      }).pipe(Effect.scoped, Effect.provide(fixture.layer));
+    }),
+);
+
+it.effect("an agent refused at provider admission reports the long reset and ends the run", () =>
+  withGitRepo("launch-quota-refusal-", ({ repo }) => {
+    const reset = "1970-01-01T00:10:00.000Z";
+    const fixture = makeLaunchFixture({
+      workspaceRoot: repo,
+      providers: [ProviderRegistryMock.limitedCodex(reset)],
+    });
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const { threadId } = yield* launches.launch({
+        ...launchInput({ command: "refused", message: "Do work" }),
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      yield* preparationSettled(threadId);
+      yield* worker.runOnce({
+        lane: "turns",
+        launchSlot: { capacity: 1, release: Effect.void },
+      });
+      const { runs, turnItems } = yield* threads.getThreadProjection(threadId);
+      assert.equal(runs[0]?.status, "failed");
+      assert.isNotTrue(runs[0]?.quotaRecoveryPending);
+      const error = turnItems.find((item) => item.type === "error");
+      assert.isDefined(error);
+      assert.equal(error.failure.code, "quota_start_refused");
+      assert.equal(error.failure.resetAt, reset);
+      assert.include(error.failure.message, "this task did not start");
+      assert.include(error.failure.message, reset);
+    }).pipe(Effect.provide(fixture.layer));
+  }),
+);
 
 it.live("bounds concurrent first launches to one thread per command and replays idempotently", () =>
   withGitRepo("launch-concurrent-", ({ repo }) =>

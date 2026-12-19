@@ -8,7 +8,9 @@ import {
   TrimmedNonEmptyString,
   ThreadId,
   RunId,
-  OrchestrationV2DelegatedFrom,
+  OrchestrationV2LinkedSender,
+  OrchestratorMcpQuotaIntent,
+  QuotaRoute,
   OrchestrationV2WorkflowOrigin,
   OrchestrationV2RunStatus,
   RuntimeMode,
@@ -207,8 +209,12 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
           "Wake you once when its first run ends, only to act on its result. Best effort.",
       }),
     ),
-    /** Set by a linked environment launching its agent's delegated task here; ignored otherwise. */
-    delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
+    delegatedFrom: Schema.optional(
+      Schema.Struct({
+        ...OrchestrationV2LinkedSender.fields,
+        quotaIntent: Schema.optional(OrchestratorMcpQuotaIntent),
+      }),
+    ),
     /** Set by a linked environment whose workflow run this thread is a step of; ignored otherwise. */
     workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
   }),
@@ -217,6 +223,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     link: Schema.optional(Schema.String),
     projectId: ProjectId,
     modelSelection: ModelSelection,
+    quotaRoute: Schema.optional(QuotaRoute),
     runId: Schema.NullOr(RunId),
     status: Schema.NullOr(OrchestrationV2RunStatus),
   }),
