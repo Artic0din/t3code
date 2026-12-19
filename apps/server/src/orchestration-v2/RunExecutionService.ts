@@ -2296,6 +2296,12 @@ export const layer: Layer.Layer<
           }
           if (event.type === "turn.terminal") {
             yield* Ref.set(rootTerminalSeen, true);
+            if (event.status === "completed")
+              yield* launches.succeeded(
+                input.run.providerInstanceId,
+                input.run.modelSelection.model,
+                DateTime.toEpochMillis(input.attempt.startedAt ?? input.run.requestedAt),
+              );
             yield* launches.finish(input.attempt.id, event.status === "completed");
             yield* finalizeRootRun(event);
           }

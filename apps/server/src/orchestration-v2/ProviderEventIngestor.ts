@@ -1,3 +1,4 @@
+import * as Option from "effect/Option";
 import {
   NodeId,
   CommandId,
@@ -36,6 +37,7 @@ import {
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
+import { DelegateLaunches } from "./DelegateLaunches.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -296,6 +298,7 @@ export const layer: Layer.Layer<
     const analytics = yield* ProviderTurnAnalytics;
     const agentScope = yield* AgentScope;
     const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+    const launches = Option.getOrUndefined(yield* Effect.serviceOption(DelegateLaunches));
     const usageLimitResets = yield* UsageLimitResetFallback;
     const scope = yield* Effect.scope;
     const completedTurnAnalytics = new Set<string>();
@@ -1001,6 +1004,19 @@ export const layer: Layer.Layer<
                   if (storedEvents.length === 0) return;
                   // Native children report their final failure without a root terminal.
                   const { event } = input;
+                  if (
+                    launches &&
+                    event.type === "turn_item.updated" &&
+                    event.sessionScoped &&
+                    event.turnItem.type === "error" &&
+                    event.turnItem.failure.class === "usage_limit" &&
+                    event.turnItem.failure.resetAt
+                  )
+                    yield* launches.correctReset(
+                      input.providerInstanceId,
+                      event.turnItem.id,
+                      event.turnItem.failure.resetAt,
+                    );
                   const terminal =
                     event.type === "turn_item.updated" &&
                     event.retryModel &&
