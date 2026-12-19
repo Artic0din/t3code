@@ -258,6 +258,7 @@ export type ProjectionLimitRecoveryCandidate = Pick<
 >;
 
 export type LimitRecoveryRow = ProjectionLimitRecoveryCandidate & {
+  readonly delegatedFrom?: OrchestrationV2AppThread["delegatedFrom"];
   readonly latestRunModel: string;
 };
 
@@ -6826,6 +6827,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             usageLimitResetAt: summary.usageLimitResetAt,
             latestRunId: RunId.make(row.run_id),
             latestRunModel: row.run_model,
+            ...(thread.delegatedFrom && { delegatedFrom: thread.delegatedFrom }),
             latestRunCompletedAt:
               row.completed_at === null ? null : DateTime.makeUnsafe(row.completed_at),
             updatedAt: thread.updatedAt,

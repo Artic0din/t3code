@@ -45,6 +45,20 @@ Usage aggregates history across Codex, Claude Code, Grok Build, OpenCode, Antigr
 - **Continue on another account**. Turn on **Switch to an account with usage left** in **Settings → Threads**. This is off by default. A new message or interrupted run can use the same model and options on a separate account with reported capacity. Steering stays on the active run.
 - **Delegated tasks**. An inherited choice tries your **Fallback model** first. A pinned task keeps its model unless you have approved an alternative for that role. A linked host checks its own limits and permissions. With no eligible alternative, a task can wait up to five minutes for a confirmed reset. A longer or unknown wait returns a usage-limit error. An estimated retry time is not a confirmed reset.
 
+### Approve another model for a delegated role
+
+To let a delegate use a different model when its pinned choice runs out of quota, add the allowed choices to `delegateRoleAlternatives` in `<t3-home>/userdata/settings.json`. Use the instance ID and model name from the host. For example, this entry allows a review to move to one Claude model.
+
+```json
+{
+  "delegateRoleAlternatives": {
+    "review": [{ "instanceId": "claudeAgent", "model": "claude-sonnet-4-6" }]
+  }
+}
+```
+
+A review replacement must use a different provider and model family from its parent. Both hosts must approve the same alternative for a linked task. Remove the entry to withdraw approval.
+
 ## Connect a CLIProxyAPI hub
 
 Open **Settings → Providers → Usage providers → Add hub**, choose the environment, and enter the hub URL and management key. Pools Codex, Claude, and Grok accounts under **Usage → Limits** (including Codex **Use reset**). Configure the provider's endpoint to the same URL if you want threads to display that hub's limits.

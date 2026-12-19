@@ -39,7 +39,7 @@ import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as DateTime from "effect/DateTime";
-import { selectQuotaTarget } from "@t3tools/shared/usageLimits";
+import { selectQuotaTarget, quotaModel } from "@t3tools/shared/usageLimits";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { linkedEvidence } from "../../../peer/quotaRouting.ts";
 import { DelegateLaunches } from "../../../orchestration-v2/DelegateLaunches.ts";
@@ -670,7 +670,7 @@ const launchesThread = McpToolAccess.startsThreads(
                 intent.parentDriver,
                 intent.parentFamily,
                 p.driver,
-                s.model,
+                quotaModel(p, s.model),
               )),
         });
         if (decision.kind === "refuse")
@@ -796,6 +796,13 @@ const launchesThread = McpToolAccess.startsThreads(
                 environmentId: input.delegatedFrom.environmentId,
                 threadId: input.delegatedFrom.threadId,
                 title: input.delegatedFrom.title,
+                ...(intent && {
+                  quotaPolicy: {
+                    equivalent:
+                      intent.equivalent && projectSettings?.fallbackToAvailableAccounts === true,
+                    exclusions: intent.exclusions,
+                  },
+                }),
                 ...(route && { quotaRoute: route }),
               },
             }),

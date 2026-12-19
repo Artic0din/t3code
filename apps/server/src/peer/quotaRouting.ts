@@ -9,11 +9,16 @@ import { linkedSnapshotHash } from "./linkedSnapshotHash.ts";
 
 type Exclusion = OrchestratorMcpQuotaIntent["exclusions"][number];
 
-export const modelFamily = (model: string) => model.toLowerCase().split(/[-/.]/)[0] ?? "";
+export const modelFamily = (model: string) => {
+  const family = model.toLowerCase().split("/").at(-1)?.split(/[-.]/)[0];
+  return family && !["auto", "default", "latest"].includes(family) ? family : "";
+};
 
 function pool(provider: ServerProvider, model: string) {
   const canonical = quotaModel(provider, model);
   if (provider.driver === "antigravity") return canonical.startsWith("gemini-") ? "gemini" : "3p";
+  if (provider.driver === "claudeAgent")
+    return canonical.match(/(?:^|-)(opus|sonnet|haiku)(?:-|$)/)?.[1] ?? canonical;
   if (provider.driver === "opencode") return canonical.split("/")[0];
   return canonical;
 }
@@ -31,9 +36,17 @@ export function exhaustedPools(
   const exclusions: Exclusion[] = [];
   for (const provider of providers) {
     const identity = quotaIdentity(provider);
+    const account = quotaEvidence(provider, null, now, observed?.(provider, null));
     for (const model of [null, ...provider.models.map((entry) => entry.slug)]) {
-      const evidence = quotaEvidence(provider, model, now, observed?.(provider, model));
+      const evidence =
+        model === null ? account : quotaEvidence(provider, model, now, observed?.(provider, model));
       if (!evidence.resetAt && !evidence.estimatedRetryAt) continue;
+      if (
+        model !== null &&
+        (account.resetAt ?? 0) >= (evidence.resetAt ?? 0) &&
+        (account.estimatedRetryAt ?? 0) >= (evidence.estimatedRetryAt ?? 0)
+      )
+        continue;
       exclusions.push({
         driver: provider.driver,
         ...(identity && {

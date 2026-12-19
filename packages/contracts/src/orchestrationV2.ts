@@ -145,6 +145,16 @@ export const linkOriginIsFenced = (origin: OrchestrationV2LinkOrigin) =>
 /** Whether a thread arrived here through a move from a linked environment. */
 export const isMovedThreadId = (threadId: string) => threadId.startsWith("thread:import:");
 
+export const QuotaExclusions = Schema.Array(
+  Schema.Struct({
+    driver: ProviderDriverKind,
+    identity: Schema.optional(Schema.Literals(["email", "profile", "credential"])),
+    subscription: Schema.optional(Schema.String),
+    pool: Schema.optional(Schema.String),
+    resetAt: Schema.optional(NonNegativeInt),
+    estimatedRetryAt: Schema.optional(NonNegativeInt),
+  }),
+);
 export const QuotaRoute = Schema.Struct({
   reason: Schema.Literals(["configured", "role", "equivalent", "usage_limit"]),
   sourceResetAt: Schema.optional(IsoDateTime),
@@ -156,6 +166,9 @@ export type QuotaRoute = typeof QuotaRoute.Type;
  * this thread is that parent's subagent, run here instead of there.
  */
 export const OrchestrationV2DelegatedFrom = Schema.Struct({
+  quotaPolicy: Schema.optional(
+    Schema.Struct({ equivalent: Schema.Boolean, exclusions: QuotaExclusions }),
+  ),
   quotaRoute: Schema.optional(QuotaRoute),
   environmentId: EnvironmentId,
   threadId: ThreadId,

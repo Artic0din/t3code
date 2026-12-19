@@ -158,6 +158,7 @@ export interface LaunchSlot {
 }
 
 interface Job {
+  readonly sourceQuota: QuotaObservation | undefined;
   readonly sourceResetAt: number | undefined;
   readonly checkout: string | undefined;
   readonly instanceId: ProviderInstanceId;
@@ -394,8 +395,13 @@ function observedQuota(account: Account, model: string | undefined): QuotaEviden
 
 function jobQuota(job: Job, now: number) {
   const here = observedQuota(job.account, job.model);
-  const evidence =
-    job.sourceResetAt && job.sourceResetAt > now
+  const remote = job.provider && job.sourceQuota?.(job.provider, job.model ?? null);
+  const evidence = remote
+    ? {
+        resetAt: Math.max(here.resetAt ?? 0, remote.resetAt ?? 0),
+        estimatedRetryAt: Math.max(here.estimatedRetryAt ?? 0, remote.estimatedRetryAt ?? 0),
+      }
+    : job.sourceResetAt && job.sourceResetAt > now
       ? { ...here, resetAt: Math.max(here.resetAt ?? 0, job.sourceResetAt) }
       : here;
   return job.provider ? quotaEvidence(job.provider, job.model ?? null, now, evidence) : evidence;
@@ -459,6 +465,7 @@ export class DelegateLaunches extends Context.Service<
       model?: string,
       checkout?: string,
       sourceResetAt?: number,
+      sourceQuota?: QuotaObservation,
     ) => Effect.Effect<
       {
         /** Set when a long hold refused the start; the caller settles the run. */
@@ -955,7 +962,7 @@ const make = Effect.gen(function* () {
       };
     }),
     acquire: Effect.fn("DelegateLaunches.acquire")(
-      function* (instanceId, parent, attemptId, slot, model, checkout, sourceResetAt) {
+      function* (instanceId, parent, attemptId, slot, model, checkout, sourceResetAt, sourceQuota) {
         const ready = yield* Deferred.make<Refusal | undefined>();
         const { key, provider } = yield* snapshotFor(instanceId);
         if (provider && model) model = quotaModel(provider, model);
@@ -966,6 +973,7 @@ const make = Effect.gen(function* () {
             if (provider) updateLogin(account, provider);
             const queued: Job = {
               sourceResetAt,
+              sourceQuota,
               provider,
               parent,
               arrival: ++sequence,

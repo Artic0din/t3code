@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+import { linkedEvidence } from "../peer/quotaRouting.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -64,11 +65,15 @@ export function limitSwitchCommand(
   },
 ) {
   if (!thread.latestRunId || !canSwitchAccount(thread, input.nowMs)) return null;
+  const origin = thread.delegatedFrom;
+  if (origin && !origin.quotaPolicy?.equivalent) return null;
   const choice = selectQuotaTarget({
     selection: thread.modelSelection,
     providers: input.providers,
     excludedInstances: input.excludedInstances,
-    observed: input.observed,
+    observed: origin?.quotaPolicy
+      ? linkedEvidence(origin.quotaPolicy.exclusions, origin.threadId, input.observed)
+      : input.observed,
     now: input.nowMs,
     settings: input.settings,
     projectId: thread.projectId,

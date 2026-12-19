@@ -43,6 +43,7 @@ import {
   OrchestrationV2CreationSource,
   OrchestrationV2DelegatedFrom,
   QuotaRoute,
+  QuotaExclusions,
   OrchestrationV2FileOperation,
   OrchestrationV2RunStatus,
   OrchestrationV2TurnItemStatus,
@@ -182,16 +183,7 @@ export const OrchestratorMcpQuotaIntent = Schema.Struct({
   equivalent: Schema.Boolean,
   configured: Schema.optional(ModelSelection),
   alternatives: Schema.Array(ModelSelection),
-  exclusions: Schema.Array(
-    Schema.Struct({
-      driver: ProviderDriverKind,
-      identity: Schema.optional(Schema.Literals(["email", "profile", "credential"])),
-      subscription: Schema.optional(Schema.String),
-      pool: Schema.optional(Schema.String),
-      resetAt: Schema.optional(NonNegativeInt),
-      estimatedRetryAt: Schema.optional(NonNegativeInt),
-    }),
-  ),
+  exclusions: QuotaExclusions,
 });
 export type OrchestratorMcpQuotaIntent = typeof OrchestratorMcpQuotaIntent.Type;
 

@@ -710,6 +710,37 @@ describe("limitSwitchCommand", () => {
   const input = { providers, settings, nowMs, excludedInstances: new Set<ProviderInstanceId>() };
   const justLimited = failedThread(60_000, -HOUR_MS);
 
+  it("respects the source host's opt-in and subscription exclusions during recovery", () => {
+    const origin = {
+      environmentId: EnvironmentId.make("source"),
+      threadId: ThreadId.make("source-thread"),
+      title: "Parent",
+    };
+    for (const delegatedFrom of [
+      origin,
+      { ...origin, quotaPolicy: { equivalent: false, exclusions: [] } },
+      {
+        ...origin,
+        quotaPolicy: {
+          equivalent: true,
+          exclusions: [{ driver: providers[1]!.driver, resetAt: nowMs + 60000 }],
+        },
+      },
+    ])
+      assert.isNull(
+        UsageLimitRecoveryWorker.limitSwitchCommand({ ...justLimited, delegatedFrom }, input),
+      );
+    assert.isNotNull(
+      UsageLimitRecoveryWorker.limitSwitchCommand(
+        {
+          ...justLimited,
+          delegatedFrom: { ...origin, quotaPolicy: { equivalent: true, exclusions: [] } },
+        },
+        input,
+      ),
+    );
+  });
+
   it("continues the same model on another account, never a different model", () => {
     assert.deepInclude(UsageLimitRecoveryWorker.limitSwitchCommand(justLimited, input), {
       type: "message.dispatch",

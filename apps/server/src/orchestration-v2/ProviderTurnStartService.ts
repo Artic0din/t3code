@@ -63,6 +63,7 @@ import {
   ThreadWorktreeRestore,
 } from "../workspace/restoreMissingWorktree.ts";
 import type * as TaskFolders from "../workspace/TaskFolders.ts";
+import { linkedEvidence } from "../peer/quotaRouting.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EventSink from "./EventSink.ts";
 import { withMessageReferences } from "./NotificationMailbox.ts";
@@ -3632,6 +3633,12 @@ export const layer: Layer.Layer<
                   thread.worktreePath === null ? undefined : path.resolve(thread.worktreePath),
                   run.ordinal === 1 && thread.delegatedFrom?.quotaRoute?.sourceResetAt
                     ? Date.parse(thread.delegatedFrom.quotaRoute.sourceResetAt)
+                    : undefined,
+                  thread.delegatedFrom?.quotaPolicy?.exclusions.length
+                    ? linkedEvidence(
+                        thread.delegatedFrom.quotaPolicy.exclusions,
+                        thread.delegatedFrom.threadId,
+                      )
                     : undefined,
                 )),
               };

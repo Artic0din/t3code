@@ -337,6 +337,7 @@ export function independentReviewer(
     !!driver &&
     driver !== other &&
     !!modelFamily(parentModel) &&
+    !!modelFamily(model) &&
     modelFamily(parentModel) !== modelFamily(model)
   );
 }

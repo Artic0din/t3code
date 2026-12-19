@@ -1,5 +1,6 @@
 import {
   canonicalJsonDigest,
+  resolveProjectProviderInstanceEnabled,
   CommandId,
   type EnvironmentId,
   MessageId,
@@ -25,7 +26,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { derive } from "@t3tools/provider-core/server/IdAllocator";
-import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts";
+import { quotaModel } from "@t3tools/shared/usageLimits";
 import { DelegateLaunches } from "../orchestration-v2/DelegateLaunches.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { exhaustedPools, modelFamily } from "./quotaRouting.ts";
@@ -365,7 +366,9 @@ const make = Effect.gen(function* () {
         model: target.model,
         role: input.role,
         parentDriver: parentProvider?.driver,
-        parentFamily: modelFamily(inherited.model),
+        parentFamily: modelFamily(
+          parentProvider ? quotaModel(parentProvider, inherited.model) : inherited.model,
+        ),
         independent: input.role === "review",
         equivalent: settings?.fallbackToAvailableAccounts === true,
         ...(configured && allowed(configured) && { configured }),
