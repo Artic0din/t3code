@@ -79,6 +79,7 @@ import { modelFamily } from "../peer/quotaRouting.ts";
 import { derive } from "@t3tools/provider-core/server/IdAllocator";
 import {
   quotaEvidence,
+  quotaModel,
   selectQuotaTarget,
   type QuotaEvidence,
   type QuotaDecision,
@@ -301,7 +302,7 @@ export class OrchestratorMcpService extends Context.Service<
 export const isThreadManagementError = Schema.is(ThreadManagementService.ThreadManagementError);
 
 const isoReset = (until: number) => DateTime.formatIso(DateTime.makeUnsafe(until));
-export const quotaFields = (evidence: QuotaEvidence) => ({
+const quotaFields = (evidence: QuotaEvidence) => ({
   ...(evidence.resetAt && { usageLimitResetAt: isoReset(evidence.resetAt) }),
   ...(evidence.estimatedRetryAt && { estimatedRetryAt: isoReset(evidence.estimatedRetryAt) }),
 });
@@ -2041,10 +2042,6 @@ const make = Effect.gen(function* () {
     readonly parent: Pick<OrchestrationV2ThreadProjection, "thread">;
     readonly target: OrchestratorMcpTarget | undefined;
     readonly providers: ReadonlyArray<ServerProvider>;
-    /** Receipt replays bypass current settings because they start no work. Dispatch must reuse the checked command ID. */
-    readonly skipProjectEnablementFilter?: boolean;
-    /** A retry replays its accepted command; refusing it here would lose that replay. */
-    readonly skipAgentModeRefusal?: boolean;
   }): Effect.fn.Return<ResolvedTarget, OrchestratorMcpFailure> {
     const requestedInstanceId = input.target?.providerInstanceId;
     const requestedDriver = input.target?.driverKind;
@@ -2074,12 +2071,10 @@ const make = Effect.gen(function* () {
         ...healthyCandidates.filter((candidate) => candidate !== inheritedCandidate),
       ];
       for (const candidate of orderedCandidates) {
-        const enabledForProject =
-          input.skipProjectEnablementFilter === true ||
-          (yield* threadManagement.isProviderInstanceEnabledForProject({
-            projectId: input.parent.thread.projectId,
-            instanceId: candidate.instanceId,
-          }));
+        const enabledForProject = yield* threadManagement.isProviderInstanceEnabledForProject({
+          projectId: input.parent.thread.projectId,
+          instanceId: candidate.instanceId,
+        });
         if (enabledForProject) {
           instanceId = candidate.instanceId;
           break;
@@ -2129,10 +2124,7 @@ const make = Effect.gen(function* () {
       requestedModel ??
       (instanceId === inheritedSelection.instanceId
         ? inheritedSelection.model
-        : input.skipProjectEnablementFilter === true
-          ? // A retry only replays its accepted command, so it resolves as before preferences.
-            provider.models[0]?.slug
-          : yield* instanceDefaultModel(provider));
+        : yield* instanceDefaultModel(provider));
     if (model === undefined) {
       return yield* failure(
         "model_unavailable",
@@ -2148,27 +2140,21 @@ const make = Effect.gen(function* () {
     }
     const advertised = advertisedModel(provider, model);
     const descriptors = (advertised ?? optionCatalogModel)?.capabilities?.optionDescriptors;
-    const validatedOptions = validateModelOptions(
+    const requestedOptions = yield* validateModelOptions(
       provider,
       model,
       input.target?.options,
       optionCatalogModel,
     );
-    // A retry only replays its accepted command; options it can no longer validate must not refuse it.
-    const requestedOptions = yield* input.skipAgentModeRefusal === true
-      ? validatedOptions.pipe(Effect.orElseSucceed(() => undefined))
-      : validatedOptions;
-    if (input.skipAgentModeRefusal !== true) {
-      yield* refuseAgentModePick({
-        callerRuntimeMode: input.parent.thread.runtimeMode,
-        picked: requestedOptions,
-        descriptors: descriptors ?? [],
-        held:
-          instanceId === input.parent.thread.modelSelection.instanceId
-            ? input.parent.thread.modelSelection.options
-            : undefined,
-      });
-    }
+    yield* refuseAgentModePick({
+      callerRuntimeMode: input.parent.thread.runtimeMode,
+      picked: requestedOptions,
+      descriptors: descriptors ?? [],
+      held:
+        instanceId === input.parent.thread.modelSelection.instanceId
+          ? input.parent.thread.modelSelection.options
+          : undefined,
+    });
 
     const inheritsOptions =
       instanceId === inheritedSelection.instanceId &&
@@ -2199,6 +2185,70 @@ const make = Effect.gen(function* () {
       modelSelection: { instanceId, model, ...(options === undefined ? {} : { options }) },
       supportedRuntimeModes: provider.supportedRuntimeModes,
     };
+  });
+
+  const resolveLaunchTarget = Effect.fn("OrchestratorMcpService.resolveLaunchTarget")(function* (
+    input: Parameters<typeof resolveTargetRechecking>[0] & {
+      readonly role?: OrchestratorMcpDelegateTaskInput["role"];
+    },
+  ) {
+    const { parent, providers, cwd } = input;
+    const original = yield* resolveTargetRechecking({
+      parent,
+      target: input.target,
+      providers,
+      cwd,
+    });
+    const snapshots = withWorkspaceModels(yield* loadProviders, cwd);
+    const settings = yield* serverSettings.getSettings.pipe(
+      Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
+    );
+    const adapters = yield* loadOrchestrationCapableInstanceIds();
+    const pinned =
+      input.target?.providerInstanceId !== undefined ||
+      input.target?.driverKind !== undefined ||
+      input.target?.model !== undefined;
+    const parentProvider = snapshots.find(
+      (p) => p.instanceId === parent.thread.modelSelection.instanceId,
+    );
+    const decision = selectQuotaTarget({
+      selection: original.modelSelection,
+      providers: snapshots,
+      settings,
+      projectId: parent.thread.projectId,
+      now: yield* Clock.currentTimeMillis,
+      observed: launches && (yield* launches.observations(snapshots)),
+      configured: pinned ? null : settings.fallbackModelSelection,
+      alternatives: input.role && settings.delegateRoleAlternatives[input.role],
+      eligible: (p, s) =>
+        adapters.has(p.instanceId) &&
+        quotaCandidate(p, s) &&
+        (input.role !== "review" ||
+          independentReviewer(
+            parentProvider?.driver,
+            parentProvider ? quotaModel(parentProvider, parent.thread.modelSelection.model) : "",
+            p.driver,
+            quotaModel(p, s.model),
+          )),
+    });
+    if (decision.kind === "refuse") return yield* quotaRefusal(decision);
+    const target =
+      decision.kind === "replace"
+        ? yield* resolveTargetRechecking({
+            parent,
+            providers: snapshots,
+            cwd,
+            target: {
+              providerInstanceId: decision.selection.instanceId,
+              model: decision.selection.model,
+              options:
+                decision.reason === "configured"
+                  ? (input.target?.options ?? decision.selection.options)
+                  : decision.selection.options,
+            },
+          })
+        : original;
+    return { target, route: quotaRoute(decision) };
   });
 
   const requestKey = (clientRequestId: string | undefined): Effect.Effect<string> =>
@@ -3468,6 +3518,14 @@ const make = Effect.gen(function* () {
           : readTask(scope, taskId, false, true);
       }
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
+      const key = yield* requestKey(input.clientRequestId);
+      const commandId = stableCommandId({ scope, requestKey: key, operation: "delegate-task" });
+      if (yield* threadManagement.hasReceipt(commandId)) {
+        const taskId = derive.delegatedTaskNode({ commandId });
+        return yield* input.mode === "wait"
+          ? awaitTask(scope, taskId, key, input.timeoutMs)
+          : readTask(scope, taskId, false, true);
+      }
       if (
         input.target?.projectId !== undefined &&
         input.target.projectId !== parent.thread.projectId
@@ -3490,71 +3548,15 @@ const make = Effect.gen(function* () {
           "Delegated tasks require an active run owned by this MCP provider session.",
         );
       }
-      const key = yield* requestKey(input.clientRequestId);
-      const commandId = stableCommandId({ scope, requestKey: key, operation: "delegate-task" });
-      if (yield* threadManagement.hasReceipt(commandId)) {
-        const taskId = derive.delegatedTaskNode({ commandId });
-        return yield* input.mode === "wait"
-          ? awaitTask(scope, taskId, key, input.timeoutMs)
-          : readTask(scope, taskId, false, true);
-      }
       const providers = yield* loadProviders;
       const cwd = yield* parentWorkspaceCwd(parent);
-      const original = yield* resolveTargetRechecking({
+      const { target, route } = yield* resolveLaunchTarget({
         parent,
-        target: input.target,
         providers,
         cwd,
+        target: input.target,
+        role: input.role,
       });
-      const snapshots = withWorkspaceModels(providers, cwd);
-      const settings = yield* serverSettings.getSettings.pipe(
-        Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
-      );
-      const adapters = yield* loadOrchestrationCapableInstanceIds();
-      const pinned =
-        input.target?.providerInstanceId !== undefined ||
-        input.target?.driverKind !== undefined ||
-        input.target?.model !== undefined;
-      const parentProvider = snapshots.find(
-        (p) => p.instanceId === parent.thread.modelSelection.instanceId,
-      );
-      const decision = selectQuotaTarget({
-        selection: original.modelSelection,
-        providers: snapshots,
-        settings,
-        projectId: parent.thread.projectId,
-        now: yield* Clock.currentTimeMillis,
-        observed: launches && (yield* launches.observations(snapshots)),
-        configured: pinned ? null : settings.fallbackModelSelection,
-        alternatives: input.role && settings.delegateRoleAlternatives[input.role],
-        eligible: (p, s) =>
-          adapters.has(p.instanceId) &&
-          quotaCandidate(p, s) &&
-          (input.role !== "review" ||
-            independentReviewer(
-              parentProvider?.driver,
-              parent.thread.modelSelection.model,
-              p.driver,
-              s.model,
-            )),
-      });
-      if (decision.kind === "refuse") return yield* quotaRefusal(decision);
-      const target =
-        decision.kind === "replace"
-          ? yield* resolveTargetRechecking({
-              parent,
-              providers,
-              cwd,
-              target: {
-                providerInstanceId: decision.selection.instanceId,
-                model: decision.selection.model,
-                options:
-                  decision.reason === "configured"
-                    ? (input.target?.options ?? decision.selection.options)
-                    : decision.selection.options,
-              },
-            })
-          : original;
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
         input.runtimeMode,
@@ -3663,7 +3665,7 @@ const make = Effect.gen(function* () {
               parentRunId: parentRun.id,
               parentNodeId,
               task: taskPrompt(input),
-              quotaRoute: quotaRoute(decision),
+              quotaRoute: route,
               ...(title === undefined ? {} : { title }),
               modelSelection: target.modelSelection,
               runtimeMode,
@@ -3981,20 +3983,25 @@ const make = Effect.gen(function* () {
                     .getThreadShell(threadId)
                     .pipe(Effect.mapError(threadManagementFailure))
                 : null;
-              const target = yield* resolveTargetRechecking({
-                parent,
-                target:
-                  committedThread === null
-                    ? request.target
-                    : {
-                        ...request.target,
-                        providerInstanceId: committedThread.modelSelection.instanceId,
-                      },
-                providers,
-                cwd,
-                skipProjectEnablementFilter: isRetryOfAcceptedCreation,
-                skipAgentModeRefusal: isRetryOfAcceptedCreation,
-              });
+              const { target, route } = committedThread
+                ? {
+                    target: {
+                      modelSelection: committedThread.modelSelection,
+                      supportedRuntimeModes: undefined,
+                    },
+                    route: undefined,
+                  }
+                : request.prompt === undefined
+                  ? {
+                      target: yield* resolveTargetRechecking({
+                        parent,
+                        target: request.target,
+                        providers,
+                        cwd,
+                      }),
+                      route: undefined,
+                    }
+                  : yield* resolveLaunchTarget({ parent, target: request.target, providers, cwd });
               const runtimeMode = yield* resolveRuntimeMode(
                 parent.thread.runtimeMode,
                 request.runtimeMode,
@@ -4157,6 +4164,7 @@ const make = Effect.gen(function* () {
                 title: projection.thread.title,
                 createdBy: projection.thread.createdBy,
                 creationSource: projection.thread.creationSource,
+                ...(route && { quotaRoute: route }),
                 providerInstanceId: resolvedModelSelection.instanceId,
                 model: resolvedModelSelection.model,
               } satisfies OrchestratorMcpCreatedThread;

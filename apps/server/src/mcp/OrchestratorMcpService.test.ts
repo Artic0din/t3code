@@ -1668,9 +1668,9 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
     thread: { title: "Child" },
   });
 
-  it.effect(
-    "uses a configured fallback only for implicit tasks and preserves a pinned review",
-    () =>
+  it.effect.each([true, false])(
+    "uses the configured fallback for implicit tasks and switches a pinned review only with role approval (%s)",
+    (approved) =>
       Effect.gen(function* () {
         const alternate = ProviderInstanceId.make("claudeAgent");
         const fallback = { instanceId: alternate, model: "claude-sonnet" };
@@ -1706,15 +1706,29 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         yield* Effect.gen(function* () {
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
           assert.isTrue((yield* service.capabilities(scope)).fallback?.active);
-          const refusal = yield* service
-            .delegateTask(scope, {
-              task: "Review",
-              role: "review",
-              target: { model: "gpt-5.4" },
-              mode: "async",
+          const review = service.delegateTask(scope, {
+            task: "Review",
+            role: "review",
+            target: { model: "gpt-5.4" },
+            mode: "async",
+          });
+          const batch = yield* service
+            .createThreads(scope, {
+              clientRequestId: "strict-batch",
+              threads: [{ target: { model: "gpt-5.4" }, prompt: "Review" }],
             })
             .pipe(Effect.flip);
-          assert.equal(refusal.code, "usage_limit");
+          assert.equal(batch.code, "usage_limit");
+          assert.isEmpty(commands);
+          if (approved) {
+            yield* review;
+            assert.deepInclude(commands[0], {
+              modelSelection: fallback,
+              quotaRoute: { reason: "role" },
+            });
+            return;
+          }
+          assert.equal((yield* review.pipe(Effect.flip)).code, "usage_limit");
           assert.isEmpty(commands);
           yield* service.delegateTask(scope, { task: "Implement", mode: "async" });
           assert.deepInclude(commands[0], {
@@ -1724,7 +1738,10 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         }).pipe(
           Effect.provide(
             layerOrchestratorMcp({
-              settings: { fallbackModelSelection: fallback },
+              settings: {
+                fallbackModelSelection: fallback,
+                delegateRoleAlternatives: approved ? { review: [fallback] } : {},
+              },
               providers: [
                 snapshot(codexInstanceId, "codex", "gpt-5.4", 100),
                 snapshot(alternate, "claudeAgent", fallback.model, 15),

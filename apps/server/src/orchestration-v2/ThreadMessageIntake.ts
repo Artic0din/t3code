@@ -411,7 +411,11 @@ export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(functi
   requested: ThreadLaunch.ThreadLaunchInput,
 ) {
   const launches = yield* ThreadLaunch.ThreadLaunchService;
-  const choose = requested.createdBy === "agent" ? null : yield* readAccountChoice();
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  const choose =
+    requested.createdBy === "agent" || (yield* threads.hasReceipt(requested.commandId))
+      ? null
+      : yield* readAccountChoice();
   const next = choose?.(requested.modelSelection, requested.projectId) ?? null;
   const input = next === null ? requested : { ...requested, modelSelection: next };
   yield* AttachmentClaims.validateAttachmentLimits(input.initialMessage?.attachments ?? []);
