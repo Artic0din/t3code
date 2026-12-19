@@ -1,6 +1,10 @@
 {
+  "46986d51bed82042": "automático cuenta proveedor uso límite hilos nuevos",
+  "8bbaf8cae77f3cb0": "Restablecer el cambio a cuentas disponibles",
   "a412efdadf33bfca": "Este modelo admite audio. Puedes activar el audio original en los ajustes de voz.",
   "86e2b95d33827ca8": "Ajustes de voz",
+  "d92184121a0077d9": "Cambiar a una cuenta con uso disponible",
+  "ed6eb4d8d6823d02": "Cuando se agote la cuota, probar el mismo modelo con otra cuenta.",
   "fb3692e31c480e22": "Grabar audio",
   "e5b62c3f63ffccc9": "Adjunta la grabación sin transcribirla cuando el modelo admita audio.",
   "50b334d6f70f8d11": "Audio original",

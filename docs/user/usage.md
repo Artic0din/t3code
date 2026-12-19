@@ -42,6 +42,8 @@ Usage aggregates history across Codex, Claude Code, Grok Build, OpenCode, Antigr
   - **Muse Code**: Reports session/weekly limits after running in a thread (not persisted across restarts).
   - Pure API-key accounts generally do not report subscription limits.
 - **Mobile widget**: Add the **Subscription usage** widget on iOS or Android to monitor Codex and Claude quotas from your home screen.
+- **Continue on another account**. Turn on **Switch to an account with usage left** in **Settings → Threads**. This is off by default. A new message or interrupted run can use the same model and options on a separate account with reported capacity. Steering stays on the active run.
+- **Delegated tasks**. An inherited choice tries your **Fallback model** first. A pinned task keeps its model unless you have approved an alternative for that role. A linked host checks its own limits and permissions. With no eligible alternative, a task can wait up to five minutes for a confirmed reset. A longer or unknown wait returns a usage-limit error. An estimated retry time is not a confirmed reset.
 
 ## Connect a CLIProxyAPI hub
 

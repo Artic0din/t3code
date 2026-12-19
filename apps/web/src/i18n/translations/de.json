@@ -1,6 +1,10 @@
 {
+  "46986d51bed82042": "automatisch Konto Anbieter Kontingent Limit neue Threads",
+  "8bbaf8cae77f3cb0": "Wechsel zu verfügbaren Konten zurücksetzen",
   "a412efdadf33bfca": "Dieses Modell unterstützt Audio. Du kannst Originalaudio in den Spracheinstellungen aktivieren.",
   "86e2b95d33827ca8": "Spracheinstellungen",
+  "d92184121a0077d9": "Zu einem Konto mit verbleibendem Kontingent wechseln",
+  "ed6eb4d8d6823d02": "Wenn das Kontingent aufgebraucht ist, dasselbe Modell mit einem anderen Konto versuchen.",
   "fb3692e31c480e22": "Audio aufnehmen",
   "e5b62c3f63ffccc9": "Wenn das Modell Audio unterstützt, wird die Aufnahme angehängt statt transkribiert.",
   "50b334d6f70f8d11": "Originalaudio",
