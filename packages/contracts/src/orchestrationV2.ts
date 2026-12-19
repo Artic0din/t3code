@@ -149,7 +149,13 @@ export const isMovedThreadId = (threadId: string) => threadId.startsWith("thread
  * The thread in a linked environment that delegated this one, when it did:
  * this thread is that parent's subagent, run here instead of there.
  */
+export const QuotaRoute = Schema.Struct({
+  reason: Schema.Literals(["configured", "role", "equivalent", "usage_limit"]),
+  resetAt: Schema.optional(IsoDateTime),
+});
+export type QuotaRoute = typeof QuotaRoute.Type;
 export const OrchestrationV2DelegatedFrom = Schema.Struct({
+  quotaRoute: Schema.optional(QuotaRoute),
   environmentId: EnvironmentId,
   threadId: ThreadId,
   title: Schema.String,
@@ -1144,6 +1150,7 @@ const DedupedBodyMarker = Schema.optionalKey(Schema.Literal(true));
  * as there. Such a task has no `childThreadId`.
  */
 export const OrchestrationV2RemoteTaskChild = Schema.Struct({
+  quotaRoute: Schema.optional(QuotaRoute),
   environmentId: EnvironmentId,
   threadId: ThreadId,
   label: Schema.String,
@@ -1167,6 +1174,7 @@ export const OrchestrationV2RemoteTaskChild = Schema.Struct({
 export type OrchestrationV2RemoteTaskChild = typeof OrchestrationV2RemoteTaskChild.Type;
 
 export const OrchestrationV2Subagent = Schema.Struct({
+  quotaRoute: Schema.optional(QuotaRoute),
   id: NodeId,
   threadId: ThreadId,
   runId: Schema.NullOr(RunId),
@@ -4059,6 +4067,7 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("delegated_task.request"),
+    quotaRoute: Schema.optional(QuotaRoute),
     ...OrchestrationV2CreationFields,
     commandId: CommandId,
     parentThreadId: ThreadId,

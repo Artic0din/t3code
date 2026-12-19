@@ -42,6 +42,7 @@ import {
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
   OrchestrationV2DelegatedFrom,
+  QuotaRoute,
   OrchestrationV2FileOperation,
   OrchestrationV2RunStatus,
   OrchestrationV2TurnItemStatus,
@@ -270,6 +271,7 @@ const OrchestratorMcpExecutedModel = Schema.NullOr(Schema.String).annotate({
 });
 
 export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
+  quotaRoute: Schema.optional(QuotaRoute),
   taskId: NodeId,
   /** Null for a task that runs in a linked environment; see `remoteChild`. */
   childThreadId: Schema.NullOr(ThreadId),
@@ -308,6 +310,15 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   waitTimedOut: Schema.Boolean.annotate({
     description: "True only on the timed-out wait call. The child keeps running.",
   }),
+  startHeld: Schema.optional(
+    Schema.Struct({
+      until: Schema.NullOr(IsoDateTime),
+      reason: Schema.Literals(["usage_limit", "provider_busy"]),
+    }).annotate({
+      description:
+        "Set while a starting child waits for its provider to accept new work. `until` is when that is expected, or null when unknown.",
+    }),
+  ),
   next: Schema.optional(OrchestratorMcpRunningTaskNext),
 });
 export type OrchestratorMcpDelegateTaskResult = typeof OrchestratorMcpDelegateTaskResult.Type;
@@ -754,6 +765,10 @@ export const OrchestratorMcpModelOption = Schema.Struct({
 });
 export type OrchestratorMcpModelOption = typeof OrchestratorMcpModelOption.Type;
 
+const OrchestratorMcpUsageLimitResetAt = IsoDateTime.annotate({
+  description: "Confirmed quota reset. Starts can wait up to five minutes.",
+});
+
 export const OrchestratorMcpProviderCapability = Schema.Struct({
   providerInstanceId: ProviderInstanceId,
   driverKind: ProviderDriverKind,
@@ -766,6 +781,8 @@ export const OrchestratorMcpProviderCapability = Schema.Struct({
       options: Schema.optional(Schema.Array(OrchestratorMcpModelOption)),
       /** Set only on the user's favorite models. */
       favorite: Schema.optional(Schema.Literal(true)),
+      usageLimitResetAt: Schema.optional(OrchestratorMcpUsageLimitResetAt),
+      estimatedRetryAt: Schema.optional(IsoDateTime),
     }),
   ),
   /** Models left out of `models`: unlisted visible models, or matches past the cap with `search`. */
@@ -774,6 +791,8 @@ export const OrchestratorMcpProviderCapability = Schema.Struct({
   canRunChildTask: Schema.Boolean,
   canRunCrossProviderChildTask: Schema.Boolean,
   constraints: Schema.Array(Schema.String),
+  usageLimitResetAt: Schema.optional(OrchestratorMcpUsageLimitResetAt),
+  estimatedRetryAt: Schema.optional(IsoDateTime),
 });
 export type OrchestratorMcpProviderCapability = typeof OrchestratorMcpProviderCapability.Type;
 
@@ -909,6 +928,13 @@ export const OrchestratorMcpCapabilitiesResult = Schema.Struct({
   parentThreadId: Schema.NullOr(ThreadId),
   inheritedProviderInstanceId: Schema.NullOr(ProviderInstanceId),
   inheritedModel: Schema.NullOr(Schema.String),
+  fallback: Schema.optional(
+    Schema.Struct({
+      providerInstanceId: ProviderInstanceId,
+      model: Schema.String,
+      active: Schema.Boolean,
+    }),
+  ),
   inheritedOptions: Schema.optional(Schema.Array(ProviderOptionSelection)),
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
@@ -1204,10 +1230,13 @@ export type OrchestratorMcpDeleteScheduledTaskResult =
 export class OrchestratorMcpFailure extends Schema.TaggedError<OrchestratorMcpFailure>()(
   "OrchestratorMcpFailure",
   {
+    usageLimitResetAt: Schema.optional(IsoDateTime),
+    estimatedRetryAt: Schema.optional(IsoDateTime),
     code: Schema.Literals([
       "capability_denied",
       "parent_not_active",
       "provider_unavailable",
+      "usage_limit",
       "model_unavailable",
       "runtime_mode_escalation_denied",
       "interaction_mode_escalation_denied",

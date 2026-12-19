@@ -1,3 +1,4 @@
+import { derive } from "@t3tools/provider-core/server/IdAllocator";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
@@ -1666,6 +1667,89 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
   const childProjection = makeThreadProjection(childThreadId, {
     thread: { title: "Child" },
   });
+
+  it.effect(
+    "uses a configured fallback only for implicit tasks and preserves a pinned review",
+    () =>
+      Effect.gen(function* () {
+        const alternate = ProviderInstanceId.make("claudeAgent");
+        const fallback = { instanceId: alternate, model: "claude-sonnet" };
+        const commands: OrchestrationV2ServerCommand[] = [];
+        const task = makeSubagent({
+          id: taskId,
+          threadId: parentThreadId,
+          childThreadId,
+          providerInstanceId: alternate,
+          model: fallback.model,
+          status: "running",
+        });
+        const snapshot = (
+          id: ProviderInstanceId,
+          driver: string,
+          model: string,
+          usedPercent: number,
+        ) => ({
+          ...providerSnapshot({ instanceId: id, driver: ProviderDriverKind.make(driver), model }),
+          usageLimits: {
+            checkedAt: "2026-09-13T00:00:00.000Z",
+            windows: [
+              {
+                id: "primary",
+                kind: "session" as const,
+                label: "Session",
+                usedPercent,
+                resetsAt: "2099-01-01T00:00:00Z",
+              },
+            ],
+          },
+        });
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          assert.isTrue((yield* service.capabilities(scope)).fallback?.active);
+          const refusal = yield* service
+            .delegateTask(scope, {
+              task: "Review",
+              role: "review",
+              target: { model: "gpt-5.4" },
+              mode: "async",
+            })
+            .pipe(Effect.flip);
+          assert.equal(refusal.code, "usage_limit");
+          assert.isEmpty(commands);
+          yield* service.delegateTask(scope, { task: "Implement", mode: "async" });
+          assert.deepInclude(commands[0], {
+            modelSelection: fallback,
+            quotaRoute: { reason: "configured" },
+          });
+        }).pipe(
+          Effect.provide(
+            layerOrchestratorMcp({
+              settings: { fallbackModelSelection: fallback },
+              providers: [
+                snapshot(codexInstanceId, "codex", "gpt-5.4", 100),
+                snapshot(alternate, "claudeAgent", fallback.model, 15),
+              ],
+              adapterInstanceIds: [codexInstanceId, alternate],
+              wrapThreads: (real) => ({
+                ...real,
+                hasReceipt: () => Effect.succeed(false),
+                getThreadRecords: (id) =>
+                  Effect.succeed(
+                    id === parentThreadId
+                      ? parentProjection(commands.length ? [task] : [])
+                      : childProjection,
+                  ),
+                dispatch: (command) =>
+                  Effect.sync(() => {
+                    commands.push(command);
+                    return { sequence: 1, storedEvents: [subagentUpdatedEvent(1, task)] };
+                  }),
+              }),
+            }),
+          ),
+        );
+      }),
+  );
 
   it.effect.each([
     "parent completion",
@@ -4348,7 +4432,14 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         for (const testCase of cases) {
           const commands: Array<OrchestrationV2ServerCommand> = [];
           const task = makeSubagent({
-            id: taskId,
+            id:
+              "retry" in testCase
+                ? derive.delegatedTaskNode({
+                    commandId: CommandId.make(
+                      `command:mcp:${encodeURIComponent(scope.requestNamespace)}:delegate-task:${encodeURIComponent(testCase.name)}`,
+                    ),
+                  })
+                : taskId,
             threadId: parentThreadId,
             childThreadId,
             providerInstanceId: testCase.expected.instanceId,
@@ -4365,6 +4456,10 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
               mode: "async",
               clientRequestId: testCase.name,
             });
+            if ("retry" in testCase) {
+              assert.isEmpty(commands);
+              return;
+            }
             assert.deepEqual(
               (commands[0] as { modelSelection: unknown }).modelSelection,
               testCase.expected,
@@ -4385,7 +4480,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                       Effect.succeed(
                         threadId === parentThreadId
                           ? parentProjection(
-                              commands.length > 0 ? [task] : [],
+                              commands.length > 0 || "retry" in testCase ? [task] : [],
                               "parent" in testCase ? testCase.parent : inherited,
                             )
                           : childProjection,

@@ -5,8 +5,14 @@ import {
   AuthProvidersManageScope,
   type ChatAttachment,
   type CommandId,
+  type ModelSelection,
+  type ProjectId,
   type OrchestrationV2Command,
 } from "@t3tools/contracts";
+import { selectQuotaTarget } from "@t3tools/shared/usageLimits";
+import { DelegateLaunches } from "./DelegateLaunches.ts";
+import * as Option from "effect/Option";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
@@ -14,10 +20,12 @@ import { extractedTextPath } from "../attachmentPaths.ts";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import { rpcAuthorizationError } from "../auth/RpcAuthorization.ts";
 import * as ServerConfig from "../config.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 
 import * as AttachmentClaims from "./AttachmentClaims.ts";
-import { isProviderSignOutPrompt } from "./CommandPolicy.ts";
+import { AccountFallback, isProviderSignOutPrompt } from "./CommandPolicy.ts";
 import { ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
@@ -104,6 +112,60 @@ const withGuestAttachments = Effect.fn("ThreadMessageIntake.withGuestAttachments
   return { ...command, attachments: message?.attachments ?? [] };
 });
 
+/** Null unless the user lets sends move off an account that is out of usage. */
+const readAccountChoice = Effect.fn("ThreadMessageIntake.readAccountChoice")(function* () {
+  const settings = yield* ServerSettings.ServerSettingsService.pipe(
+    Effect.flatMap((service) => service.getSettings),
+    Effect.orElseSucceed(() => null),
+  );
+  if (!settings?.fallbackToAvailableAccounts) return null;
+  const providers = yield* ProviderRegistry.ProviderRegistry.pipe(
+    Effect.flatMap((registry) => registry.getProviders),
+  );
+  const now = DateTime.toEpochMillis(yield* DateTime.now);
+  const launches = Option.getOrUndefined(yield* Effect.serviceOption(DelegateLaunches));
+  const observed = launches && (yield* launches.observations(providers));
+  return (selection: ModelSelection, projectId: ProjectId) => {
+    const choice = selectQuotaTarget({ selection, providers, now, settings, projectId, observed });
+    return choice.kind === "replace" ? choice.selection : null;
+  };
+});
+
+const withAvailableAccount = Effect.fn("ThreadMessageIntake.withAvailableAccount")(function* (
+  command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+) {
+  // Steering stays on the active run's account; server continuations validate their own.
+  if (
+    isProviderSignOutPrompt(command) ||
+    command.dispatchMode.type === "steer_active" ||
+    command.dispatchMode.type === "restart_active" ||
+    command.manualContinuationOfRunId !== undefined ||
+    command.usageLimitContinuationOfRunId !== undefined ||
+    command.restartContinuationOfRunId !== undefined
+  ) {
+    return { command, fallback: undefined };
+  }
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  if (yield* threads.hasReceipt(command.commandId)) return { command, fallback: undefined };
+  const choose = yield* readAccountChoice();
+  if (choose === null) return { command, fallback: undefined };
+  const records = yield* threads
+    .getThreadRecords(command.threadId, [])
+    .pipe(Effect.orElseSucceed(() => null));
+  if (records === null) return { command, fallback: undefined };
+  const { thread } = records;
+  const next = choose(command.modelSelection ?? thread.modelSelection, thread.projectId);
+  if (next === null) return { command, fallback: undefined };
+  return {
+    command: { ...command, modelSelection: next },
+    fallback: {
+      commandId: command.commandId,
+      threadSelection: thread.modelSelection,
+      requestedSelection: command.modelSelection,
+    },
+  };
+});
+
 /**
  * For a caller without `providers:manage`. An edit that omits `attachments` keeps the queued
  * ones, so `/logout` signs out only when the queued message has none. The edit goes on with
@@ -144,12 +206,16 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
   incoming: OrchestrationV2Command,
   sender: { readonly managesProviders: boolean },
 ) {
-  const command =
+  const { command, fallback } =
     incoming.type === "message.dispatch"
-      ? yield* withGuestAttachments(incoming)
-      : incoming.type === "queued-run.edit" && !sender.managesProviders
-        ? yield* withQueuedAttachmentsOnSignOutText(incoming)
-        : incoming;
+      ? yield* withAvailableAccount(yield* withGuestAttachments(incoming))
+      : {
+          command:
+            incoming.type === "queued-run.edit" && !sender.managesProviders
+              ? yield* withQueuedAttachmentsOnSignOutText(incoming)
+              : incoming,
+          fallback: undefined,
+        };
   const threads = yield* ThreadManagement.ThreadManagementService;
   if (command.type === "runtime-request.respond" && command.attachmentsByQuestionId) {
     const config = yield* ServerConfig.ServerConfig;
@@ -276,6 +342,7 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
         : {}),
     })
     .pipe(
+      Effect.provideService(AccountFallback, fallback),
       Effect.tap((result) =>
         releaseUnusedClaims(
           claimed.claimedPaths,
@@ -341,9 +408,12 @@ export const makeAttachmentSender = Effect.gen(function* () {
 });
 
 export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(function* (
-  input: ThreadLaunch.ThreadLaunchInput,
+  requested: ThreadLaunch.ThreadLaunchInput,
 ) {
   const launches = yield* ThreadLaunch.ThreadLaunchService;
+  const choose = requested.createdBy === "agent" ? null : yield* readAccountChoice();
+  const next = choose?.(requested.modelSelection, requested.projectId) ?? null;
+  const input = next === null ? requested : { ...requested, modelSelection: next };
   yield* AttachmentClaims.validateAttachmentLimits(input.initialMessage?.attachments ?? []);
   if (!input.initialMessage?.attachments.some(AttachmentClaims.attachmentIsPendingUpload)) {
     return yield* launches.launch(input);

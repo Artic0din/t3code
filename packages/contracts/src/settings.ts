@@ -1552,6 +1552,9 @@ export const ServerSettings = Schema.Struct({
   fallbackModelSelection: Schema.NullOr(ModelSelection).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
+  delegateRoleAlternatives: Schema.Record(Schema.String, Schema.Array(ModelSelection)).pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
   fallbackToAvailableAccounts: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
@@ -2356,6 +2359,9 @@ export const ServerSettingsPatch = Schema.Struct({
   defaultModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   defaultRuntimeMode: Schema.optionalKey(RuntimeMode),
   fallbackModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  delegateRoleAlternatives: Schema.optionalKey(
+    Schema.Record(Schema.String, Schema.Array(ModelSelection)),
+  ),
   fallbackToAvailableAccounts: Schema.optionalKey(Schema.Boolean),
   /** Replaces each project's override set; null removes it. Omitted providerInstances retains its stored value. */
   projectSettingsOverrides: Schema.optionalKey(
