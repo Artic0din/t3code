@@ -72,7 +72,7 @@ describe("new thread model fallback", () => {
   });
 
   it("queues exactly five minutes and never treats an estimate as a reset", () => {
-    const decide = (resetsAt?: string) =>
+    const decide = (resetsAt?: string, checkedAt = "2026-09-03T11:59:00Z") =>
       selectQuotaTarget({
         selection,
         now,
@@ -80,7 +80,7 @@ describe("new thread model fallback", () => {
           {
             ...limited,
             usageLimits: {
-              checkedAt: "2026-09-03T11:59:00Z",
+              checkedAt,
               windows: [{ ...window, usedPercent: 100, resetsAt }],
             },
           },
@@ -89,8 +89,47 @@ describe("new thread model fallback", () => {
     expect(decide("2026-09-03T12:05:00Z")).toMatchObject({ kind: "hold", resetAt: now + 300000 });
     expect(decide("2026-09-03T12:05:00.001Z").kind).toBe("refuse");
     expect(decide()).toEqual({ kind: "refuse", selection, estimatedRetryAt: now + 840000 });
+    expect(decide(undefined, "invalid")).toEqual({
+      kind: "refuse",
+      selection,
+      estimatedRetryAt: now + 900000,
+    });
+    expect(decide(undefined, "2026-09-03T11:45:00Z").kind).toBe("use");
     expect(decide("2026-09-03T12:00:00Z").kind).toBe("use");
   });
+
+  it("requires evidence that a spare is distinct from every excluded account", () => {
+    const excluded = ProviderInstanceId.make("already-used");
+    const spare = {
+      ...available,
+      driver: limited.driver,
+      models: [{ slug: selection.model, name: "GPT", isCustom: false, capabilities: null }],
+    };
+    const decide = (email?: string) =>
+      selectQuotaTarget({
+        selection,
+        now,
+        equivalent: true,
+        excludedInstances: new Set([excluded]),
+        providers: [
+          limited,
+          spare,
+          provider({
+            instanceId: excluded,
+            auth: { status: "authenticated", email },
+            usageLimits: {
+              checkedAt: limited.checkedAt,
+              windows: [],
+              credentialFingerprint: "key",
+            },
+          }),
+        ],
+      });
+    expect(decide().kind).toBe("refuse");
+    expect(decide("b@example.com").kind).toBe("refuse");
+    expect(decide("c@example.com").kind).toBe("replace");
+  });
+
   it("ranks active headroom without treating expired or unknown windows as capacity", () => {
     const expired = { ...window, usedPercent: 100, resetsAt: "2026-09-03T12:00:00Z" };
     const spare = { instanceId: fallback.instanceId, model: selection.model };

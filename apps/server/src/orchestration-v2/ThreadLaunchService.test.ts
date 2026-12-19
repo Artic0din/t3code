@@ -387,6 +387,40 @@ it.effect.each(["workflow", "scheduled", "agent"])(
     }),
 );
 
+it.effect("an agent refused at provider admission reports the long reset and ends the run", () =>
+  withGitRepo("launch-quota-refusal-", ({ repo }) => {
+    const reset = "1970-01-01T00:10:00.000Z";
+    const fixture = makeLaunchFixture({
+      workspaceRoot: repo,
+      providers: [ProviderRegistryMock.limitedCodex(reset)],
+    });
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const { threadId } = yield* launches.launch({
+        ...launchInput({ command: "refused", message: "Do work" }),
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      yield* preparationSettled(threadId);
+      yield* worker.runOnce({
+        lane: "turns",
+        launchSlot: { capacity: 1, release: Effect.void },
+      });
+      const { runs, turnItems } = yield* threads.getThreadProjection(threadId);
+      assert.equal(runs[0]?.status, "failed");
+      assert.isNotTrue(runs[0]?.quotaRecoveryPending);
+      const error = turnItems.find((item) => item.type === "error");
+      assert.isDefined(error);
+      assert.equal(error.failure.code, "quota_start_refused");
+      assert.equal(error.failure.resetAt, reset);
+      assert.include(error.failure.message, "this task did not start");
+      assert.include(error.failure.message, reset);
+    }).pipe(Effect.provide(fixture.layer));
+  }),
+);
+
 it.live("bounds concurrent first launches to one thread per command and replays idempotently", () =>
   withGitRepo("launch-concurrent-", ({ repo }) =>
     Effect.gen(function* () {

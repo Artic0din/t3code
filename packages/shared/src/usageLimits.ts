@@ -218,7 +218,8 @@ export function quotaEvidence(
   const canonical = model === null ? null : quotaModel(provider, model);
   let reset = observed?.resetAt ?? 0;
   let estimate = observed?.estimatedRetryAt ?? 0;
-  const estimateUntil = Date.parse(provider.usageLimits?.checkedAt ?? "") + QUOTA_ESTIMATE_MS;
+  const checkedAt = Date.parse(provider.usageLimits?.checkedAt ?? "");
+  const estimateUntil = (Number.isFinite(checkedAt) ? checkedAt : now) + QUOTA_ESTIMATE_MS;
   const window = exhaustedUsageWindow(provider, now, canonical, estimateUntil <= now);
   if (window) {
     const at = resetMillis(window);
